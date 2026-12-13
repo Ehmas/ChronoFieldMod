@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "chronofield:block/chrono_anchor_top_active",
+    "bottom": "chronofield:block/chrono_anchor_top_active",
+    "side": "chronofield:block/chrono_anchor_side_active"
+  }
+}

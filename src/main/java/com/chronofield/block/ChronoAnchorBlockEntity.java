@@ -1,0 +1,429 @@
+package com.chronofield.block;
+
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.FieldShape;
+import com.chronofield.core.TimeMode;
+import com.chronofield.network.ModNetworking;
+import com.chronofield.network.OpenAnchorScreenPayload;
+import com.chronofield.network.UpdateAnchorPayload;
+import com.chronofield.registry.ModRegistry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Chrono Anchor BlockEntity:
+ * Owns and synchronizes a ChronoField bound to its world position, manages Redstone behavior
+ * (Off / Toggle / Analog Speed / Rewind Pulse), and draws Temporal Flux from adjacent
+ * Temporal Capacitors in Survival mode.
+ */
+public class ChronoAnchorBlockEntity extends BlockEntity {
+    public static final int REDSTONE_IGNORE = 0;
+    public static final int REDSTONE_TOGGLE = 1;
+    public static final int REDSTONE_ANALOG_SPEED = 2;
+    public static final int REDSTONE_REWIND_PULSE = 3;
+
+    private String fieldId = "";
+    private int redstoneMode = REDSTONE_IGNORE;
+    private boolean lastRedstonePowered = false;
+    private boolean creativeOwner = false;
+
+    public ChronoAnchorBlockEntity(BlockPos pos, BlockState state) {
+        super(ModRegistry.CHRONO_ANCHOR_BE, pos, state);
+        this.fieldId = defaultFieldId(pos);
+    }
+
+    public static String defaultFieldId(BlockPos pos) {
+        return "anchor_" + pos.getX() + "_" + pos.getY() + "_" + pos.getZ();
+    }
+
+    public String getFieldId() {
+        return fieldId;
+    }
+
+    public int getRedstoneMode() {
+        return redstoneMode;
+    }
+
+    public void setRedstoneMode(int mode) {
+        this.redstoneMode = Math.floorMod(mode, 4);
+        setChanged();
+    }
+
+    public void initializeField(ServerLevel level, @Nullable ServerPlayer placer) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        this.creativeOwner = placer != null && placer.isCreative();
+        this.fieldId = defaultFieldId(worldPosition);
+
+        ChronoField field = manager.getField(fieldId);
+        if (field == null) {
+            field = manager.createSphereField(
+                    fieldId,
+                    Vec3.atCenterOf(worldPosition),
+                    6.0,
+                    TimeMode.DILATION,
+                    0.25,
+                    creativeOwner
+            );
+            field.setAnchorPos(worldPosition);
+            field.setExemptionMode(ExemptionMode.LISTED_ONLY);
+            if (placer != null) {
+                field.addExemptPlayer(placer.getUUID());
+            }
+            manager.markDirtyAndSync(field);
+        }
+        setChanged();
+    }
+
+    public void onAnchorRemoved(ServerLevel level) {
+        if (fieldId != null && !fieldId.isEmpty()) {
+            ChronoFieldManager.get(level).removeField(fieldId);
+        }
+    }
+
+    @Nullable
+    public ChronoField getOrCreateField(ServerLevel level) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoField field = manager.getField(fieldId);
+        if (field == null) {
+            field = manager.createSphereField(fieldId, Vec3.atCenterOf(worldPosition), 6.0, TimeMode.DILATION, 0.25, creativeOwner);
+            field.setAnchorPos(worldPosition);
+        }
+        return field;
+    }
+
+    public void applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
+        ChronoField field = getOrCreateField(level);
+        if (field == null) return;
+        double minX = Math.min(p1.getX(), p2.getX());
+        double minY = Math.min(p1.getY(), p2.getY());
+        double minZ = Math.min(p1.getZ(), p2.getZ());
+        double maxX = Math.max(p1.getX(), p2.getX()) + 1.0;
+        double maxY = Math.max(p1.getY(), p2.getY()) + 1.0;
+        double maxZ = Math.max(p1.getZ(), p2.getZ()) + 1.0;
+
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        double maxSpan = (player.isCreative() || field.isCreativeMode())
+                ? cfg.maxCreativeRadius * 2.0
+                : cfg.maxSurvivalRadius * 2.0;
+
+        if ((maxX - minX) > maxSpan) maxX = minX + maxSpan;
+        if ((maxY - minY) > maxSpan) maxY = minY + maxSpan;
+        if ((maxZ - minZ) > maxSpan) maxZ = minZ + maxSpan;
+
+        field.setBoxBounds(new AABB(minX, minY, minZ, maxX, maxY, maxZ));
+        ChronoFieldManager.get(level).reindexField(field);
+        setChanged();
+    }
+
+    public void openScreenFor(ServerPlayer player) {
+        ServerLevel level = player.level();
+        ChronoField field = getOrCreateField(level);
+        if (field == null) return;
+
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        OpenAnchorScreenPayload payload = new OpenAnchorScreenPayload(
+                worldPosition,
+                field.getId(),
+                field.getMode(),
+                field.getShape(),
+                field.getRadius(),
+                field.getConfiguredTimeScale(),
+                field.getExemptionMode(),
+                field.getExemptPlayers().contains(player.getUUID()),
+                redstoneMode,
+                field.isActive(),
+                field.isCreativeMode() || player.isCreative(),
+                field.getLoopRecorder().getDurationTicks(),
+                field.getLastReportedFlux(),
+                field.getLastReportedMaxFlux(),
+                field.getCausalityRecorder().recordedTickCount(),
+                field.getMaxRewindTicks(),
+                field.getRewindSpeed(),
+                field.isAutoRewindOnExplosion(),
+                field.getPriority(),
+                field.getLoopRecorder().getRecordedLayerCount(),
+                field.getLoopRecorder().getMaxLayers(),
+                field.getLoopRecorder().getState().name(),
+                field.getVisibility(),
+                field.getFilterMode(),
+                List.copyOf(field.getFilteredEntityTypes()),
+                field.getLinkedRedstoneFieldId() != null ? field.getLinkedRedstoneFieldId() : "",
+                manager.countLinkedFollowers(field.getId())
+        );
+        ModNetworking.sendToPlayer(player, payload);
+    }
+
+    public void handleConfigUpdate(ServerPlayer player, UpdateAnchorPayload payload) {
+        ServerLevel level = player.level();
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoField field = getOrCreateField(level);
+        if (field == null) return;
+
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        int maxRadius = (player.isCreative() || field.isCreativeMode()) ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
+        double clampedRadius = Math.max(2.0, Math.min(maxRadius, payload.radius()));
+
+        this.redstoneMode = Math.floorMod(payload.redstoneMode(), 4);
+        if (!payload.active() && field.getMode() == TimeMode.REWIND) {
+            field.getCausalityRecorder().releaseRewoundEntities(level);
+            field.finishRewind();
+        }
+        field.setActive(payload.active());
+        field.setExemptionMode(payload.exemptionMode());
+        field.getLoopRecorder().setDurationTicks(payload.loopDurationTicks());
+        field.getLoopRecorder().setMaxLayers(payload.loopMaxLayers(), level);
+        field.setMaxRewindTicks(payload.maxRewindTicks());
+        field.setRewindSpeed(payload.rewindSpeed());
+        field.setAutoRewindOnExplosion(payload.autoRewindOnExplosion());
+        field.setPriority(Math.clamp(payload.priority(), -5, 10));
+        field.setVisibility(payload.visibility());
+        field.setFilterMode(payload.filterMode());
+        field.setFilteredEntityTypes(payload.filteredEntities());
+
+        if (payload.shape() == FieldShape.SPHERE) {
+            field.setSphereBounds(Vec3.atCenterOf(worldPosition), clampedRadius);
+        } else if (field.getShape() != FieldShape.BOX || Math.abs(field.getRadius() - clampedRadius) > 0.01) {
+            Vec3 c = Vec3.atCenterOf(worldPosition);
+            field.setBoxBounds(new AABB(
+                    c.x - clampedRadius, c.y - clampedRadius, c.z - clampedRadius,
+                    c.x + clampedRadius, c.y + clampedRadius, c.z + clampedRadius
+            ));
+        }
+
+        switch (payload.action()) {
+            case APPLY_SETTINGS -> {
+                if (field.getMode() == TimeMode.LOOP && payload.mode() != TimeMode.LOOP) {
+                    field.getLoopRecorder().stop(level);
+                }
+                if (field.getMode() == TimeMode.REWIND && payload.mode() != TimeMode.REWIND) {
+                    field.getCausalityRecorder().releaseRewoundEntities(level);
+                }
+                if (payload.mode() == TimeMode.REWIND && field.getMode() != TimeMode.REWIND) {
+                    int recorded = field.getCausalityRecorder().recordedTickCount();
+                    if (recorded > 0) {
+                        double speed = field.getRewindSpeed();
+                        int rewindTicks = Math.max(1, (int) Math.ceil(recorded / Math.abs(speed)));
+                        field.setActive(true);
+                        field.startRewind(rewindTicks, speed);
+                        manager.propagateChainRewind(field, rewindTicks, speed);
+                    } else {
+                        player.sendOverlayMessage(Component.translatable("message.chronofield.rewind_empty"));
+                    }
+                } else {
+                    field.setMode(payload.mode());
+                    field.setConfiguredTimeScale(payload.timeScale());
+                    manager.propagateChainModeAndStatus(field);
+                }
+            }
+            case TRIGGER_REWIND -> {
+                int recorded = field.getCausalityRecorder().recordedTickCount();
+                if (recorded <= 0) {
+                    player.sendOverlayMessage(Component.translatable("message.chronofield.rewind_empty"));
+                    break;
+                }
+                if (field.getMode() == TimeMode.LOOP) {
+                    field.getLoopRecorder().stop(level);
+                }
+                double speed = field.getRewindSpeed();
+                int rewindTicks = Math.max(1, (int) Math.ceil(recorded / Math.abs(speed)));
+                field.setActive(true);
+                field.startRewind(rewindTicks, speed);
+                int chainCount = manager.propagateChainRewind(field, rewindTicks, speed);
+                if (chainCount > 0) {
+                    player.sendOverlayMessage(Component.translatable("message.chronofield.chain_rewind_triggered", chainCount + 1));
+                }
+            }
+            case CLEAR_REWIND_HISTORY -> {
+                if (field.getMode() == TimeMode.REWIND) {
+                    field.getCausalityRecorder().releaseRewoundEntities(level);
+                    field.finishRewind();
+                }
+                field.cancelPendingAutoRewind();
+                field.getCausalityRecorder().clear();
+                manager.propagateChainClearHistory(field);
+                player.sendOverlayMessage(Component.translatable("message.chronofield.rewind_cleared"));
+            }
+            case LOOP_RECORD -> {
+                if (field.getMode() == TimeMode.REWIND) {
+                    field.getCausalityRecorder().releaseRewoundEntities(level);
+                }
+                field.setMode(TimeMode.LOOP);
+                field.getLoopRecorder().startRecording(level, field, payload.loopDurationTicks());
+            }
+            case LOOP_PLAY -> {
+                if (field.getMode() == TimeMode.REWIND) {
+                    field.getCausalityRecorder().releaseRewoundEntities(level);
+                }
+                field.setMode(TimeMode.LOOP);
+                field.getLoopRecorder().startPlayback(level, field);
+            }
+            case LOOP_STOP -> {
+                field.getLoopRecorder().stop(level);
+            }
+            case TOGGLE_SELF_EXEMPT -> {
+                if (field.getExemptPlayers().contains(player.getUUID())) {
+                    field.removeExemptPlayer(player.getUUID());
+                } else {
+                    field.addExemptPlayer(player.getUUID());
+                }
+            }
+        }
+
+        manager.reindexField(field);
+        setChanged();
+    }
+
+    public static void serverTick(Level level, BlockPos pos, BlockState state, ChronoAnchorBlockEntity be) {
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
+        ChronoField field = manager.getField(be.fieldId);
+        if (field == null) {
+            field = be.getOrCreateField(serverLevel);
+            if (field == null) return;
+        }
+
+        // 1. Redstone control (unless controlled externally by a Chrono-Link)
+        int signal = serverLevel.getBestNeighborSignal(pos);
+        boolean powered = signal > 0;
+        if (field.getLinkedRedstoneFieldId() == null) {
+            switch (be.redstoneMode) {
+                case REDSTONE_IGNORE -> field.setRedstoneOverridePower(-1);
+                case REDSTONE_TOGGLE -> {
+                    field.setRedstoneOverridePower(-1);
+                    if (field.isActive() != powered) {
+                        if (!powered && field.getMode() == TimeMode.REWIND) {
+                            field.getCausalityRecorder().releaseRewoundEntities(serverLevel);
+                        }
+                        field.setActive(powered);
+                        manager.markDirtyAndSync(field);
+                        manager.propagateChainModeAndStatus(field);
+                    }
+                }
+                case REDSTONE_ANALOG_SPEED -> field.setRedstoneOverridePower(signal);
+                case REDSTONE_REWIND_PULSE -> {
+                    field.setRedstoneOverridePower(-1);
+                    int rec = field.getCausalityRecorder().recordedTickCount();
+                    if (powered && !be.lastRedstonePowered && rec > 5) {
+                        double speed = field.getRewindSpeed();
+                        int rewindTicks = Math.max(1, (int) Math.ceil(rec / Math.abs(speed)));
+                        field.setActive(true);
+                        field.startRewind(rewindTicks, speed);
+                        manager.broadcastFieldSync(field);
+                        manager.propagateChainRewind(field, rewindTicks, speed);
+                    }
+                }
+            }
+        }
+        be.lastRedstonePowered = powered;
+
+        // 2. Survival Temporal Flux consumption from adjacent/below Temporal Capacitors
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        List<TemporalCapacitorBlockEntity> capacitors = findConnectedCapacitors(serverLevel, pos);
+        double totalFlux = 0.0;
+        double maxFlux = 0.0;
+        for (TemporalCapacitorBlockEntity cap : capacitors) {
+            totalFlux += cap.getStoredFlux();
+            maxFlux += cap.getMaxFlux();
+        }
+        field.setFluxTelemetry(totalFlux, maxFlux);
+
+        if (cfg.requireFluxInSurvival && !field.isCreativeMode()) {
+            double cost = field.computeFluxCostPerTick();
+            if (cost > 0.0) {
+                if (totalFlux >= cost) {
+                    double remaining = cost;
+                    for (TemporalCapacitorBlockEntity cap : capacitors) {
+                        if (remaining <= 0.0) break;
+                        remaining -= cap.drainFlux(remaining);
+                    }
+                    field.setStarvedOfFlux(false);
+                } else {
+                    field.setStarvedOfFlux(true);
+                }
+            } else {
+                field.setStarvedOfFlux(false);
+            }
+        } else {
+            field.setStarvedOfFlux(false);
+        }
+
+        // 3. Sync blockstate ACTIVE property for lighting/visuals
+        boolean visuallyActive = field.isOperational();
+        if (state.hasProperty(ChronoAnchorBlock.ACTIVE) && state.getValue(ChronoAnchorBlock.ACTIVE) != visuallyActive) {
+            serverLevel.setBlock(pos, state.setValue(ChronoAnchorBlock.ACTIVE, visuallyActive), 3);
+        }
+    }
+
+    private static List<TemporalCapacitorBlockEntity> findConnectedCapacitors(ServerLevel level, BlockPos anchorPos) {
+        List<TemporalCapacitorBlockEntity> result = new ArrayList<>(2);
+        for (Direction dir : Direction.values()) {
+            BlockPos neighbor = anchorPos.relative(dir);
+            if (!level.isLoaded(neighbor)) continue;
+            BlockEntity neighborBe = level.getBlockEntity(neighbor);
+            if (neighborBe instanceof TemporalCapacitorBlockEntity cap) {
+                result.add(cap);
+            }
+        }
+        return result;
+    }
+
+    public int getComparatorOutput(ServerLevel level) {
+        ChronoField field = ChronoFieldManager.get(level).getField(fieldId);
+        if (field == null || !field.isOperational()) return 0;
+        return switch (field.getMode()) {
+            case STASIS -> 15;
+            case REWIND -> 12;
+            case LOOP -> Math.max(1, (int) Math.round(field.getLoopRecorder().getProgress() * 15.0));
+            case DILATION -> Math.max(1, Math.min(15, (int) Math.round(field.getEffectiveTimeScale() * 4.0)));
+        };
+    }
+
+    @Override
+    protected void saveAdditional(ValueOutput output) {
+        super.saveAdditional(output);
+        output.putString("FieldId", fieldId);
+        output.putInt("RedstoneMode", redstoneMode);
+        output.putBoolean("CreativeOwner", creativeOwner);
+    }
+
+    @Override
+    protected void loadAdditional(ValueInput input) {
+        super.loadAdditional(input);
+        this.fieldId = input.getStringOr("FieldId", defaultFieldId(worldPosition));
+        this.redstoneMode = input.getIntOr("RedstoneMode", REDSTONE_IGNORE);
+        this.creativeOwner = input.getBooleanOr("CreativeOwner", false);
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
+        return saveWithoutMetadata(registries);
+    }
+
+    @Nullable
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+}

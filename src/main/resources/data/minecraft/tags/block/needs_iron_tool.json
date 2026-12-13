@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "chronofield:chrono_anchor",
+    "chronofield:temporal_capacitor"
+  ]
+}

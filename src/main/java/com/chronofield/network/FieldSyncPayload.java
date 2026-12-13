@@ -1,0 +1,221 @@
+package com.chronofield.network;
+
+import com.chronofield.ChronoFieldMod;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.FieldShape;
+import com.chronofield.core.FieldVisibility;
+import com.chronofield.core.TargetFilterMode;
+import com.chronofield.core.TimeMode;
+import com.chronofield.loop.LoopRecorder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * S2C packet syncing a ChronoField's visual bounds, temporal mode, fractional tick accumulator,
+ * and Phase Caliper HUD telemetry to nearby clients.
+ */
+public record FieldSyncPayload(
+        ResourceKey<Level> dimension,
+        String fieldId,
+        FieldShape shape,
+        double cx, double cy, double cz,
+        double radius,
+        double minX, double minY, double minZ,
+        double maxX, double maxY, double maxZ,
+        TimeMode mode,
+        double configuredScale,
+        double effectiveScale,
+        double tickAccumulator,
+        boolean active,
+        boolean pausedUnloaded,
+        boolean starvedOfFlux,
+        boolean overloaded,
+        float lastTickMs,
+        double fluxCurrent,
+        double fluxMax,
+        int rewindRecordedTicks,
+        int rewindMaxTicks,
+        double rewindSpeed,
+        boolean autoRewindOnExplosion,
+        int rewindRemainingTicks,
+        int priority,
+        String loopState,
+        float loopProgress,
+        int loopRecordedLayers,
+        int loopMaxLayers,
+        ExemptionMode exemptionMode,
+        boolean localPlayerExempt,
+        boolean creativeMode,
+        FieldVisibility visibility,
+        TargetFilterMode filterMode,
+        List<Identifier> filteredEntities,
+        String linkedFieldId,
+        int linkedFollowerCount
+) implements CustomPacketPayload {
+
+    public static final Type<FieldSyncPayload> TYPE = new Type<>(
+            Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "field_sync")
+    );
+
+    public static final StreamCodec<RegistryFriendlyByteBuf, FieldSyncPayload> STREAM_CODEC =
+            StreamCodec.of(FieldSyncPayload::write, FieldSyncPayload::read);
+
+    public static FieldSyncPayload fromField(ResourceKey<Level> dimension, ChronoField field, boolean localPlayerExempt, int linkedFollowerCount) {
+        AABB b = field.getBoundingBox();
+        LoopRecorder loop = field.getLoopRecorder();
+        return new FieldSyncPayload(
+                dimension,
+                field.getId(),
+                field.getShape(),
+                field.getCenter().x, field.getCenter().y, field.getCenter().z,
+                field.getRadius(),
+                b.minX, b.minY, b.minZ,
+                b.maxX, b.maxY, b.maxZ,
+                field.getMode(),
+                field.getConfiguredTimeScale(),
+                field.getEffectiveTimeScale(),
+                field.getTickAccumulator(),
+                field.isActive(),
+                field.isPausedUnloadedChunk(),
+                field.isStarvedOfFlux(),
+                field.isOverloaded(),
+                field.getLastTickMs(),
+                field.getLastReportedFlux(),
+                field.getLastReportedMaxFlux(),
+                field.getCausalityRecorder().recordedTickCount(),
+                field.getMaxRewindTicks(),
+                field.getRewindSpeed(),
+                field.isAutoRewindOnExplosion(),
+                field.getRewindRemainingTicks(),
+                field.getPriority(),
+                loop.getState().name(),
+                loop.getProgress(),
+                loop.getRecordedLayerCount(),
+                loop.getMaxLayers(),
+                field.getExemptionMode(),
+                localPlayerExempt,
+                field.isCreativeMode(),
+                field.getVisibility(),
+                field.getFilterMode(),
+                List.copyOf(field.getFilteredEntityTypes()),
+                field.getLinkedRedstoneFieldId() != null ? field.getLinkedRedstoneFieldId() : "",
+                linkedFollowerCount
+        );
+    }
+
+    private static void write(RegistryFriendlyByteBuf buf, FieldSyncPayload p) {
+        buf.writeResourceKey(p.dimension);
+        buf.writeUtf(p.fieldId, 128);
+        buf.writeEnum(p.shape);
+        buf.writeDouble(p.cx);
+        buf.writeDouble(p.cy);
+        buf.writeDouble(p.cz);
+        buf.writeDouble(p.radius);
+        buf.writeDouble(p.minX);
+        buf.writeDouble(p.minY);
+        buf.writeDouble(p.minZ);
+        buf.writeDouble(p.maxX);
+        buf.writeDouble(p.maxY);
+        buf.writeDouble(p.maxZ);
+        buf.writeEnum(p.mode);
+        buf.writeDouble(p.configuredScale);
+        buf.writeDouble(p.effectiveScale);
+        buf.writeDouble(p.tickAccumulator);
+        buf.writeBoolean(p.active);
+        buf.writeBoolean(p.pausedUnloaded);
+        buf.writeBoolean(p.starvedOfFlux);
+        buf.writeBoolean(p.overloaded);
+        buf.writeFloat(p.lastTickMs);
+        buf.writeDouble(p.fluxCurrent);
+        buf.writeDouble(p.fluxMax);
+        buf.writeVarInt(p.rewindRecordedTicks);
+        buf.writeVarInt(p.rewindMaxTicks);
+        buf.writeDouble(p.rewindSpeed);
+        buf.writeBoolean(p.autoRewindOnExplosion);
+        buf.writeVarInt(p.rewindRemainingTicks);
+        buf.writeVarInt(p.priority);
+        buf.writeUtf(p.loopState, 32);
+        buf.writeFloat(p.loopProgress);
+        buf.writeVarInt(p.loopRecordedLayers);
+        buf.writeVarInt(p.loopMaxLayers);
+        buf.writeEnum(p.exemptionMode);
+        buf.writeBoolean(p.localPlayerExempt);
+        buf.writeBoolean(p.creativeMode);
+        buf.writeEnum(p.visibility);
+        buf.writeEnum(p.filterMode);
+        int count = Math.min(ChronoField.MAX_FILTERED_ENTITY_TYPES, p.filteredEntities.size());
+        buf.writeVarInt(count);
+        for (int i = 0; i < count; i++) {
+            buf.writeIdentifier(p.filteredEntities.get(i));
+        }
+        buf.writeUtf(p.linkedFieldId, 128);
+        buf.writeVarInt(p.linkedFollowerCount);
+    }
+
+    private static FieldSyncPayload read(RegistryFriendlyByteBuf buf) {
+        ResourceKey<Level> dim = buf.readResourceKey(Registries.DIMENSION);
+        String id = buf.readUtf(128);
+        FieldShape shape = buf.readEnum(FieldShape.class);
+        double cx = buf.readDouble(), cy = buf.readDouble(), cz = buf.readDouble();
+        double radius = buf.readDouble();
+        double minX = buf.readDouble(), minY = buf.readDouble(), minZ = buf.readDouble();
+        double maxX = buf.readDouble(), maxY = buf.readDouble(), maxZ = buf.readDouble();
+        TimeMode mode = buf.readEnum(TimeMode.class);
+        double cfgScale = buf.readDouble();
+        double effScale = buf.readDouble();
+        double acc = buf.readDouble();
+        boolean active = buf.readBoolean();
+        boolean paused = buf.readBoolean();
+        boolean starved = buf.readBoolean();
+        boolean overloaded = buf.readBoolean();
+        float tickMs = buf.readFloat();
+        double fluxCur = buf.readDouble();
+        double fluxMax = buf.readDouble();
+        int recTicks = buf.readVarInt();
+        int maxRewTicks = buf.readVarInt();
+        double rewSpeed = buf.readDouble();
+        boolean autoRew = buf.readBoolean();
+        int rewRem = buf.readVarInt();
+        int prio = buf.readVarInt();
+        String loopState = buf.readUtf(32);
+        float loopProg = buf.readFloat();
+        int loopRecLayers = buf.readVarInt();
+        int loopMaxLayers = buf.readVarInt();
+        ExemptionMode exempt = buf.readEnum(ExemptionMode.class);
+        boolean localExempt = buf.readBoolean();
+        boolean creative = buf.readBoolean();
+        FieldVisibility vis = buf.readEnum(FieldVisibility.class);
+        TargetFilterMode filterMode = buf.readEnum(TargetFilterMode.class);
+        int filterCount = Math.clamp(buf.readVarInt(), 0, ChronoField.MAX_FILTERED_ENTITY_TYPES);
+        List<Identifier> filtered = new ArrayList<>(filterCount);
+        for (int i = 0; i < filterCount; i++) {
+            filtered.add(buf.readIdentifier());
+        }
+        String linked = buf.readUtf(128);
+        int linkedFollowers = buf.readVarInt();
+        return new FieldSyncPayload(
+                dim, id, shape, cx, cy, cz, radius,
+                minX, minY, minZ, maxX, maxY, maxZ,
+                mode, cfgScale, effScale, acc,
+                active, paused, starved, overloaded,
+                tickMs, fluxCur, fluxMax, recTicks, maxRewTicks, rewSpeed, autoRew, rewRem, prio,
+                loopState, loopProg, loopRecLayers, loopMaxLayers, exempt, localExempt, creative, vis,
+                filterMode, filtered, linked, linkedFollowers
+        );
+    }
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
+    }
+}

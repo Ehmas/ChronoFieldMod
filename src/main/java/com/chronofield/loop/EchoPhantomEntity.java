@@ -1,0 +1,211 @@
+package com.chronofield.loop;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * Temporal Echo Phantom spawned during Loop mode playback.
+ * Replays recorded player movements, crouches, swings, and redstone/door interactions
+ * so the player can cooperate with their own past self (Braid / Talos Principle puzzles).
+ */
+public class EchoPhantomEntity extends Entity {
+    private static final EntityDataAccessor<String> DATA_FIELD_ID =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<String> DATA_SOURCE_NAME =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Boolean> DATA_SWINGING =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Float> DATA_LOOP_PROGRESS =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Integer> DATA_LAYER_INDEX =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.INT);
+
+    private int lifetimeWithoutController = 0;
+
+    public EchoPhantomEntity(EntityType<?> type, Level level) {
+        super(type, level);
+        this.noPhysics = false;
+        this.setNoGravity(true);
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(DATA_FIELD_ID, "");
+        builder.define(DATA_SOURCE_NAME, "Echo");
+        builder.define(DATA_SWINGING, false);
+        builder.define(DATA_LOOP_PROGRESS, 0.0f);
+        builder.define(DATA_LAYER_INDEX, 1);
+    }
+
+    public String getFieldId() {
+        return this.entityData.get(DATA_FIELD_ID);
+    }
+
+    public void setFieldId(String fieldId) {
+        this.entityData.set(DATA_FIELD_ID, fieldId == null ? "" : fieldId);
+    }
+
+    public String getSourcePlayerName() {
+        return this.entityData.get(DATA_SOURCE_NAME);
+    }
+
+    public void setSourcePlayerName(String name) {
+        this.entityData.set(DATA_SOURCE_NAME, name == null ? "Echo" : name);
+    }
+
+    public boolean isEchoSwinging() {
+        return this.entityData.get(DATA_SWINGING);
+    }
+
+    public float getLoopProgress() {
+        return this.entityData.get(DATA_LOOP_PROGRESS);
+    }
+
+    public int getLayerIndex() {
+        return this.entityData.get(DATA_LAYER_INDEX);
+    }
+
+    public void setLayerIndex(int layerIndex) {
+        this.entityData.set(DATA_LAYER_INDEX, Math.max(1, layerIndex));
+    }
+
+    /**
+     * Driven each tick by LoopRecorder during playback.
+     */
+    public void applyEchoFrame(ServerLevel level, EchoFrame frame, float loopProgress) {
+        this.lifetimeWithoutController = 0;
+
+        Vec3 target = new Vec3(frame.x(), frame.y(), frame.z());
+        Vec3 delta = target.subtract(this.position());
+        if (delta.lengthSqr() > 16.0) {
+            this.absSnapTo(frame.x(), frame.y(), frame.z(), frame.yRot(), frame.xRot());
+        } else {
+            this.setDeltaMovement(delta);
+            this.move(MoverType.SELF, delta);
+            this.setPos(frame.x(), frame.y(), frame.z());
+            this.setYRot(frame.yRot());
+            this.setXRot(frame.xRot());
+            this.setYHeadRot(frame.yRot());
+        }
+
+        this.setShiftKeyDown(frame.sneaking());
+        this.setSprinting(frame.sprinting());
+        this.entityData.set(DATA_SWINGING, frame.swinging());
+        this.entityData.set(DATA_LOOP_PROGRESS, loopProgress);
+
+        // Ensure pressure plates & tripwires under the EchoPhantom trigger cleanly
+        this.applyEffectsFromBlocks();
+
+        // Replay recorded block interaction (buttons, levers, doors, trapdoors)
+        if (frame.interactedBlock() != null) {
+            replayBlockInteraction(level, frame.interactedBlock());
+        }
+
+        // Subtle ethereal trail
+        if (this.tickCount % 3 == 0) {
+            level.sendParticles(
+                    ParticleTypes.END_ROD,
+                    this.getX(), this.getY() + 1.0, this.getZ(),
+                    1, 0.15, 0.35, 0.15, 0.005
+            );
+        }
+    }
+
+    private void replayBlockInteraction(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) return;
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof ButtonBlock button) {
+            button.press(state, level, pos, null);
+        } else if (state.getBlock() instanceof LeverBlock lever) {
+            lever.pull(state, level, pos, null);
+        } else if (state.getBlock() instanceof DoorBlock door) {
+            door.setOpen(this, level, state, pos, !door.isOpen(state));
+        } else if (state.getBlock() instanceof TrapDoorBlock) {
+            if (state.hasProperty(TrapDoorBlock.OPEN)) {
+                boolean open = !state.getValue(TrapDoorBlock.OPEN);
+                level.setBlock(pos, state.setValue(TrapDoorBlock.OPEN, open), 10);
+            }
+        }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!this.level().isClientSide()) {
+            lifetimeWithoutController++;
+            // Clean up orphaned echo phantoms if their field disappeared
+            if (lifetimeWithoutController > 200) {
+                this.discard();
+            }
+        }
+    }
+
+    @Override
+    public boolean isPickable() {
+        return false;
+    }
+
+    @Override
+    public boolean isPushable() {
+        return false;
+    }
+
+    @Override
+    public boolean isIgnoringBlockTriggers() {
+        // CRITICAL: Must return false so pressure plates & tripwires trigger when Echo walks over them!
+        return false;
+    }
+
+    @Override
+    public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+        // Echo phantoms are intangible temporal projections
+        return false;
+    }
+
+    @Override
+    protected void readAdditionalSaveData(ValueInput input) {
+        this.setFieldId(input.getStringOr("FieldId", ""));
+        this.setSourcePlayerName(input.getStringOr("SourceName", "Echo"));
+    }
+
+    @Override
+    protected void addAdditionalSaveData(ValueOutput output) {
+        output.putString("FieldId", this.getFieldId());
+        output.putString("SourceName", this.getSourcePlayerName());
+    }
+
+    @Nullable
+    public static EchoPhantomEntity spawnForField(ServerLevel level, EntityType<EchoPhantomEntity> type, String fieldId, String playerName, int layerIndex, EchoFrame firstFrame) {
+        EchoPhantomEntity echo = type.create(level, net.minecraft.world.entity.EntitySpawnReason.EVENT);
+        if (echo == null) return null;
+        echo.setFieldId(fieldId);
+        echo.setSourcePlayerName(playerName);
+        echo.setLayerIndex(layerIndex);
+        echo.absSnapTo(firstFrame.x(), firstFrame.y(), firstFrame.z(), firstFrame.yRot(), firstFrame.xRot());
+        level.addFreshEntity(echo);
+        return echo;
+    }
+
+    @Nullable
+    public static EchoPhantomEntity spawnForField(ServerLevel level, EntityType<EchoPhantomEntity> type, String fieldId, String playerName, EchoFrame firstFrame) {
+        return spawnForField(level, type, fieldId, playerName, 1, firstFrame);
+    }
+}

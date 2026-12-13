@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "chronofield",
+  "version": "${version}",
+  "name": "ChronoField",
+  "description": "Local temporal fields for Minecraft: Dilation, Stasis, Causal Rewind, Time Loops (Chrono-Echo), and Phase-Shift boundary physics.",
+  "authors": [
+    "PavahGit"
+  ],
+  "contact": {
+    "sources": "https://github.com/PavahGit/ChronoFieldMod"
+  },
+  "license": "Unlicense",
+  "icon": "assets/chronofield/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.chronofield.ChronoFieldMod"
+    ],
+    "client": [
+      "com.chronofield.client.ChronoFieldClient"
+    ]
+  },
+  "mixins": [
+    "chronofield.mixins.json",
+    {
+      "config": "chronofield.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.4",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

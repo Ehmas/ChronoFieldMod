@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "charged=false": {
+      "model": "chronofield:block/temporal_capacitor"
+    },
+    "charged=true": {
+      "model": "chronofield:block/temporal_capacitor_charged"
+    }
+  }
+}

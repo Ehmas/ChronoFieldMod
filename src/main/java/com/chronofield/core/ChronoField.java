@@ -1,0 +1,814 @@
+package com.chronofield.core;
+
+import com.chronofield.causality.CausalityRecorder;
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.loop.LoopRecorder;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Core data & runtime state of a single Chrono-Field.
+ */
+public final class ChronoField {
+    private final String id;
+    private final long createdOrder;
+
+    // Geometry
+    private FieldShape shape;
+    private Vec3 center;
+    private double radius;
+    private AABB box;
+
+    // Temporal configuration
+    private TimeMode mode;
+    private double configuredTimeScale; // 0.05..4.0 for DILATION, 0.0 for STASIS, -1.0..-2.0 for REWIND, 1.0 for LOOP
+    private double effectiveTimeScale;  // After redstone link, flux availability, and TPS budget throttling
+    private boolean active = true;
+    private boolean creativeMode = false; // Creative / command fields bypass survival flux & volume limits
+    private int priority = 0;
+    private FieldVisibility visibility = FieldVisibility.FULL;
+
+    // Exemption
+    private ExemptionMode exemptionMode = ExemptionMode.LISTED_ONLY;
+    private final Set<UUID> exemptPlayers = new HashSet<>();
+
+    // Target Entity Filter (defaults to ALL -> zero-cost short-circuit)
+    public static final int MAX_FILTERED_ENTITY_TYPES = 64;
+    private TargetFilterMode filterMode = TargetFilterMode.ALL;
+    private final Set<Identifier> filteredEntityTypes = new LinkedHashSet<>();
+
+    // Optional binding to a ChronoAnchor block and Chrono-Link
+    @Nullable
+    private BlockPos anchorPos;
+    @Nullable
+    private String linkedRedstoneFieldId;
+    private int redstoneOverridePower = -1; // -1 = none, 0..15 from direct analog or Chrono-Link
+
+    // Fractional Tick Accumulator (server-side)
+    private double tickAccumulator = 0.0;
+    private int ticksToRunThisServerTick = 1;
+
+    // Rewind runtime & per-field settings
+    private int rewindRemainingTicks = 0;
+    private double rewindAccumulator = 0.0;
+    private int maxRewindTicks = Math.clamp(ChronoFieldConfig.get().maxRingBufferTicks, 100, 3600);
+    private double rewindSpeed = -1.0;
+    private boolean autoRewindOnExplosion = false;
+    private int autoRewindDelayTicks = -1;
+    private long autoRewindFirstExplosionTick = -1L;
+    private int autoRewindCooldownTicks = 0;
+    private TimeMode postRewindMode = TimeMode.DILATION;
+    private double postRewindTimeScale = 1.0;
+
+    // Temporary pocket field lifetime (-1 = permanent, >= 0 = auto-expire countdown; skips causality recording!)
+    private int temporaryTicksRemaining = -1;
+
+    // Chunk safety & TPS budget telemetry
+    private boolean pausedUnloadedChunk = false;
+    private boolean starvedOfFlux = false;
+    private boolean overloaded = false;
+    private long nanosSpentThisTick = 0L;
+    private float lastTickMs = 0.0f;
+    private double lastReportedFlux = 0.0;
+    private double lastReportedMaxFlux = 0.0;
+
+    // Subsystems
+    private final CausalityRecorder causalityRecorder = new CausalityRecorder();
+    private final LoopRecorder loopRecorder = new LoopRecorder();
+
+    public ChronoField(String id, long createdOrder, FieldShape shape, Vec3 center, double radius, AABB box, TimeMode mode, double timeScale) {
+        this.id = id;
+        this.createdOrder = createdOrder;
+        this.shape = shape;
+        this.center = center;
+        this.radius = Math.max(1.0, radius);
+        this.box = shape == FieldShape.SPHERE
+                ? new AABB(center.x - this.radius, center.y - this.radius, center.z - this.radius,
+                center.x + this.radius, center.y + this.radius, center.z + this.radius)
+                : box;
+        this.mode = mode;
+        this.configuredTimeScale = clampScaleForMode(mode, timeScale);
+        this.effectiveTimeScale = this.configuredTimeScale;
+        this.causalityRecorder.setMaxTicks(this.maxRewindTicks);
+    }
+
+    public static ChronoField createSphere(String id, long order, Vec3 center, double radius, TimeMode mode, double scale) {
+        return new ChronoField(id, order, FieldShape.SPHERE, center, radius, AABB.ofSize(center, radius * 2, radius * 2, radius * 2), mode, scale);
+    }
+
+    public static ChronoField createBox(String id, long order, AABB box, TimeMode mode, double scale) {
+        Vec3 center = box.getCenter();
+        double halfDiag = Math.max(1.0, Math.max(box.getXsize(), Math.max(box.getYsize(), box.getZsize())) * 0.5);
+        return new ChronoField(id, order, FieldShape.BOX, center, halfDiag, box, mode, scale);
+    }
+
+    public static double clampScaleForMode(TimeMode mode, double scale) {
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        return switch (mode) {
+            case STASIS -> 0.0;
+            case REWIND -> Math.max(-2.0, Math.min(-0.5, scale < 0 ? scale : -1.0));
+            case LOOP -> 1.0;
+            case DILATION -> Math.max(cfg.minTimeScale, Math.min(cfg.maxTimeScale, scale));
+        };
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public long getCreatedOrder() {
+        return createdOrder;
+    }
+
+    public FieldShape getShape() {
+        return shape;
+    }
+
+    public void setShape(FieldShape shape) {
+        this.shape = shape;
+        if (shape == FieldShape.SPHERE) {
+            recomputeSphereBox();
+        }
+    }
+
+    public Vec3 getCenter() {
+        return center;
+    }
+
+    public double getRadius() {
+        return radius;
+    }
+
+    public void setSphereBounds(Vec3 center, double radius) {
+        this.shape = FieldShape.SPHERE;
+        this.center = center;
+        this.radius = Math.max(1.0, radius);
+        recomputeSphereBox();
+    }
+
+    public void setBoxBounds(AABB box) {
+        this.shape = FieldShape.BOX;
+        this.box = box;
+        this.center = box.getCenter();
+        this.radius = Math.max(1.0, Math.max(box.getXsize(), Math.max(box.getYsize(), box.getZsize())) * 0.5);
+    }
+
+    private void recomputeSphereBox() {
+        this.box = new AABB(
+                center.x - radius, center.y - radius, center.z - radius,
+                center.x + radius, center.y + radius, center.z + radius
+        );
+    }
+
+    public AABB getBoundingBox() {
+        return box;
+    }
+
+    public double getApproximateVolume() {
+        if (shape == FieldShape.SPHERE) {
+            return (4.0 / 3.0) * Math.PI * radius * radius * radius;
+        }
+        return box.getXsize() * box.getYsize() * box.getZsize();
+    }
+
+    public boolean contains(double x, double y, double z) {
+        if (!box.contains(x, y, z)) {
+            return false;
+        }
+        if (shape == FieldShape.SPHERE) {
+            double dx = x - center.x;
+            double dy = y - center.y;
+            double dz = z - center.z;
+            return (dx * dx + dy * dy + dz * dz) <= (radius * radius);
+        }
+        return true;
+    }
+
+    public boolean contains(BlockPos pos) {
+        return contains(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+    }
+
+    public TimeMode getMode() {
+        return mode;
+    }
+
+    public void setMode(TimeMode mode) {
+        this.mode = mode;
+        this.configuredTimeScale = clampScaleForMode(mode, this.configuredTimeScale);
+    }
+
+    public double getConfiguredTimeScale() {
+        return configuredTimeScale;
+    }
+
+    public void setConfiguredTimeScale(double scale) {
+        this.configuredTimeScale = clampScaleForMode(this.mode, scale);
+    }
+
+    public double getEffectiveTimeScale() {
+        if (!isOperational()) {
+            return 1.0;
+        }
+        return effectiveTimeScale;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    public boolean isOperational() {
+        return active && !pausedUnloadedChunk && !starvedOfFlux;
+    }
+
+    public boolean isTemporary() {
+        return temporaryTicksRemaining >= 0;
+    }
+
+    public int getTemporaryTicksRemaining() {
+        return temporaryTicksRemaining;
+    }
+
+    public void setTemporaryTicksRemaining(int ticks) {
+        this.temporaryTicksRemaining = ticks;
+    }
+
+    public boolean tickTemporaryLifetime() {
+        if (temporaryTicksRemaining < 0) return false;
+        temporaryTicksRemaining--;
+        return temporaryTicksRemaining <= 0;
+    }
+
+    public boolean isCreativeMode() {
+        return creativeMode;
+    }
+
+    public void setCreativeMode(boolean creativeMode) {
+        this.creativeMode = creativeMode;
+    }
+
+    public int getPriority() {
+        return priority;
+    }
+
+    public void setPriority(int priority) {
+        this.priority = priority;
+    }
+
+    public FieldVisibility getVisibility() {
+        return visibility;
+    }
+
+    public void setVisibility(FieldVisibility visibility) {
+        this.visibility = visibility != null ? visibility : FieldVisibility.FULL;
+    }
+
+    public ExemptionMode getExemptionMode() {
+        return exemptionMode;
+    }
+
+    public void setExemptionMode(ExemptionMode exemptionMode) {
+        this.exemptionMode = exemptionMode;
+    }
+
+    public Set<UUID> getExemptPlayers() {
+        return Collections.unmodifiableSet(exemptPlayers);
+    }
+
+    public boolean addExemptPlayer(UUID uuid) {
+        return exemptPlayers.add(uuid);
+    }
+
+    public boolean removeExemptPlayer(UUID uuid) {
+        return exemptPlayers.remove(uuid);
+    }
+
+    public boolean isPlayerExempt(Player player) {
+        if (player.isSpectator()) return true;
+        return switch (exemptionMode) {
+            case ALL_PLAYERS -> true;
+            case LISTED_ONLY -> exemptPlayers.contains(player.getUUID());
+            case NONE -> false;
+        };
+    }
+
+    public TargetFilterMode getFilterMode() {
+        return filterMode;
+    }
+
+    public void setFilterMode(TargetFilterMode filterMode) {
+        this.filterMode = filterMode != null ? filterMode : TargetFilterMode.ALL;
+    }
+
+    public Set<Identifier> getFilteredEntityTypes() {
+        return Collections.unmodifiableSet(filteredEntityTypes);
+    }
+
+    public void setFilteredEntityTypes(Collection<Identifier> ids) {
+        filteredEntityTypes.clear();
+        if (ids == null) return;
+        for (Identifier id : ids) {
+            if (id != null && filteredEntityTypes.size() < MAX_FILTERED_ENTITY_TYPES) {
+                filteredEntityTypes.add(id);
+            }
+        }
+    }
+
+    public boolean addFilteredEntityType(Identifier id) {
+        if (id == null || filteredEntityTypes.size() >= MAX_FILTERED_ENTITY_TYPES) {
+            return false;
+        }
+        return filteredEntityTypes.add(id);
+    }
+
+    public boolean removeFilteredEntityType(Identifier id) {
+        return id != null && filteredEntityTypes.remove(id);
+    }
+
+    public void clearFilteredEntityTypes() {
+        filteredEntityTypes.clear();
+    }
+
+    /**
+     * Whether this field affects blocks, fluids, random ticks, and BlockEntities.
+     * In WHITELIST ("Only listed mobs") and HOSTILES modes, blocks run at normal 1.0x speed.
+     */
+    public boolean affectsBlocks() {
+        return filterMode == TargetFilterMode.ALL || filterMode == TargetFilterMode.BLACKLIST;
+    }
+
+    /**
+     * Whether this field affects the given non-player entity according to TargetFilterMode.
+     * Fast O(1) short-circuit for the default ALL mode.
+     */
+    public boolean affectsEntity(Entity entity) {
+        return switch (filterMode) {
+            case ALL -> true;
+            case HOSTILES -> entity instanceof Enemy || entity instanceof Projectile || entity instanceof PrimedTnt;
+            case WHITELIST -> filteredEntityTypes.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+            case BLACKLIST -> !filteredEntityTypes.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+        };
+    }
+
+    @Nullable
+    public BlockPos getAnchorPos() {
+        return anchorPos;
+    }
+
+    public void setAnchorPos(@Nullable BlockPos anchorPos) {
+        this.anchorPos = anchorPos != null ? anchorPos.immutable() : null;
+    }
+
+    @Nullable
+    public String getLinkedRedstoneFieldId() {
+        return linkedRedstoneFieldId;
+    }
+
+    public void setLinkedRedstoneFieldId(@Nullable String linkedRedstoneFieldId) {
+        this.linkedRedstoneFieldId = linkedRedstoneFieldId;
+    }
+
+    public void setRedstoneOverridePower(int power) {
+        this.redstoneOverridePower = power;
+    }
+
+    public int getRedstoneOverridePower() {
+        return redstoneOverridePower;
+    }
+
+    public double getTickAccumulator() {
+        return tickAccumulator;
+    }
+
+    public int getTicksToRunThisServerTick() {
+        return ticksToRunThisServerTick;
+    }
+
+    public boolean isPausedUnloadedChunk() {
+        return pausedUnloadedChunk;
+    }
+
+    public void setPausedUnloadedChunk(boolean pausedUnloadedChunk) {
+        this.pausedUnloadedChunk = pausedUnloadedChunk;
+    }
+
+    public boolean isStarvedOfFlux() {
+        return starvedOfFlux;
+    }
+
+    public void setStarvedOfFlux(boolean starvedOfFlux) {
+        this.starvedOfFlux = starvedOfFlux;
+    }
+
+    public boolean isOverloaded() {
+        return overloaded;
+    }
+
+    public float getLastTickMs() {
+        return lastTickMs;
+    }
+
+    public void addNanosSpent(long nanos) {
+        this.nanosSpentThisTick += nanos;
+    }
+
+    public boolean isOverBudgetRightNow() {
+        double maxNanos = ChronoFieldConfig.get().maxMsPerTickPerField * 1_000_000.0;
+        return nanosSpentThisTick > maxNanos;
+    }
+
+    public void setFluxTelemetry(double current, double max) {
+        this.lastReportedFlux = current;
+        this.lastReportedMaxFlux = max;
+    }
+
+    public double getLastReportedFlux() {
+        return lastReportedFlux;
+    }
+
+    public double getLastReportedMaxFlux() {
+        return lastReportedMaxFlux;
+    }
+
+    public int getMaxRewindTicks() {
+        return maxRewindTicks;
+    }
+
+    public void setMaxRewindTicks(int ticks) {
+        this.maxRewindTicks = Math.clamp(ticks, 100, 3600); // 5s..180s
+        this.causalityRecorder.setMaxTicks(this.maxRewindTicks);
+    }
+
+    public double getRewindSpeed() {
+        return rewindSpeed;
+    }
+
+    public void setRewindSpeed(double speed) {
+        this.rewindSpeed = clampScaleForMode(TimeMode.REWIND, speed);
+    }
+
+    public boolean isAutoRewindOnExplosion() {
+        return autoRewindOnExplosion;
+    }
+
+    public void setAutoRewindOnExplosion(boolean autoRewindOnExplosion) {
+        this.autoRewindOnExplosion = autoRewindOnExplosion;
+        if (!autoRewindOnExplosion) {
+            cancelPendingAutoRewind();
+        }
+    }
+
+    public boolean hasPendingAutoRewind() {
+        return autoRewindDelayTicks >= 0;
+    }
+
+    public void cancelPendingAutoRewind() {
+        this.autoRewindDelayTicks = -1;
+        this.autoRewindFirstExplosionTick = -1L;
+    }
+
+    /**
+     * Arms or refreshes the 2-second Auto-Rewind countdown after an explosion occurs inside this field.
+     * Supports chained explosions (up to 6s max wait from the first blast) without starving rollback.
+     */
+    public void notifyExplosionForAutoRewind(long gameTime) {
+        if (!autoRewindOnExplosion || !isOperational() || isTemporary()) return;
+        if (mode == TimeMode.REWIND || mode == TimeMode.LOOP) return;
+        if (autoRewindCooldownTicks > 0) return;
+
+        if (autoRewindFirstExplosionTick < 0L) {
+            autoRewindFirstExplosionTick = gameTime;
+            autoRewindDelayTicks = 40; // 2.0 seconds after explosion
+        } else {
+            long elapsed = Math.max(0L, gameTime - autoRewindFirstExplosionTick);
+            if (elapsed < 120L) {
+                // Extend slightly for multi-TNT chain reactions, capped at 6s from first blast
+                autoRewindDelayTicks = (int) Math.min(40L, 120L - elapsed);
+            }
+        }
+    }
+
+    /**
+     * Advances auto-rewind cooldown/countdown once per server tick.
+     * Returns the number of recorded history ticks to rewind when ready, or 0 if not triggering this tick.
+     */
+    public int tickAutoRewind(long gameTime) {
+        if (autoRewindCooldownTicks > 0) {
+            autoRewindCooldownTicks--;
+        }
+        if (autoRewindDelayTicks < 0) {
+            return 0;
+        }
+        if (!autoRewindOnExplosion || !isOperational() || isTemporary()
+                || mode == TimeMode.REWIND || mode == TimeMode.LOOP) {
+            cancelPendingAutoRewind();
+            return 0;
+        }
+        autoRewindDelayTicks--;
+        if (autoRewindDelayTicks > 0) {
+            return 0;
+        }
+        long elapsed = autoRewindFirstExplosionTick >= 0L ? Math.max(0L, gameTime - autoRewindFirstExplosionTick) : 40L;
+        cancelPendingAutoRewind();
+        int recorded = causalityRecorder.recordedTickCount();
+        if (recorded <= 0) {
+            return 0;
+        }
+        // Rewind to ~5 seconds (100t) before the first explosion so TNT (4s fuse) & Creeper blasts
+        // fully undo without erasing unrelated earlier building history!
+        int desiredHistory = (int) Math.min(recorded, elapsed + 100L);
+        this.autoRewindCooldownTicks = 20;
+        return Math.max(1, desiredHistory);
+    }
+
+    public void startRewind(int durationTicks, double speed) {
+        cancelPendingAutoRewind();
+        if (this.mode != TimeMode.REWIND) {
+            if (this.mode == TimeMode.DILATION) {
+                this.postRewindMode = TimeMode.DILATION;
+                this.postRewindTimeScale = this.configuredTimeScale;
+            } else {
+                // Returning from Stasis/Loop -> Rewind cleanly releases to normal 1.0x time
+                this.postRewindMode = TimeMode.DILATION;
+                this.postRewindTimeScale = 1.0;
+            }
+        }
+        this.causalityRecorder.flushPendingSnapshot();
+        this.mode = TimeMode.REWIND;
+        this.rewindSpeed = clampScaleForMode(TimeMode.REWIND, speed);
+        this.configuredTimeScale = this.rewindSpeed;
+        this.effectiveTimeScale = this.configuredTimeScale;
+        this.ticksToRunThisServerTick = 0;
+        this.rewindRemainingTicks = Math.max(1, durationTicks);
+        this.rewindAccumulator = 0.0;
+    }
+
+    public void finishRewind() {
+        this.rewindRemainingTicks = 0;
+        this.rewindAccumulator = 0.0;
+        this.mode = this.postRewindMode == TimeMode.REWIND ? TimeMode.DILATION : this.postRewindMode;
+        this.configuredTimeScale = clampScaleForMode(this.mode, this.postRewindTimeScale);
+        this.effectiveTimeScale = this.configuredTimeScale;
+    }
+
+    public int getRewindRemainingTicks() {
+        return rewindRemainingTicks;
+    }
+
+    public int consumeRewindSteps() {
+        if (mode != TimeMode.REWIND || rewindRemainingTicks <= 0) {
+            return 0;
+        }
+        double speed = Math.abs(effectiveTimeScale);
+        rewindAccumulator += Math.max(0.5, Math.min(2.0, speed));
+        int steps = (int) Math.floor(rewindAccumulator);
+        rewindAccumulator -= steps;
+        rewindRemainingTicks = Math.max(0, rewindRemainingTicks - 1);
+        return steps;
+    }
+
+    public CausalityRecorder getCausalityRecorder() {
+        return causalityRecorder;
+    }
+
+    public LoopRecorder getLoopRecorder() {
+        return loopRecorder;
+    }
+
+    /**
+     * Called once per server tick by ChronoFieldManager to advance the Fractional Tick Accumulator
+     * and apply TPS budget throttling, volume safety caps, and analog redstone speed scaling.
+     */
+    public void advanceTickAccumulator() {
+        this.lastTickMs = (float) (this.nanosSpentThisTick / 1_000_000.0);
+        double maxMs = ChronoFieldConfig.get().maxMsPerTickPerField;
+        boolean wasOverloaded = this.lastTickMs > maxMs;
+        this.overloaded = wasOverloaded;
+        this.nanosSpentThisTick = 0L;
+
+        if (!isOperational()) {
+            this.effectiveTimeScale = 1.0;
+            this.ticksToRunThisServerTick = 1;
+            return;
+        }
+
+        double desired = switch (mode) {
+            case STASIS -> 0.0;
+            case REWIND -> configuredTimeScale; // negative
+            case LOOP -> 1.0;
+            case DILATION -> {
+                if (redstoneOverridePower >= 0) {
+                    // Analog redstone mapping: 0 -> 0.05x, 7 -> 1.0x, 15 -> 4.0x
+                    if (redstoneOverridePower <= 7) {
+                        yield 0.05 + (redstoneOverridePower / 7.0) * 0.95;
+                    } else {
+                        yield 1.0 + ((redstoneOverridePower - 7) / 8.0) * 3.0;
+                    }
+                }
+                yield configuredTimeScale;
+            }
+        };
+
+        // Volume safety cap for acceleration in survival mode
+        if (!creativeMode && desired > 1.0) {
+            double vol = getApproximateVolume();
+            double maxVol = ChronoFieldConfig.get().maxAcceleratedVolumeBlocks;
+            if (vol > maxVol) {
+                double ratio = Math.max(0.1, maxVol / vol);
+                desired = 1.0 + (desired - 1.0) * ratio;
+            }
+        }
+
+        // Dynamic TPS budget throttling: if previous tick exceeded maxMsPerTick, clamp acceleration
+        if (wasOverloaded && desired > 1.0) {
+            desired = Math.max(1.0, desired * 0.5);
+        }
+
+        this.effectiveTimeScale = desired;
+
+        if (mode == TimeMode.STASIS || mode == TimeMode.REWIND) {
+            // During Stasis and Rewind, forward ticks are suppressed!
+            this.ticksToRunThisServerTick = 0;
+            return;
+        }
+
+        if (mode == TimeMode.LOOP) {
+            this.ticksToRunThisServerTick = 1;
+            this.tickAccumulator = 0.0;
+            return;
+        }
+
+        // Dilation Fractional Tick Accumulator
+        this.tickAccumulator += this.effectiveTimeScale;
+        int ticks = (int) Math.floor(this.tickAccumulator);
+        // Safety cap at 4 ticks per server tick
+        ticks = Math.max(0, Math.min(4, ticks));
+        this.tickAccumulator -= ticks;
+        if (this.tickAccumulator < 0.0) {
+            this.tickAccumulator = 0.0;
+        }
+        this.ticksToRunThisServerTick = ticks;
+    }
+
+    public double computeFluxCostPerTick() {
+        if (creativeMode || !active || pausedUnloadedChunk) return 0.0;
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        double volumeFactor = Math.max(0.5, Math.cbrt(getApproximateVolume()) / 8.0);
+        return switch (mode) {
+            case STASIS -> cfg.fluxCostPerTickStasis * volumeFactor;
+            case REWIND -> cfg.fluxCostPerTickRewind * volumeFactor;
+            case LOOP -> cfg.fluxCostPerTickLoop * volumeFactor;
+            case DILATION -> {
+                double deviation = Math.abs(effectiveTimeScale - 1.0);
+                if (deviation < 0.01) yield 0.0;
+                yield cfg.fluxCostPerTickDilation * (1.0 + deviation * 1.5) * volumeFactor;
+            }
+        };
+    }
+
+    // ---- Serialization ----
+
+    public CompoundTag saveToTag() {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("Id", id);
+        tag.putLong("CreatedOrder", createdOrder);
+        tag.putString("Shape", shape.getSerializedName());
+        tag.putDouble("Cx", center.x);
+        tag.putDouble("Cy", center.y);
+        tag.putDouble("Cz", center.z);
+        tag.putDouble("Radius", radius);
+        tag.putDouble("MinX", box.minX);
+        tag.putDouble("MinY", box.minY);
+        tag.putDouble("MinZ", box.minZ);
+        tag.putDouble("MaxX", box.maxX);
+        tag.putDouble("MaxY", box.maxY);
+        tag.putDouble("MaxZ", box.maxZ);
+        TimeMode persistMode = (mode == TimeMode.REWIND)
+                ? (postRewindMode == TimeMode.REWIND ? TimeMode.DILATION : postRewindMode)
+                : mode;
+        double persistScale = (mode == TimeMode.REWIND)
+                ? clampScaleForMode(persistMode, postRewindTimeScale)
+                : configuredTimeScale;
+        tag.putString("Mode", persistMode.getSerializedName());
+        tag.putDouble("TimeScale", persistScale);
+        tag.putBoolean("Active", active);
+        tag.putBoolean("Creative", creativeMode);
+        tag.putInt("Priority", priority);
+        tag.putString("Visibility", visibility.getSerializedName());
+        tag.putString("ExemptionMode", exemptionMode.getSerializedName());
+        tag.putString("FilterMode", filterMode.getSerializedName());
+        tag.putInt("LoopDuration", loopRecorder.getDurationTicks());
+        tag.putInt("MaxEchoLayers", loopRecorder.getMaxLayers());
+        tag.putInt("MaxRewindTicks", maxRewindTicks);
+        tag.putDouble("RewindSpeed", rewindSpeed);
+        tag.putBoolean("AutoRewindOnExplosion", autoRewindOnExplosion);
+
+        if (anchorPos != null) {
+            tag.putLong("AnchorPos", anchorPos.asLong());
+        }
+        if (linkedRedstoneFieldId != null) {
+            tag.putString("LinkedField", linkedRedstoneFieldId);
+        }
+
+        ListTag exemptList = new ListTag();
+        for (UUID u : exemptPlayers) {
+            exemptList.add(StringTag.valueOf(u.toString()));
+        }
+        tag.put("ExemptPlayers", exemptList);
+
+        ListTag filterList = new ListTag();
+        for (Identifier entityId : filteredEntityTypes) {
+            filterList.add(StringTag.valueOf(entityId.toString()));
+        }
+        tag.put("FilteredEntities", filterList);
+        return tag;
+    }
+
+    public static ChronoField loadFromTag(CompoundTag tag) {
+        String id = tag.getStringOr("Id", "field");
+        long order = tag.getLongOr("CreatedOrder", 0L);
+        FieldShape shape = FieldShape.byName(tag.getStringOr("Shape", "sphere"));
+        Vec3 center = new Vec3(
+                tag.getDoubleOr("Cx", 0.0),
+                tag.getDoubleOr("Cy", 64.0),
+                tag.getDoubleOr("Cz", 0.0)
+        );
+        double radius = tag.getDoubleOr("Radius", 6.0);
+        AABB box = new AABB(
+                tag.getDoubleOr("MinX", center.x - radius),
+                tag.getDoubleOr("MinY", center.y - radius),
+                tag.getDoubleOr("MinZ", center.z - radius),
+                tag.getDoubleOr("MaxX", center.x + radius),
+                tag.getDoubleOr("MaxY", center.y + radius),
+                tag.getDoubleOr("MaxZ", center.z + radius)
+        );
+        TimeMode mode = TimeMode.byName(tag.getStringOr("Mode", "dilation"));
+        double scale = tag.getDoubleOr("TimeScale", 0.25);
+
+        ChronoField field = new ChronoField(id, order, shape, center, radius, box, mode, scale);
+        field.setActive(tag.getBooleanOr("Active", true));
+        field.setCreativeMode(tag.getBooleanOr("Creative", false));
+        field.setPriority(tag.getIntOr("Priority", 0));
+        field.setVisibility(FieldVisibility.byName(tag.getStringOr("Visibility", "full")));
+        field.setExemptionMode(ExemptionMode.byName(tag.getStringOr("ExemptionMode", "listed_only")));
+        field.setFilterMode(TargetFilterMode.byName(tag.getStringOr("FilterMode", "all")));
+        field.getLoopRecorder().setDurationTicks(tag.getIntOr("LoopDuration", 200));
+        field.getLoopRecorder().setMaxLayers(tag.getIntOr("MaxEchoLayers", 1));
+        field.setMaxRewindTicks(tag.getIntOr("MaxRewindTicks", ChronoFieldConfig.get().maxRingBufferTicks));
+        field.setRewindSpeed(tag.getDoubleOr("RewindSpeed", -1.0));
+        field.setAutoRewindOnExplosion(tag.getBooleanOr("AutoRewindOnExplosion", false));
+
+        if (tag.contains("AnchorPos")) {
+            field.setAnchorPos(BlockPos.of(tag.getLongOr("AnchorPos", 0L)));
+        }
+        String linked = tag.getStringOr("LinkedField", "");
+        if (!linked.isEmpty()) {
+            field.setLinkedRedstoneFieldId(linked);
+        }
+
+        ListTag exemptList = tag.getListOrEmpty("ExemptPlayers");
+        for (int i = 0; i < exemptList.size(); i++) {
+            String raw = exemptList.getStringOr(i, "");
+            if (!raw.isEmpty()) {
+                try {
+                    field.addExemptPlayer(UUID.fromString(raw));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+
+        ListTag filterList = tag.getListOrEmpty("FilteredEntities");
+        for (int i = 0; i < filterList.size(); i++) {
+            String raw = filterList.getStringOr(i, "");
+            if (!raw.isEmpty()) {
+                Identifier parsed = Identifier.tryParse(raw);
+                if (parsed != null) {
+                    field.addFilteredEntityType(parsed);
+                }
+            }
+        }
+        return field;
+    }
+}

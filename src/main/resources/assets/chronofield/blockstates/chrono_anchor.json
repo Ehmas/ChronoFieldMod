@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "chronofield:block/chrono_anchor"
+    },
+    "active=true": {
+      "model": "chronofield:block/chrono_anchor_active"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CQC",
+    "ABA",
+    "CRC"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "Q": "minecraft:quartz",
+    "A": "minecraft:amethyst_shard",
+    "B": "minecraft:amethyst_block",
+    "R": "minecraft:redstone_block"
+  },
+  "result": {
+    "id": "chronofield:temporal_capacitor",
+    "count": 1
+  }
+}

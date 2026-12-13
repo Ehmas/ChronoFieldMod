@@ -1,0 +1,409 @@
+package com.chronofield.core;
+
+import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.loop.EchoPhantomEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.SteppedInterpolationTracker;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.TickingBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
+
+/**
+ * Central Temporal Tick Engine called by Mixin injection points:
+ * - ServerLevel#tickChunk (Random ticks)
+ * - ServerLevel#tickBlock & ServerLevel#tickFluid (Scheduled ticks)
+ * - ServerLevel#tickNonPassenger (Entity ticks)
+ * - Level#tickBlockEntities (BlockEntity ticks)
+ * - Level#setBlock (Causality Delta recording)
+ * Includes re-entrancy guards and per-field nanosecond TPS budget accounting.
+ */
+public final class TemporalTickScheduler {
+    private static final ThreadLocal<Boolean> IN_EXTRA_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
+    private static final ThreadLocal<Boolean> IN_EXTRA_BLOCK_TICK = ThreadLocal.withInitial(() -> false);
+    private static final ThreadLocal<Boolean> IN_EXTRA_FLUID_TICK = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * Optional client-side hook registered by ChronoFieldClient to evaluate BlockEntity ticks on ClientLevel
+     * without introducing a hard dependency on client-only classes in main sourceSet.
+     */
+    @FunctionalInterface
+    public interface ClientBlockEntityTickEvaluator {
+        int evaluate(Level level, BlockPos pos);
+    }
+
+    private static volatile ClientBlockEntityTickEvaluator clientBlockEntityEvaluator;
+
+    public static void setClientBlockEntityEvaluator(ClientBlockEntityTickEvaluator evaluator) {
+        clientBlockEntityEvaluator = evaluator;
+    }
+
+    private TemporalTickScheduler() {}
+
+    /**
+     * Evaluates whether an entity tick should be cancelled (0x / slow tick skip),
+     * run normally (1x), or run multiple times (accelerated > 1.0x).
+     * Returns the number of ticks to run (0 = cancel, 1 = normal, 2..4 = accelerated).
+     */
+    public static int evaluateEntityTick(ServerLevel level, Entity entity) {
+        if (IN_EXTRA_ENTITY_TICK.get()) return 1;
+        if (entity instanceof EchoPhantomEntity) return 1;
+        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return 1;
+
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+
+        // Single-entity local stasis from Phase Caliper
+        if (manager.isEntityInLocalStasis(entity.getUUID())) {
+            manager.getPhaseShiftPhysics().updateBoundaryState(entity, 0.0, true);
+            return 0;
+        }
+
+        double cy = entity.getY() + entity.getBbHeight() * 0.5;
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAt(entity.getX(), cy, entity.getZ(), entity);
+
+        // Players are never hard-cancelled on server tick (which would break packets/kick them);
+        // instead non-exempt players get synchronized movement scaling on both client & server!
+        if (entity instanceof Player player) {
+            if (resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(player)) {
+                applyNonExemptPlayerTimeScale(player, resolved.effectiveScale());
+            }
+            return 1;
+        }
+
+        // During Rewind, CausalityRecorder owns entity positioning & gravity; do not let PhaseShiftPhysics fight it
+        if (resolved.effectiveMode() == TimeMode.REWIND) {
+            return 0;
+        }
+
+        boolean inField = resolved.primaryField() != null;
+        manager.getPhaseShiftPhysics().updateBoundaryState(entity, resolved.effectiveScale(), inField);
+
+        if (!inField) {
+            return 1;
+        }
+
+        if (resolved.primaryField().isOverBudgetRightNow() && resolved.ticksToRun() > 1) {
+            return 1;
+        }
+        return resolved.ticksToRun();
+    }
+
+    private static void applyNonExemptPlayerTimeScale(Player player, double scale) {
+        if (scale <= 0.0) {
+            // Stasis: freeze velocity cleanly while keeping connection alive
+            player.setDeltaMovement(Vec3.ZERO);
+            player.fallDistance = 0.0;
+        } else if (scale < 0.95) {
+            Vec3 vel = player.getDeltaMovement();
+            double factor = Math.max(0.12, Math.sqrt(scale));
+            player.setDeltaMovement(vel.x * factor, vel.y * (vel.y < 0 ? factor : 1.0), vel.z * factor);
+        }
+    }
+
+    public static void runExtraEntityTicks(ServerLevel level, Entity entity, int extraTicks, ChronoField primaryField) {
+        if (extraTicks <= 0) return;
+        IN_EXTRA_ENTITY_TICK.set(true);
+        long start = System.nanoTime();
+        try {
+            for (int i = 0; i < extraTicks; i++) {
+                if (entity.isRemoved() || !entity.isAlive()) break;
+                if (primaryField.isOverBudgetRightNow()) break;
+                level.tickNonPassenger(entity);
+            }
+            // Record a per-real-tick waypoint in SteppedInterpolationTracker for accelerated mobs so
+            // multi-tick server packets reproduce curves/jumps smoothly on the client at 2x..4x speed!
+            if (!entity.isRemoved() && entity.getInterpolation().interpolationTracker() instanceof SteppedInterpolationTracker) {
+                entity.syncPosition = true;
+            }
+        } finally {
+            primaryField.addNanosSpent(System.nanoTime() - start);
+            IN_EXTRA_ENTITY_TICK.set(false);
+        }
+    }
+
+    /**
+     * Evaluates scheduled block ticks (redstone repeaters, comparators, pistons, falling sand, observers).
+     * When slowed/frozen (ticks == 0), reschedules the block tick 1 tick later so signals naturally delay
+     * without disappearing!
+     */
+    public static int evaluateScheduledBlockTick(ServerLevel level, BlockPos pos, Block block) {
+        if (IN_EXTRA_BLOCK_TICK.get()) return 1;
+        if (block.defaultBlockState().is(ChronoFieldTags.IMMUNE_BLOCKS)) return 1;
+
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) return 1;
+
+        int ticks = resolved.ticksToRun();
+        if (ticks == 0) {
+            // In Stasis / Dilation < 1x, defer by 1 tick so signals & fluids pause cleanly.
+            // In Rewind, cancel without rescheduling so future events don't leak into the restored past!
+            if (resolved.effectiveMode() != TimeMode.REWIND) {
+                level.scheduleTick(pos, block, 1);
+            }
+            return 0;
+        }
+        if (resolved.primaryField().isOverBudgetRightNow() && ticks > 1) {
+            return 1;
+        }
+        return ticks;
+    }
+
+    public static void runExtraBlockTicks(ServerLevel level, BlockPos pos, Block block, int extraTicks, ChronoField field) {
+        if (extraTicks <= 0) return;
+        IN_EXTRA_BLOCK_TICK.set(true);
+        long start = System.nanoTime();
+        try {
+            for (int i = 0; i < extraTicks; i++) {
+                if (field.isOverBudgetRightNow()) break;
+                BlockState state = level.getBlockState(pos);
+                if (!state.is(block)) break;
+                state.tick(level, pos, level.getRandom());
+            }
+        } finally {
+            field.addNanosSpent(System.nanoTime() - start);
+            IN_EXTRA_BLOCK_TICK.set(false);
+        }
+    }
+
+    /**
+     * Evaluates scheduled fluid ticks (water & lava flow).
+     */
+    public static int evaluateScheduledFluidTick(ServerLevel level, BlockPos pos, Fluid fluid) {
+        if (IN_EXTRA_FLUID_TICK.get()) return 1;
+
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) return 1;
+
+        int ticks = resolved.ticksToRun();
+        if (ticks == 0) {
+            if (resolved.effectiveMode() != TimeMode.REWIND) {
+                level.scheduleTick(pos, fluid, 1);
+            }
+            return 0;
+        }
+        if (resolved.primaryField().isOverBudgetRightNow() && ticks > 1) {
+            return 1;
+        }
+        return ticks;
+    }
+
+    public static void runExtraFluidTicks(ServerLevel level, BlockPos pos, Fluid fluid, int extraTicks, ChronoField field) {
+        if (extraTicks <= 0) return;
+        IN_EXTRA_FLUID_TICK.set(true);
+        long start = System.nanoTime();
+        try {
+            for (int i = 0; i < extraTicks; i++) {
+                if (field.isOverBudgetRightNow()) break;
+                BlockState state = level.getBlockState(pos);
+                if (!state.getFluidState().is(fluid)) break;
+                state.getFluidState().tick(level, pos, state);
+            }
+        } finally {
+            field.addNanosSpent(System.nanoTime() - start);
+            IN_EXTRA_FLUID_TICK.set(false);
+        }
+    }
+
+    /**
+     * Evaluates random block ticks inside ServerLevel#tickChunk (crop growth, leaf decay, ice melting, fire).
+     * Returns true if random ticks at this BlockPos should execute, and how many times.
+     */
+    public static int evaluateRandomTick(ServerLevel level, BlockPos pos, BlockState state) {
+        if (state.is(ChronoFieldTags.IMMUNE_BLOCKS)) return 1;
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) return 1;
+        if (resolved.primaryField().isOverBudgetRightNow() && resolved.ticksToRun() > 1) {
+            return 1;
+        }
+        return resolved.ticksToRun();
+    }
+
+    /**
+     * Fast O(1) check if a chunk has any fields before inspecting random ticks inside tickChunk.
+     */
+    public static boolean chunkHasFields(ServerLevel level, LevelChunk chunk) {
+        return ChronoFieldManager.get(level).getSpatialIndex().hasFieldsInChunk(chunk.getPos().x(), chunk.getPos().z());
+    }
+
+    /**
+     * Evaluates a TickingBlockEntity inside Level#tickBlockEntities.
+     * Note: ChronoAnchor and TemporalCapacitor are exempt so anchors/capacitors never freeze themselves!
+     */
+    public static void tickBlockEntityWithTemporalControl(Level level, TickingBlockEntity ticker) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            ClientBlockEntityTickEvaluator evaluator = clientBlockEntityEvaluator;
+            if (evaluator == null) {
+                ticker.tick();
+                return;
+            }
+            BlockPos pos = ticker.getPos();
+            BlockEntity clientBe = level.getBlockEntity(pos);
+            if (clientBe instanceof ChronoAnchorBlockEntity || clientBe instanceof TemporalCapacitorBlockEntity) {
+                ticker.tick();
+                return;
+            }
+            int clientTicks = evaluator.evaluate(level, pos);
+            for (int i = 0; i < clientTicks; i++) {
+                if (ticker.isRemoved()) break;
+                ticker.tick();
+            }
+            return;
+        }
+        BlockPos pos = ticker.getPos();
+        ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
+        List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
+        if (candidates == null || candidates.isEmpty()) {
+            // O(1) fast path: no fields in this chunk!
+            ticker.tick();
+            return;
+        }
+
+        BlockEntity be = serverLevel.getBlockEntity(pos);
+        if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity) {
+            ticker.tick();
+            return;
+        }
+        if (serverLevel.getBlockState(pos).is(ChronoFieldTags.IMMUNE_BLOCKS)) {
+            ticker.tick();
+            return;
+        }
+
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) {
+            ticker.tick();
+            return;
+        }
+
+        int ticks = resolved.ticksToRun();
+        if (ticks <= 0) {
+            return; // Frozen or skipped fractional tick!
+        }
+
+        ChronoField field = resolved.primaryField();
+        long start = System.nanoTime();
+        try {
+            ticker.tick();
+            for (int i = 1; i < ticks; i++) {
+                if (ticker.isRemoved() || field.isOverBudgetRightNow()) break;
+                ticker.tick();
+            }
+        } finally {
+            field.addNanosSpent(System.nanoTime() - start);
+        }
+    }
+
+    /**
+     * Captures block mutations for CausalityRecorder (Rewind) and LoopRecorder (Loop).
+     */
+    public static void onBlockMutated(
+            ServerLevel level,
+            BlockPos pos,
+            BlockState oldState,
+            BlockState newState,
+            CompoundTag oldBeNbt
+    ) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
+        if (candidates == null || candidates.isEmpty()) return;
+
+        CompoundTag newBeNbt = null;
+        BlockEntity newBe = level.getBlockEntity(pos);
+        if (newBe != null) {
+            try {
+                TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+                newBe.saveWithFullMetadata(out);
+                newBeNbt = out.buildResult();
+            } catch (Exception ignored) {
+            }
+        }
+
+        for (int i = 0; i < candidates.size(); i++) {
+            ChronoField field = candidates.get(i);
+            if (!field.isOperational() || field.isTemporary() || !field.affectsBlocks() || !field.contains(pos)) continue;
+
+            if (field.getMode() != TimeMode.REWIND && !field.getLoopRecorder().isApplyingReset()) {
+                field.getCausalityRecorder().recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt);
+            }
+            if (field.getMode() == TimeMode.LOOP) {
+                field.getLoopRecorder().recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt);
+            }
+        }
+    }
+
+    public static void onExplosion(ServerLevel level, double x, double y, double z) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        List<ChronoField> hits = manager.getSpatialIndex().queryPoint(x, y, z);
+        if (hits.isEmpty()) return;
+        BlockPos center = BlockPos.containing(x, y, z);
+        long gameTime = level.getGameTime();
+        for (ChronoField f : hits) {
+            if (f.isTemporary() || !f.affectsBlocks()) continue;
+            f.getCausalityRecorder().recordExplosionEvent(center);
+            if (f.isAutoRewindOnExplosion()) {
+                f.notifyExplosionForAutoRewind(gameTime);
+            }
+        }
+    }
+
+    /**
+     * Records an actual item pickup inside a ChronoField for CausalityLedger anti-dupe.
+     */
+    public static void onItemEntityPickedUp(ServerLevel level, ItemEntity itemEntity, Player player, ItemStack pickedUpStack) {
+        if (pickedUpStack.isEmpty()) return;
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        double x = itemEntity.getX(), y = itemEntity.getY(), z = itemEntity.getZ();
+
+        List<ChronoField> hits = manager.getSpatialIndex().queryPoint(x, y, z);
+        if (!hits.isEmpty()) {
+            long time = level.getGameTime();
+            BlockPos pos = itemEntity.blockPosition();
+            for (ChronoField f : hits) {
+                f.getCausalityRecorder().ledger().recordPickedUpEntity(
+                        itemEntity.getUUID(), player.getUUID(), pickedUpStack, pos, time
+                );
+            }
+        }
+    }
+
+    public static void onContainerItemExtracted(ServerLevel level, ServerPlayer player, BlockPos containerPos, ItemStack extracted) {
+        if (extracted.isEmpty()) return;
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        List<ChronoField> hits = manager.getSpatialIndex().queryPoint(
+                containerPos.getX() + 0.5, containerPos.getY() + 0.5, containerPos.getZ() + 0.5
+        );
+        for (ChronoField f : hits) {
+            f.getCausalityRecorder().ledger().recordExtraction(
+                    player.getUUID(), extracted, containerPos, level.getGameTime()
+            );
+        }
+    }
+
+    public static void onPlayerInteractBlock(ServerLevel level, ServerPlayer player, BlockPos pos) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        List<ChronoField> hits = manager.getSpatialIndex().queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+        for (ChronoField f : hits) {
+            if (f.getMode() == TimeMode.LOOP) {
+                f.getLoopRecorder().recordPlayerInteraction(player.getUUID(), pos);
+            }
+        }
+    }
+}

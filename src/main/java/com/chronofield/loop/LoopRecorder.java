@@ -1,0 +1,454 @@
+package com.chronofield.loop;
+
+import com.chronofield.causality.BlockDelta;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.registry.ModRegistry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.BasePressurePlateBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.AABB;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Multi-Layer Time Loop (Chrono-Echo) engine:
+ * - Supports 1..4 configurable Echo layers (maxLayers) per ChronoField.
+ * - Recording while IDLE (or when full) records Layer 1 fresh.
+ * - Recording while PLAYING with room left (recordedLayers < maxLayers) overdubs the next layer
+ *   while all previous EchoPhantoms play back live, allowing true multi-clone cooperative puzzles!
+ * - Zero background overhead when State == IDLE.
+ */
+public final class LoopRecorder {
+    public enum State {
+        IDLE,
+        RECORDING,
+        PLAYING
+    }
+
+    private static final class EchoLayer {
+        final int layerIndex; // 1-based
+        final List<List<BlockDelta>> blockTimeline;
+        final Map<UUID, List<EchoFrame>> playerTracks = new HashMap<>();
+        final Map<UUID, String> playerNames = new HashMap<>();
+        final Map<UUID, UUID> activeEchoEntityIds = new HashMap<>();
+
+        EchoLayer(int layerIndex, int durationTicks) {
+            this.layerIndex = layerIndex;
+            this.blockTimeline = new ArrayList<>(durationTicks);
+            for (int i = 0; i < durationTicks; i++) {
+                this.blockTimeline.add(new ArrayList<>());
+            }
+        }
+    }
+
+    private State state = State.IDLE;
+    private int durationTicks = 200; // default 10s
+    private int maxLayers = 1;       // configurable 1..4
+    private int cursorTick = 0;
+    private boolean applyingReset = false;
+
+    // Initial block states captured lazily on first mutation across all layers
+    private final Map<BlockPos, BlockState> initialBlockStates = new LinkedHashMap<>();
+    private final Map<BlockPos, CompoundTag> initialBlockEntityNbt = new HashMap<>();
+
+    // Committed Echo layers + active layer currently being recorded
+    private final List<EchoLayer> recordedLayers = new ArrayList<>();
+    @Nullable
+    private EchoLayer recordingLayer = null;
+    private final Map<UUID, BlockPos> pendingInteractions = new HashMap<>();
+
+    public State getState() {
+        return state;
+    }
+
+    public int getDurationTicks() {
+        return durationTicks;
+    }
+
+    public void setDurationTicks(int ticks) {
+        this.durationTicks = Math.clamp(ticks, 20, 1200);
+    }
+
+    public int getMaxLayers() {
+        return maxLayers;
+    }
+
+    public void setMaxLayers(int maxLayers, @Nullable ServerLevel level) {
+        this.maxLayers = Math.clamp(maxLayers, 1, 4);
+        while (recordedLayers.size() > this.maxLayers) {
+            EchoLayer removed = recordedLayers.removeLast();
+            if (level != null) {
+                cleanupLayerEchoes(level, removed);
+            }
+        }
+    }
+
+    public void setMaxLayers(int maxLayers) {
+        setMaxLayers(maxLayers, null);
+    }
+
+    public int getRecordedLayerCount() {
+        return recordedLayers.size();
+    }
+
+    public int getCursorTick() {
+        return cursorTick;
+    }
+
+    public boolean isApplyingReset() {
+        return applyingReset;
+    }
+
+    public boolean isEphemeralActive() {
+        // Ephemeral during playback AND during overdub recording (when prior layers are replaying)
+        return state == State.PLAYING || (state == State.RECORDING && !recordedLayers.isEmpty());
+    }
+
+    public float getProgress() {
+        return durationTicks > 0 ? Math.min(1.0f, (float) cursorTick / durationTicks) : 0.0f;
+    }
+
+    /**
+     * Starts recording Layer 1 fresh (or overdubs the next layer if currently PLAYING with room left
+     * and matching duration).
+     */
+    public void startRecording(ServerLevel level, @Nullable ChronoField field, int requestedDurationTicks) {
+        int clamped = Math.clamp(requestedDurationTicks, 20, 1200);
+        boolean canOverdub = (this.state == State.PLAYING)
+                && !this.recordedLayers.isEmpty()
+                && this.recordedLayers.size() < this.maxLayers
+                && this.durationTicks == clamped;
+
+        if (canOverdub) {
+            // Overdub next Echo layer while all previously recorded Echo layers play back live!
+            cleanupAllEchoes(level);
+            this.cursorTick = 0;
+            this.pendingInteractions.clear();
+            this.recordingLayer = new EchoLayer(this.recordedLayers.size() + 1, this.durationTicks);
+            this.state = State.RECORDING;
+            restoreInitialState(level);
+            if (field != null) {
+                spawnEchoesForAllLayers(level, field);
+            }
+            return;
+        }
+
+        // Fresh recording from Layer 1
+        stop(level);
+        this.durationTicks = clamped;
+        this.cursorTick = 0;
+        this.initialBlockStates.clear();
+        this.initialBlockEntityNbt.clear();
+        this.recordedLayers.clear();
+        this.pendingInteractions.clear();
+        this.recordingLayer = new EchoLayer(1, this.durationTicks);
+        this.state = State.RECORDING;
+    }
+
+    public void startRecording(ServerLevel level, int durationTicks) {
+        startRecording(level, null, durationTicks);
+    }
+
+    public void startPlayback(ServerLevel level, ChronoField field) {
+        if (recordedLayers.isEmpty()) {
+            this.state = State.IDLE;
+            return;
+        }
+        cleanupAllEchoes(level);
+        this.recordingLayer = null;
+        this.cursorTick = 0;
+        this.state = State.PLAYING;
+        restoreInitialState(level);
+        spawnEchoesForAllLayers(level, field);
+    }
+
+    public void stop(@Nullable ServerLevel level) {
+        if (level != null) {
+            cleanupAllEchoes(level);
+        }
+        this.state = State.IDLE;
+        this.recordingLayer = null;
+        this.cursorTick = 0;
+        this.pendingInteractions.clear();
+    }
+
+    public void recordPlayerInteraction(UUID playerId, BlockPos pos) {
+        if (state == State.RECORDING) {
+            pendingInteractions.put(playerId, pos.immutable());
+        }
+    }
+
+    public void recordBlockDelta(
+            BlockPos pos,
+            BlockState oldState,
+            BlockState newState,
+            @Nullable CompoundTag oldBeNbt,
+            @Nullable CompoundTag newBeNbt
+    ) {
+        if (applyingReset || state != State.RECORDING || recordingLayer == null) return;
+        if (oldState.is(ChronoFieldTags.IMMUNE_BLOCKS) || newState.is(ChronoFieldTags.IMMUNE_BLOCKS)) return;
+
+        BlockPos immutablePos = pos.immutable();
+        if (!initialBlockStates.containsKey(immutablePos)) {
+            initialBlockStates.put(immutablePos, oldState);
+            if (oldBeNbt != null) {
+                initialBlockEntityNbt.put(immutablePos, oldBeNbt.copy());
+            }
+        }
+        if (cursorTick >= 0 && cursorTick < recordingLayer.blockTimeline.size()) {
+            recordingLayer.blockTimeline.get(cursorTick)
+                    .add(new BlockDelta(immutablePos, oldState, newState, oldBeNbt, newBeNbt));
+        }
+    }
+
+    public void tick(ServerLevel level, ChronoField field) {
+        if (state == State.RECORDING) {
+            tickRecording(level, field);
+        } else if (state == State.PLAYING) {
+            tickPlayback(level, field);
+        }
+    }
+
+    private void tickRecording(ServerLevel level, ChronoField field) {
+        if (recordingLayer == null) {
+            state = State.IDLE;
+            return;
+        }
+
+        // If overdubbing Layer 2..N, replay all previously committed layers live during recording!
+        if (!recordedLayers.isEmpty()) {
+            float progress = getProgress();
+            for (EchoLayer layer : recordedLayers) {
+                replayLayerTick(level, field, layer, cursorTick, progress);
+            }
+        }
+
+        // Capture current players inside the field into recordingLayer
+        AABB box = field.getBoundingBox();
+        List<ServerPlayer> players = level.getEntitiesOfClass(ServerPlayer.class, box,
+                p -> field.contains(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ()));
+
+        for (ServerPlayer player : players) {
+            UUID id = player.getUUID();
+            recordingLayer.playerNames.put(id, player.getName().getString());
+            List<EchoFrame> track = recordingLayer.playerTracks.computeIfAbsent(id, k -> {
+                List<EchoFrame> list = new ArrayList<>(durationTicks);
+                for (int i = 0; i < cursorTick; i++) {
+                    list.add(null);
+                }
+                return list;
+            });
+            BlockPos interacted = pendingInteractions.remove(id);
+            track.add(new EchoFrame(
+                    player.getX(), player.getY(), player.getZ(),
+                    player.getYRot(), player.getXRot(),
+                    player.isShiftKeyDown(),
+                    player.isSprinting(),
+                    player.isSwinging(),
+                    interacted
+            ));
+        }
+
+        // Pad any tracked players who stepped outside this tick
+        for (Map.Entry<UUID, List<EchoFrame>> entry : recordingLayer.playerTracks.entrySet()) {
+            while (entry.getValue().size() <= cursorTick) {
+                entry.getValue().add(null);
+            }
+        }
+        pendingInteractions.clear();
+
+        cursorTick++;
+        if (cursorTick >= durationTicks) {
+            recordedLayers.add(recordingLayer);
+            recordingLayer = null;
+            // Automatically transition from RECORDING -> endless PLAYING loop with all layers!
+            startPlayback(level, field);
+        }
+    }
+
+    private void tickPlayback(ServerLevel level, ChronoField field) {
+        if (recordedLayers.isEmpty()) {
+            state = State.IDLE;
+            return;
+        }
+
+        if (cursorTick >= durationTicks) {
+            // Loop cycle restarts cleanly across all layers!
+            cursorTick = 0;
+            restoreInitialState(level);
+            cleanupAllEchoes(level);
+            spawnEchoesForAllLayers(level, field);
+        }
+
+        float progress = getProgress();
+        for (EchoLayer layer : recordedLayers) {
+            replayLayerTick(level, field, layer, cursorTick, progress);
+        }
+
+        cursorTick++;
+    }
+
+    private void replayLayerTick(ServerLevel level, ChronoField field, EchoLayer layer, int tick, float progress) {
+        // 1. Replay recorded non-player/world block mutations for this tick
+        if (tick < layer.blockTimeline.size()) {
+            List<BlockDelta> deltas = layer.blockTimeline.get(tick);
+            if (!deltas.isEmpty()) {
+                applyingReset = true;
+                try {
+                    for (BlockDelta delta : deltas) {
+                        if (!level.isLoaded(delta.pos())) continue;
+                        if (delta.newState().is(ChronoFieldTags.IMMUNE_BLOCKS)) continue;
+                        // Avoid double-toggling interactive redstone blocks that EchoPhantomEntity triggers physically
+                        Block b = delta.newState().getBlock();
+                        if (!layer.playerTracks.isEmpty() && (b instanceof ButtonBlock || b instanceof LeverBlock
+                                || b instanceof DoorBlock || b instanceof TrapDoorBlock
+                                || b instanceof BasePressurePlateBlock)) {
+                            continue;
+                        }
+                        level.setBlock(delta.pos(), delta.newState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
+                        CompoundTag newBeTag = delta.newBlockEntityNbt();
+                        if (newBeTag != null) {
+                            BlockEntity be = level.getBlockEntity(delta.pos());
+                            if (be != null) {
+                                try {
+                                    var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), newBeTag);
+                                    be.loadWithComponents(input);
+                                    be.setChanged();
+                                    level.sendBlockUpdated(delta.pos(), delta.newState(), delta.newState(), Block.UPDATE_CLIENTS);
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    applyingReset = false;
+                }
+            }
+        }
+
+        // 2. Drive EchoPhantom entities for this layer along their recorded frames
+        for (Map.Entry<UUID, List<EchoFrame>> entry : layer.playerTracks.entrySet()) {
+            UUID playerId = entry.getKey();
+            List<EchoFrame> frames = entry.getValue();
+            if (tick >= frames.size()) continue;
+            EchoFrame frame = frames.get(tick);
+            if (frame == null) continue;
+
+            UUID echoUuid = layer.activeEchoEntityIds.get(playerId);
+            EchoPhantomEntity echo = null;
+            if (echoUuid != null) {
+                Entity found = level.getEntity(echoUuid);
+                if (found instanceof EchoPhantomEntity phantom && !phantom.isRemoved()) {
+                    echo = phantom;
+                }
+            }
+            if (echo == null) {
+                echo = EchoPhantomEntity.spawnForField(
+                        level, ModRegistry.ECHO_PHANTOM_ENTITY, field.getId(),
+                        layer.playerNames.getOrDefault(playerId, "Echo"), layer.layerIndex, frame
+                );
+                if (echo != null) {
+                    layer.activeEchoEntityIds.put(playerId, echo.getUUID());
+                }
+            }
+            if (echo != null) {
+                echo.applyEchoFrame(level, frame, progress);
+            }
+        }
+    }
+
+    private void restoreInitialState(ServerLevel level) {
+        applyingReset = true;
+        try {
+            for (Map.Entry<BlockPos, BlockState> entry : initialBlockStates.entrySet()) {
+                BlockPos pos = entry.getKey();
+                if (!level.isLoaded(pos)) continue;
+                level.setBlock(
+                        pos,
+                        entry.getValue(),
+                        Block.UPDATE_CLIENTS
+                                | Block.UPDATE_KNOWN_SHAPE
+                                | Block.UPDATE_SUPPRESS_DROPS
+                                | Block.UPDATE_SKIP_ON_PLACE
+                                | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
+                );
+                CompoundTag beTag = initialBlockEntityNbt.get(pos);
+                if (beTag != null) {
+                    BlockEntity be = level.getBlockEntity(pos);
+                    if (be != null) {
+                        try {
+                            var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), beTag);
+                            be.loadWithComponents(input);
+                            be.setChanged();
+                            level.sendBlockUpdated(pos, entry.getValue(), entry.getValue(), Block.UPDATE_CLIENTS);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        } finally {
+            applyingReset = false;
+        }
+    }
+
+    private void spawnEchoesForAllLayers(ServerLevel level, ChronoField field) {
+        for (EchoLayer layer : recordedLayers) {
+            for (Map.Entry<UUID, List<EchoFrame>> entry : layer.playerTracks.entrySet()) {
+                List<EchoFrame> frames = entry.getValue();
+                EchoFrame first = null;
+                for (EchoFrame f : frames) {
+                    if (f != null) {
+                        first = f;
+                        break;
+                    }
+                }
+                if (first == null) continue;
+                EchoPhantomEntity echo = EchoPhantomEntity.spawnForField(
+                        level, ModRegistry.ECHO_PHANTOM_ENTITY, field.getId(),
+                        layer.playerNames.getOrDefault(entry.getKey(), "Echo"), layer.layerIndex, first
+                );
+                if (echo != null) {
+                    layer.activeEchoEntityIds.put(entry.getKey(), echo.getUUID());
+                }
+            }
+        }
+    }
+
+    private void cleanupAllEchoes(ServerLevel level) {
+        for (EchoLayer layer : recordedLayers) {
+            cleanupLayerEchoes(level, layer);
+        }
+        if (recordingLayer != null) {
+            cleanupLayerEchoes(level, recordingLayer);
+        }
+    }
+
+    private static void cleanupLayerEchoes(ServerLevel level, EchoLayer layer) {
+        for (UUID echoId : layer.activeEchoEntityIds.values()) {
+            Entity e = level.getEntity(echoId);
+            if (e != null && !e.isRemoved()) {
+                e.discard();
+            }
+        }
+        layer.activeEchoEntityIds.clear();
+    }
+}

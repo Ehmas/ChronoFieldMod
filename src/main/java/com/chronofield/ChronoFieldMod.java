@@ -1,0 +1,84 @@
+package com.chronofield;
+
+import com.chronofield.command.ChronoFieldCommand;
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.TemporalTickScheduler;
+import com.chronofield.network.ModNetworking;
+import com.chronofield.registry.ModRegistry;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.projectile.Projectile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class ChronoFieldMod implements ModInitializer {
+    public static final String MOD_ID = "chronofield";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    @Override
+    public void onInitialize() {
+        ChronoFieldConfig.load();
+        ModRegistry.registerAll();
+        ModNetworking.registerPayloadsAndServerHandlers();
+
+        // Register /chronofield command
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+                ChronoFieldCommand.register(dispatcher));
+
+        // Per-world start & end server tick hooks for accumulators, causality snapshots, Rewind & Loop playback
+        ServerTickEvents.START_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onStartServerTick());
+        ServerTickEvents.END_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onEndServerTick());
+
+        // Chunk load/unload safety: auto-pause fields spanning unloaded chunks
+        ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) ->
+                ChronoFieldManager.get(level).onChunkStatusChanged(chunk.getPos()));
+        ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
+                ChronoFieldManager.get(level).onChunkStatusChanged(chunk.getPos()));
+
+        // Record player block interactions (buttons, levers, doors) during Loop recording
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            if (!world.isClientSide() && world instanceof ServerLevel serverLevel && player instanceof ServerPlayer sp) {
+                TemporalTickScheduler.onPlayerInteractBlock(serverLevel, sp, hitResult.getBlockPos());
+            }
+            return InteractionResult.PASS;
+        });
+
+        // Projectile-only Kinetic Storage for directly attackable frozen projectiles (e.g. Ghast Fireballs)
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (!world.isClientSide() && world instanceof ServerLevel serverLevel
+                    && player instanceof ServerPlayer sp
+                    && entity instanceof Projectile proj) {
+                ChronoFieldManager mgr = ChronoFieldManager.get(serverLevel);
+                if (mgr.getPhaseShiftPhysics().isLockedInStasis(proj.getUUID())
+                        || mgr.isEntityInLocalStasis(proj.getUUID())) {
+                    mgr.getPhaseShiftPhysics().chargeFrozenProjectile(serverLevel, proj, sp.getLookAngle(), sp);
+                    return InteractionResult.SUCCESS;
+                }
+            }
+            return InteractionResult.PASS;
+        });
+
+        // Sync active ChronoFields when a player joins
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayer player = handler.getPlayer();
+            ChronoFieldManager.get(player.level()).syncAllToPlayer(player);
+        });
+
+        // Clean up managers on world unload / server stop
+        ServerLevelEvents.UNLOAD.register((server, level) -> ChronoFieldManager.clearLevel(level));
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> ChronoFieldManager.clearAll());
+
+        LOGGER.info("ChronoField initialized for Minecraft 26.4 (Fabric).");
+    }
+}

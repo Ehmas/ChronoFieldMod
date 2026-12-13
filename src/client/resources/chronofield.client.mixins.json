@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "package": "com.chronofield.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ClientLevelMixin",
+    "ClientPacketListenerMixin",
+    "ParticleAccessor",
+    "ParticleGroupMixin",
+    "EntityRenderDispatcherMixin",
+    "BlockEntityRenderDispatcherMixin",
+    "SoundEngineMixin",
+    "LevelRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

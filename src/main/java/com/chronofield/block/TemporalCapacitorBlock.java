@@ -1,0 +1,101 @@
+package com.chronofield.block;
+
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.registry.ModRegistry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.phys.BlockHitResult;
+import org.jetbrains.annotations.Nullable;
+
+public class TemporalCapacitorBlock extends BaseEntityBlock {
+    public static final BooleanProperty CHARGED = BooleanProperty.create("charged");
+
+    public TemporalCapacitorBlock(Properties properties) {
+        super(properties);
+        this.registerDefaultState(this.stateDefinition.any().setValue(CHARGED, false));
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(CHARGED);
+    }
+
+    @Nullable
+    @Override
+    public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+        return new TemporalCapacitorBlockEntity(pos, state);
+    }
+
+    @Nullable
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+        if (level.isClientSide()) return null;
+        return createTickerHelper(type, ModRegistry.TEMPORAL_CAPACITOR_BE, TemporalCapacitorBlockEntity::serverTick);
+    }
+
+    @Override
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (level.isClientSide()) {
+            return InteractionResult.SUCCESS;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof TemporalCapacitorBlockEntity cap && level instanceof ServerLevel serverLevel) {
+            // Infuse XP into Temporal Flux if player has XP and capacitor isn't full
+            if (cap.getStoredFlux() < cap.getMaxFlux() && (player.isCreative() || player.totalExperience > 0)) {
+                int xpToTake = player.isShiftKeyDown() ? 50 : 10;
+                if (!player.isCreative()) {
+                    xpToTake = Math.min(xpToTake, player.totalExperience);
+                }
+                if (xpToTake > 0) {
+                    double fluxGain = xpToTake * ChronoFieldConfig.get().capacitorFluxPerXpPoint;
+                    double added = cap.addFlux(fluxGain);
+                    if (added > 0.0) {
+                        if (!player.isCreative()) {
+                            player.giveExperiencePoints(-xpToTake);
+                        }
+                        serverLevel.playSound(null, pos, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.BLOCKS, 0.7f, 1.3f);
+                        serverLevel.sendParticles(ParticleTypes.ENCHANT, pos.getX() + 0.5, pos.getY() + 1.1, pos.getZ() + 0.5, 10, 0.3, 0.3, 0.3, 0.2);
+                    }
+                }
+            }
+            int pct = (int) Math.round(cap.getFillRatio() * 100.0);
+            player.sendOverlayMessage(Component.translatable(
+                    "message.chronofield.capacitor_status",
+                    String.format("%.0f", cap.getStoredFlux()),
+                    String.format("%.0f", cap.getMaxFlux()),
+                    pct
+            ));
+        }
+        return InteractionResult.CONSUME;
+    }
+
+    @Override
+    protected boolean hasAnalogOutputSignal(BlockState state) {
+        return true;
+    }
+
+    @Override
+    protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos, Direction direction) {
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof TemporalCapacitorBlockEntity cap) {
+            return cap.getComparatorOutput();
+        }
+        return 0;
+    }
+}

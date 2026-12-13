@@ -1,0 +1,122 @@
+package com.chronofield.client.render;
+
+import com.chronofield.loop.EchoPhantomEntity;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Renders an EchoPhantomEntity as a translucent emerald-cyan temporal hologram figure
+ * with head, torso, animated limbs, and name label.
+ */
+public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoPhantomRenderer.EchoRenderState> {
+    public static class EchoRenderState extends EntityRenderState {
+        public float yRot;
+        public float xRot;
+        public boolean sneaking;
+        public boolean swinging;
+        public float loopProgress;
+        public float walkSpeed;
+        public int layerIndex = 1;
+        public String sourceName = "Echo";
+    }
+
+    public EchoPhantomRenderer(EntityRendererProvider.Context context) {
+        super(context);
+    }
+
+    @Override
+    public EchoRenderState createRenderState() {
+        return new EchoRenderState();
+    }
+
+    @Override
+    public void extractRenderState(EchoPhantomEntity entity, EchoRenderState state, float partialTick) {
+        super.extractRenderState(entity, state, partialTick);
+        state.yRot = entity.getYRot();
+        state.xRot = entity.getXRot();
+        state.sneaking = entity.isShiftKeyDown();
+        state.swinging = entity.isEchoSwinging();
+        state.loopProgress = entity.getLoopProgress();
+        double horiz = Math.hypot(entity.getX() - entity.xo, entity.getZ() - entity.zo);
+        state.walkSpeed = (float) Math.min(1.0, horiz * 4.5);
+        state.layerIndex = entity.getLayerIndex();
+        state.sourceName = entity.getSourcePlayerName();
+        state.nameTag = Component.literal("Echo #" + state.layerIndex + ": " + state.sourceName);
+        state.nameTagAttachment = new Vec3(0.0, 2.05, 0.0);
+    }
+
+    @Override
+    public void submit(EchoRenderState state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState cameraState) {
+        super.submit(state, poseStack, collector, cameraState);
+
+        poseStack.pushPose();
+        poseStack.rotateDegrees(Axis.YP, -state.yRot);
+        if (state.sneaking) {
+            poseStack.translate(0.0, -0.15, 0.0);
+        }
+
+        float pulse = 0.78f + 0.22f * (float) Math.sin(state.ageInTicks * 0.25f);
+        int bodyAlpha = (int) (135 * pulse);
+        int[] rgb = switch (state.layerIndex) {
+            case 2 -> new int[]{80, 195, 255};   // Sky-Blue Echo #2
+            case 3 -> new int[]{195, 125, 255};  // Violet Echo #3
+            case 4 -> new int[]{255, 205, 85};   // Gold Echo #4
+            default -> new int[]{64, 235, 195};  // Emerald-Cyan Echo #1
+        };
+        int r = rgb[0], g = rgb[1], b = rgb[2];
+        int hr = Math.min(255, r + 45), hg = Math.min(255, g + 35), hb = Math.min(255, b + 35);
+        float stride = (float) Math.sin(state.ageInTicks * 0.65f) * 0.16f * state.walkSpeed;
+
+        collector.submitCustomGeometry(poseStack, RenderTypes.debugQuads(), (pose, consumer) -> {
+            // Animated walking legs
+            drawBox(pose, consumer, -0.22f, 0.0f, -0.11f + stride, -0.02f, 0.72f, 0.11f + stride, r, g, b, bodyAlpha);
+            drawBox(pose, consumer, 0.02f, 0.0f, -0.11f - stride, 0.22f, 0.72f, 0.11f - stride, r, g, b, bodyAlpha);
+            // Torso
+            drawBox(pose, consumer, -0.24f, 0.72f, -0.12f, 0.24f, 1.38f, 0.12f, r, g, b, bodyAlpha + 20);
+            // Animated arms (swing opposite to legs, raise right arm on interaction)
+            float armLift = state.swinging ? 0.25f : 0.0f;
+            drawBox(pose, consumer, -0.44f, 0.74f, -0.10f - stride * 0.8f, -0.24f, 1.36f, 0.10f - stride * 0.8f, r, g, b, bodyAlpha);
+            drawBox(pose, consumer, 0.24f, 0.74f + armLift, -0.10f + stride * 0.8f, 0.44f, 1.36f + armLift, 0.10f + stride * 0.8f, r, g, b, bodyAlpha);
+            // Head
+            drawBox(pose, consumer, -0.22f, 1.40f, -0.22f, 0.22f, 1.84f, 0.22f, hr, hg, hb, bodyAlpha + 40);
+        });
+
+        poseStack.popPose();
+    }
+
+    private static void drawBox(
+            PoseStack.Pose pose, VertexConsumer c,
+            float x0, float y0, float z0, float x1, float y1, float z1,
+            int r, int g, int b, int a
+    ) {
+        quad(pose, c, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, r, g, b, a);
+        quad(pose, c, x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1, r, g, b, a);
+        quad(pose, c, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1, r, g, b, a);
+        quad(pose, c, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, r, g, b, a);
+        quad(pose, c, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, r, g, b, a);
+        quad(pose, c, x0, y0, z0, x0, y0, z1, x1, y0, z1, x1, y0, z0, r, g, b, a);
+    }
+
+    private static void quad(
+            PoseStack.Pose pose, VertexConsumer c,
+            float x0, float y0, float z0,
+            float x1, float y1, float z1,
+            float x2, float y2, float z2,
+            float x3, float y3, float z3,
+            int r, int g, int b, int a
+    ) {
+        c.addVertex(pose, x0, y0, z0).setColor(r, g, b, a);
+        c.addVertex(pose, x1, y1, z1).setColor(r, g, b, a);
+        c.addVertex(pose, x2, y2, z2).setColor(r, g, b, a);
+        c.addVertex(pose, x3, y3, z3).setColor(r, g, b, a);
+    }
+}

@@ -1,0 +1,46 @@
+package com.chronofield.network;
+
+import com.chronofield.block.ChronoAnchorBlockEntity;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
+
+public final class ModNetworking {
+    private ModNetworking() {}
+
+    public static void registerPayloadsAndServerHandlers() {
+        // S2C
+        PayloadTypeRegistry.clientboundPlay().register(FieldSyncPayload.TYPE, FieldSyncPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(FieldRemovePayload.TYPE, FieldRemovePayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RewindEffectPayload.TYPE, RewindEffectPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(OpenAnchorScreenPayload.TYPE, OpenAnchorScreenPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(EntityStasisSyncPayload.TYPE, EntityStasisSyncPayload.STREAM_CODEC);
+
+        // C2S
+        PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);
+
+        ServerPlayNetworking.registerGlobalReceiver(UpdateAnchorPayload.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                ServerLevel level = player.level();
+                if (!level.isLoaded(payload.pos())) return;
+                if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
+
+                BlockEntity be = level.getBlockEntity(payload.pos());
+                if (be instanceof ChronoAnchorBlockEntity anchor) {
+                    anchor.handleConfigUpdate(player, payload);
+                }
+            });
+        });
+    }
+
+    public static void sendToPlayer(ServerPlayer player, CustomPacketPayload payload) {
+        if (ServerPlayNetworking.canSend(player, payload.type())) {
+            ServerPlayNetworking.send(player, payload);
+        }
+    }
+}
