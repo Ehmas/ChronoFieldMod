@@ -34,5 +34,15 @@
   "item.chronofield.pocket_watch": "Pocket Watch",
   "tooltip.chronofield.pocket_watch.desc1": "Plays your last 5 seconds backwards.",
   "tooltip.chronofield.pocket_watch.desc2": "Right-Click: retrace your steps and undo blocks you broke or placed (30s cooldown)",
-  "message.chronofield.watch_no_history": "Not enough history to rewind yet"
+  "message.chronofield.watch_no_history": "Not enough history to rewind yet",
+  "item.chronofield.death_insurance": "Death Insurance",
+  "tooltip.chronofield.death_insurance.desc1": "Held in a hand, a fatal blow rewinds you 10 seconds instead.",
+  "tooltip.chronofield.death_insurance.desc2": "5 minute cooldown. Does not work against /kill.",
+  "message.chronofield.insurance_triggered": "Death Insurance: rewinding!",
+  "status.chronofield.no_depot": "no chest next to the Anchor",
+  "status.chronofield.no_item": "out of %s",
+  "status.chronofield.no_tool": "no suitable tool",
+  "status.chronofield.no_weapon": "no %s in chest",
+  "status.chronofield.depot_full": "chest is full",
+  "status.chronofield.growing": "waiting for crops"
 }

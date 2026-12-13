@@ -76,11 +76,16 @@ public final class ChronoFieldManager {
         }
     }
 
-    /** Ends every loop so that the world is saved as it really is, not mid-playback. */
+    /**
+     * Ends every ephemeral loop so that the world is saved as it really is, not mid-playback.
+     * Worker loops act on the real world: they keep their state and resume on the next load.
+     */
     public static void stopAllLoops() {
         for (ChronoFieldManager mgr : MANAGERS.values()) {
             for (ChronoField field : mgr.savedData.getFieldsMap().values()) {
-                field.getLoopRecorder().stop(mgr.level);
+                LoopRecorder loop = field.getLoopRecorder();
+                if (!loop.isWorkerMode()) loop.stop(mgr.level);
+                if (loop.consumeUnsaved()) mgr.savedData.setDirty();
             }
         }
     }
@@ -570,6 +575,10 @@ public final class ChronoFieldManager {
                 loop.stop(level);
                 broadcastFieldSync(field);
             }
+            if (field.getMode() == TimeMode.LOOP && field.isOperational()) {
+                loop.resumeIfNeeded(level, field);
+            }
+            if (loop.consumeUnsaved()) savedData.setDirty();
             if (!field.isOperational()) {
                 if (field.getCausalityRecorder().hasHeldRewoundEntities()) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);

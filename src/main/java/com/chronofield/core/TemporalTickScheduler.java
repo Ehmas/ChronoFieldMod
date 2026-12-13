@@ -6,6 +6,8 @@ import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.WorkerAction;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -402,11 +404,19 @@ public final class TemporalTickScheduler {
 
     public static void onPlayerBreakBlock(ServerLevel level, BlockPos pos, BlockState before, ItemStack mainHand) {
         Item tool = mainHand.isDamageableItem() ? mainHand.getItem() : Items.AIR;
-        recordWorkerAction(level, new WorkerAction(WorkerAction.Kind.BREAK, pos.immutable(), before, before, tool));
+        recordWorkerAction(level, WorkerAction.breaking(pos.immutable(), before, tool));
     }
 
     public static void onPlayerPlaceBlock(ServerLevel level, BlockPos pos, BlockState before, BlockState after, Item item) {
-        recordWorkerAction(level, new WorkerAction(WorkerAction.Kind.PLACE, pos.immutable(), before, after, item));
+        recordWorkerAction(level, WorkerAction.placing(pos.immutable(), before, after, item));
+    }
+
+    public static void onPlayerAttack(ServerLevel level, ServerPlayer player, LivingEntity victim, float damage) {
+        ItemStack held = player.getMainHandItem();
+        Item weapon = held.isDamageableItem() ? held.getItem() : Items.AIR;
+        BlockPos pos = victim.blockPosition();
+        recordWorkerAction(level, WorkerAction.attacking(
+                pos, Blocks.AIR.defaultBlockState(), weapon, player.position(), damage, victim.getType()));
     }
 
     private static void recordWorkerAction(ServerLevel level, WorkerAction action) {

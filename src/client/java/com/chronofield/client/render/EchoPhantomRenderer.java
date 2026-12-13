@@ -4,6 +4,7 @@ import com.chronofield.loop.EchoPhantomEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -50,7 +51,11 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         state.walkSpeed = (float) Math.min(1.0, horiz * 4.5);
         state.layerIndex = entity.getLayerIndex();
         state.sourceName = entity.getSourcePlayerName();
-        state.nameTag = Component.literal("Echo #" + state.layerIndex + ": " + state.sourceName);
+        Component label = Component.literal("Echo #" + state.layerIndex + ": " + state.sourceName);
+        Component status = entity.getStatus();
+        state.nameTag = status.getString().isEmpty()
+                ? label
+                : label.copy().append(Component.literal(" [").append(status).append("]").withStyle(ChatFormatting.YELLOW));
         state.nameTagAttachment = new Vec3(0.0, 2.05, 0.0);
     }
 

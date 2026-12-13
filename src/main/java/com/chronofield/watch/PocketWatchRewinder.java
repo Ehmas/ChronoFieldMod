@@ -26,8 +26,11 @@ import java.util.UUID;
  * Mobs, projectiles and items the player threw are left alone.
  */
 public final class PocketWatchRewinder {
-    /** Recorded ticks replayed per server tick: 2 = twice real speed, so 5 s rewind in 2.5 s. */
-    private static final int REWIND_SPEED = 2;
+    /** Recorded ticks replayed per server tick: the watch takes 2.5 s for 5 s, insurance 2.5 s for 10 s. */
+    private static final int WATCH_SPEED = 2;
+    private static final int INSURANCE_SPEED = 4;
+    /** Damage immunity after Death Insurance pulled a player back. */
+    private static final int GRACE_TICKS = 40;
 
     private static final class History {
         final PlayerTimeline timeline = new PlayerTimeline();
@@ -37,6 +40,9 @@ public final class PocketWatchRewinder {
         // Playback state; rewindLength == 0 means not rewinding
         int rewindLength;
         int rewound;
+        int speed;
+        int graceTicks;
+        boolean savingFromDeath;
 
         void reset() {
             timeline.clear();
@@ -64,6 +70,7 @@ public final class PocketWatchRewinder {
                 history.reset();
                 history.dimension = dimension;
             }
+            if (history.graceTicks > 0) history.graceTicks--;
             if (history.rewindLength > 0) {
                 stepBack(player, history);
             } else {
@@ -83,7 +90,7 @@ public final class PocketWatchRewinder {
                 player.getRemainingFireTicks()
         );
         // Forget block actions that fell out of the rewind window
-        long oldest = history.timeline.totalRecorded() - 1 - PlayerTimeline.REWIND_TICKS;
+        long oldest = history.timeline.totalRecorded() - 1 - PlayerTimeline.MAX_TICKS;
         while (!history.actions.isEmpty() && history.actions.peekFirst().sequence <= oldest) {
             history.actions.removeFirst();
         }
@@ -106,6 +113,12 @@ public final class PocketWatchRewinder {
         return history != null && history.rewindLength > 0;
     }
 
+    /** Nothing can hurt a player while rewinding, or just after being saved from death. */
+    public static boolean isProtected(UUID playerId) {
+        History history = HISTORIES.get(playerId);
+        return history != null && (history.rewindLength > 0 || history.graceTicks > 0);
+    }
+
     public static void forget(UUID playerId) {
         HISTORIES.remove(playerId);
     }
@@ -120,15 +133,27 @@ public final class PocketWatchRewinder {
         NO_HISTORY
     }
 
+    /** Pocket Watch: 5 seconds back. */
     public static Result start(ServerPlayer player) {
+        return start(player, PlayerTimeline.REWIND_TICKS, PlayerTimeline.MIN_TICKS, WATCH_SPEED, false);
+    }
+
+    /** Death Insurance: up to 10 seconds back, however little history there is. */
+    public static Result startFromDeath(ServerPlayer player) {
+        return start(player, PlayerTimeline.MAX_TICKS, 1, INSURANCE_SPEED, true);
+    }
+
+    private static Result start(ServerPlayer player, int limit, int minimum, int speed, boolean savingFromDeath) {
         History history = HISTORIES.get(player.getUUID());
         if (history == null || history.dimension != player.level().dimension()) return Result.NO_HISTORY;
         if (history.rewindLength > 0) return Result.ALREADY_REWINDING;
-        int ticks = history.timeline.rewindTicks();
+        int ticks = history.timeline.rewindTicks(limit, minimum);
         if (ticks == 0) return Result.NO_HISTORY;
 
         history.rewindLength = ticks;
         history.rewound = 0;
+        history.speed = speed;
+        history.savingFromDeath = savingFromDeath;
         player.stopRiding();
         if (player.isSleeping()) player.stopSleeping();
         player.stopFallFlying();
@@ -140,7 +165,7 @@ public final class PocketWatchRewinder {
         PlayerTimeline timeline = history.timeline;
         long newest = timeline.totalRecorded() - 1;
         long sequence = newest - history.rewound;
-        for (int i = 0; i < REWIND_SPEED && history.rewound < history.rewindLength; i++) {
+        for (int i = 0; i < history.speed && history.rewound < history.rewindLength; i++) {
             history.rewound++;
             sequence = newest - history.rewound;
             undoActionsAfter(player, history, sequence);
@@ -156,7 +181,7 @@ public final class PocketWatchRewinder {
         player.connection.teleport(target.x, target.y, target.z, timeline.yRot(slot), timeline.xRot(slot));
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0;
-        player.setHealth(Math.min(player.getMaxHealth(), timeline.health(slot)));
+        player.setHealth(Math.max(1.0f, Math.min(player.getMaxHealth(), timeline.health(slot))));
         player.getFoodData().setFoodLevel(timeline.food(slot));
         player.getFoodData().setSaturation(timeline.saturation(slot));
         player.setAirSupply(timeline.air(slot));
@@ -165,7 +190,11 @@ public final class PocketWatchRewinder {
 
         if (finished) {
             sound(player.level(), target);
-            history.reset();
+            // The rewound samples never happened; what came before them is still good history
+            timeline.truncate(history.rewound);
+            if (history.savingFromDeath) history.graceTicks = GRACE_TICKS;
+            history.rewindLength = 0;
+            history.rewound = 0;
         }
     }
 

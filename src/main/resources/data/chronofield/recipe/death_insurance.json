@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " E ",
+    "DWD",
+    " G "
+  ],
+  "key": {
+    "E": "minecraft:echo_shard",
+    "D": "minecraft:diamond",
+    "W": "chronofield:pocket_watch",
+    "G": "minecraft:golden_apple"
+  },
+  "result": {
+    "id": "chronofield:death_insurance",
+    "count": 1
+  }
+}

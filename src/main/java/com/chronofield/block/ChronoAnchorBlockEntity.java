@@ -235,7 +235,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     }
                 } else {
                     field.setMode(payload.mode());
-                    field.setConfiguredTimeScale(payload.timeScale());
+                    if (Double.isFinite(payload.timeScale())) field.setConfiguredTimeScale(payload.timeScale());
                     manager.propagateChainModeAndStatus(field);
                 }
             }

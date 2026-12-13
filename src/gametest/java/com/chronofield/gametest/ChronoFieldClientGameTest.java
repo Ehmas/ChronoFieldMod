@@ -15,6 +15,9 @@ import com.chronofield.entity.ChronoOrbEntity;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
+import com.chronofield.item.DeathInsuranceItem;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.minecraft.world.entity.monster.zombie.Husk;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -65,6 +68,8 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        TestWorldSave save;
+        BlockPos persistAnchor;
         try (TestSingleplayerContext sp = context.worldBuilder().create()) {
             context.waitTicks(30);
             ChronoFieldMod.LOGGER.info("[ClientGameTest] Singleplayer world loaded.");
@@ -957,7 +962,15 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
             testPocketWatch(context, sp, pad);
             testGhostWorkers(context, sp, pad);
             testLoopCannotDuplicate(context, sp, pad);
+            testDeathInsurance(context, sp, pad);
+            testCombatEcho(context, sp, pad);
+            persistAnchor = pad.offset(5, 0, -5);
+            recordPersistentWorkers(context, sp, persistAnchor);
+            save = sp.getWorldSave();
 
+        }
+        try (TestSingleplayerContext sp = save.open()) {
+            testWorkersSurviveReload(context, sp, persistAnchor);
             ChronoFieldMod.LOGGER.info("[ClientGameTest] ALL END-TO-END CLIENT GAMETESTS PASSED 100%!");
         }
     }
@@ -1116,6 +1129,8 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
             ServerLevel level = server.overworld();
             assertTrue(level.getBlockState(stone).is(Blocks.STONE), "No pickaxe in the chest: stone must stay");
             assertTrue(level.getBlockState(placed).isAir(), "No blocks in the chest: nothing may be placed");
+            String status = echoStatus(level, anchorPos);
+            assertTrue(status.contains("status.chronofield.no_"), "Echo must say why it is idle, got '" + status + "'");
             level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
             level.setBlock(wheat, ripe, 3);
         });
@@ -1162,6 +1177,192 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
             ChronoFieldManager.get(level).removeField("gt_dupe");
         });
         ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 12: Loop cannot duplicate items");
+    }
+
+    private static String echoStatus(ServerLevel level, BlockPos around) {
+        return level.getEntitiesOfClass(EchoPhantomEntity.class, new net.minecraft.world.phys.AABB(around).inflate(12.0))
+                .stream().map(e -> e.getStatus().getContents().toString()).reduce("", String::concat);
+    }
+
+    private static void testDeathInsurance(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos pad) {
+        Vec3 start = new Vec3(pad.getX() - 5.5, pad.getY(), pad.getZ() + 4.5);
+        Vec3 later = start.add(6.0, 0.0, 0.0);
+        BlockPos placed = BlockPos.containing(start).offset(0, 0, 2);
+        ItemStack insurance = new ItemStack(ModRegistry.DEATH_INSURANCE_ITEM);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            player.setGameMode(GameType.SURVIVAL);
+            player.getInventory().clearContent();
+            player.setHealth(20.0f);
+            player.teleportTo(start.x, start.y, start.z);
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
+        });
+        context.waitTicks(230);
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            placeFromHand(player, Items.COBBLESTONE, placed);
+            player.teleportTo(later.x, later.y, later.z);
+        });
+        context.waitTicks(160); // 8 seconds: out of the watch's reach, within the insurance's
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            player.getInventory().setItem(20, insurance.copy());
+            assertTrue(!DeathInsuranceItem.trySave(player, level.damageSources().generic()),
+                    "Insurance must do nothing unless it is held");
+            player.getInventory().setItem(20, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, insurance);
+            player.hurtServer(level, level.damageSources().generic(), 1000.0f);
+            assertTrue(player.isAlive(), "Insurance must cancel the death");
+            assertTrue(PocketWatchRewinder.isRewinding(player.getUUID()), "Insurance must start a rewind");
+            assertTrue(player.getCooldowns().isOnCooldown(insurance), "Insurance must go on cooldown");
+        });
+        context.waitTicks(70);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            assertTrue(player.isAlive() && player.position().distanceTo(start) < 0.5,
+                    "Insurance must go back 10 seconds, at " + player.position());
+            assertTrue(player.getHealth() > 19.0f, "Health must be restored, got " + player.getHealth());
+            assertTrue(level.getBlockState(placed).isAir(), "Block placed 8 seconds ago must be undone");
+            assertTrue(player.getInventory().countItem(Items.COBBLESTONE) == 1, "Placed item must be refunded");
+            player.setGameMode(GameType.CREATIVE);
+            player.getInventory().clearContent();
+        });
+        ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 13: Death Insurance");
+    }
+
+    private static Husk spawnHusk(ServerLevel level, Vec3 pos) {
+        Husk husk = (Husk) EntityTypes.HUSK.create(level, EntitySpawnReason.COMMAND);
+        husk.setPos(pos.x, pos.y, pos.z);
+        husk.setNoAi(true);
+        level.addFreshEntity(husk);
+        return husk;
+    }
+
+    private static void testCombatEcho(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos pad) {
+        BlockPos anchorPos = pad.offset(4, 0, 4);
+        BlockPos chestPos = anchorPos.east();
+        Vec3 stand = new Vec3(anchorPos.getX() - 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5);
+        Vec3 mobSpot = stand.add(-1.5, 0.0, 0.0);
+        AtomicReference<UUID> huskRef = new AtomicReference<>();
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            anchor.initializeField(level, player);
+            ChronoField field = anchor.getOrCreateField(level);
+            field.setMode(TimeMode.LOOP);
+            field.getLoopRecorder().setWorkerMode(true, level);
+            player.teleportTo(stand.x, stand.y, stand.z);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+            huskRef.set(spawnHusk(level, mobSpot).getUUID());
+        });
+        context.waitTicks(30);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+            field.getLoopRecorder().startRecording(level, field, 20);
+        });
+        context.waitTicks(3);
+        sp.getServer().runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
+                .attack(server.overworld().getEntity(huskRef.get())));
+        context.waitTicks(24);
+        // No sword in the chest yet: the echo must leave a fresh husk alone and say so
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            level.getEntity(huskRef.get()).discard();
+            huskRef.set(spawnHusk(level, mobSpot).getUUID());
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            Husk husk = (Husk) level.getEntity(huskRef.get());
+            assertTrue(husk.getHealth() == husk.getMaxHealth(), "Without the sword the echo must not hit");
+            String status = echoStatus(level, anchorPos);
+            assertTrue(status.contains("status.chronofield.no_weapon"), "Echo must ask for the sword, got '" + status + "'");
+            ((Container) level.getBlockEntity(chestPos)).setItem(0, new ItemStack(Items.IRON_SWORD));
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            Husk husk = (Husk) level.getEntity(huskRef.get());
+            Container chest = (Container) level.getBlockEntity(chestPos);
+            assertTrue(husk == null || husk.getHealth() < husk.getMaxHealth(), "Echo must hit the husk");
+            assertTrue(chest.getItem(0).getDamageValue() >= 1, "The depot sword must wear out");
+            if (husk != null) husk.discard();
+            Husk pet = spawnHusk(level, mobSpot);
+            pet.setCustomName(net.minecraft.network.chat.Component.literal("Bob"));
+            huskRef.set(pet.getUUID());
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            Husk pet = (Husk) level.getEntity(huskRef.get());
+            assertTrue(pet.getHealth() == pet.getMaxHealth(), "Named creatures must never be attacked");
+            pet.discard();
+            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+        });
+        ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 14: Combat echo");
+    }
+
+    private static void recordPersistentWorkers(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos anchorPos) {
+        BlockPos placed = anchorPos.offset(-1, 0, 2);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(anchorPos.east(), Blocks.CHEST.defaultBlockState(), 3);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            anchor.initializeField(level, player);
+            ChronoField field = anchor.getOrCreateField(level);
+            field.setMode(TimeMode.LOOP);
+            field.getLoopRecorder().setWorkerMode(true, level);
+            player.teleportTo(anchorPos.getX() - 2.5, anchorPos.getY(), anchorPos.getZ() + 0.5);
+        });
+        context.waitTicks(5);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+            field.getLoopRecorder().startRecording(level, field, 20);
+        });
+        context.waitTicks(3);
+        sp.getServer().runOnServer(server ->
+                placeFromHand(server.getPlayerList().getPlayers().getFirst(), Items.OAK_PLANKS, placed));
+        context.waitTicks(30);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
+            ((Container) level.getBlockEntity(anchorPos.east())).setItem(0, new ItemStack(Items.OAK_PLANKS, 1));
+            // Takes effect before the workers' next turn; they stay "running" but paused
+            ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level).setActive(false);
+        });
+        context.waitTicks(3);
+    }
+
+    private static void testWorkersSurviveReload(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos anchorPos) {
+        BlockPos placed = anchorPos.offset(-1, 0, 2);
+        context.waitTicks(30);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+            assertTrue(field.getLoopRecorder().isWorkerMode(), "Worker mode must survive a reload");
+            assertTrue(field.getLoopRecorder().getRecordedLayerCount() == 1, "The recording must survive a reload");
+            assertTrue(level.getBlockState(placed).isAir(), "Paused workers must not act");
+            field.setActive(true);
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            assertTrue(level.getBlockState(placed).is(Blocks.OAK_PLANKS),
+                    "Workers must resume by themselves after a reload, found " + level.getBlockState(placed));
+        });
+        ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 15: Workers survive reload");
     }
 
     private static void placeFromHand(ServerPlayer player, Item item, BlockPos target) {

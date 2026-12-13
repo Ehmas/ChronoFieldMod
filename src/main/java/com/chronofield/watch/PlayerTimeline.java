@@ -7,10 +7,12 @@ package com.chronofield.watch;
 public final class PlayerTimeline {
     /** How far the Pocket Watch rewinds (5 seconds). */
     public static final int REWIND_TICKS = 100;
-    /** Shortest history worth rewinding (1 second). */
+    /** How far Death Insurance rewinds (10 seconds); this is all the history that is kept. */
+    public static final int MAX_TICKS = 200;
+    /** Shortest history the Pocket Watch bothers to rewind (1 second). */
     public static final int MIN_TICKS = 20;
 
-    private static final int CAPACITY = REWIND_TICKS + 1; // "now" plus REWIND_TICKS into the past
+    private static final int CAPACITY = MAX_TICKS + 1; // "now" plus MAX_TICKS into the past
 
     private final double[] x = new double[CAPACITY];
     private final double[] y = new double[CAPACITY];
@@ -23,7 +25,8 @@ public final class PlayerTimeline {
     private final int[] air = new int[CAPACITY];
     private final int[] fire = new int[CAPACITY];
 
-    private long total = 0; // samples recorded since the last clear; sample n lives in slot n % CAPACITY
+    private long total = 0; // sequence number of the next sample; sample n lives in slot n % CAPACITY
+    private int size = 0;   // how many samples before "total" are still valid
 
     public void record(double px, double py, double pz, float yaw, float pitch,
                        float hp, int foodLevel, float sat, int airSupply, int fireTicks) {
@@ -39,10 +42,19 @@ public final class PlayerTimeline {
         air[slot] = airSupply;
         fire[slot] = fireTicks;
         total++;
+        if (size < CAPACITY) size++;
     }
 
     public void clear() {
         total = 0;
+        size = 0;
+    }
+
+    /** Drops the newest samples after they have been rewound; older history stays usable. */
+    public void truncate(int newest) {
+        int removed = Math.min(newest, size);
+        total -= removed;
+        size -= removed;
     }
 
     /** Number of samples recorded; also the sequence number the next sample will get. */
@@ -50,10 +62,10 @@ public final class PlayerTimeline {
         return total;
     }
 
-    /** How many ticks a rewind would go back now, or 0 when there is less than {@code MIN_TICKS} of history. */
-    public int rewindTicks() {
-        int back = (int) Math.min(REWIND_TICKS, Math.max(0, total - 1));
-        return back < MIN_TICKS ? 0 : back;
+    /** How many ticks a rewind limited to {@code limit} would go back, or 0 with less than {@code minimum}. */
+    public int rewindTicks(int limit, int minimum) {
+        int back = Math.min(limit, Math.max(0, size - 1));
+        return back < minimum ? 0 : back;
     }
 
     /** Slot of the sample with the given sequence number (must be among the newest {@code CAPACITY}). */

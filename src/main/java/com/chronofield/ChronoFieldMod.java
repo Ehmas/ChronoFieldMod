@@ -2,6 +2,7 @@ package com.chronofield;
 
 import com.chronofield.command.ChronoFieldCommand;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.ModNetworking;
@@ -59,7 +60,19 @@ public class ChronoFieldMod implements ModInitializer {
         ServerEntityEvents.ENTITY_LOAD.register(BlockActionCapture::onEntityAdded);
         // Nothing can hurt a player while they are being played backwards
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
-                !(entity instanceof ServerPlayer && PocketWatchRewinder.isRewinding(entity.getUUID())));
+                !(entity instanceof ServerPlayer && PocketWatchRewinder.isProtected(entity.getUUID())));
+        // Death Insurance held in a hand turns a fatal blow into a 10 second rewind
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer player && DeathInsuranceItem.trySave(player, source)));
+        // Ghost Workers record melee hits on creatures
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
+            if (amount > 0 && !(victim instanceof ServerPlayer)
+                    && source.getDirectEntity() instanceof ServerPlayer player
+                    && victim.level() instanceof ServerLevel serverLevel) {
+                TemporalTickScheduler.onPlayerAttack(serverLevel, player, victim, amount);
+            }
+            return true;
+        });
 
         // Ghost Workers record the blocks players break (placements come from BlockItemPlaceMixin)
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {

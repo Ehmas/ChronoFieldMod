@@ -148,18 +148,34 @@ Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın
 
 ---
 
+## Ölüm Sigortası (`Death Insurance`)
+
+Ana veya sol elde tutarken ölümcül darbe alırsan ölmek yerine **10 saniye** geriye oynatılırsın (Cep Saati gibi, blokların da geri alınır). Envanterde durması yetmez.
+
+- 5 dakika bekleme süresi vardır. Zararlı efektler (zehir, wither vb.) temizlenir, geri sarmadan sonra 2 sn hasar almazsın.
+- `/kill` komutuna karşı işlemez. Dünyaya yeni girdiysen veya boyut değiştirdiysen geçmiş kısa olur.
+
+Tarif: üstte Yankı Parçası, ortada Cep Saati ve iki yanında Elmas, altta Altın Elma.
+
+---
+
 ## Hayalet İşçiler
 
 1. Zaman Çapasının **bitişiğine bir sandık** koy (depo).
 2. Çapa menüsünde `Mode: LOOP` ve `Workers: ON` seç, sonra `Rec` tuşuna bas.
-3. Kayıt süresince alanın içinde blok kır ve koy. Kayıt bitince hayaletler bunları **gerçekten** tekrarlar.
+3. Kayıt süresince alanın içinde blok kır, koy veya yaratıklara yakın dövüşle vur. Kayıt bitince hayaletler bunları **gerçekten** tekrarlar.
+
+**Savaş yankısı:** hayalet, kayıtta vurduğun yerin yakınındaki aynı türden yaratığa (canavar vurduysan herhangi bir canavara) aynı hasarı verir.
+Silahla vurduysan aynı silah sandıkta olmalıdır (aşınır). Oyunculara, isim verilmiş yaratıklara ve evcil hayvanlara asla vurmaz. Ölen yaratığın düşürdükleri sandığa girer.
+
+**Durum yazısı:** işçi bir şey yapamıyorsa adının yanında nedeni yazar (sandık yok, malzeme bitti, alet/silah yok, sandık dolu, ekin büyüyor).
 
 - Koydukları bloklar sandıktan harcanır, kırdıklarından düşenler sandığa girer.
 - Ekinleri yalnızca yeniden olgunlaştığında toplarlar.
 - Kazma gerektiren bloklar için sandıkta uygun alet olmalıdır (aşınır).
 - Sandık, fırın gibi içi dolu bloklar ile kapı ve yatak gibi iki parçalı bloklara dokunmazlar.
 - Bir işçi iş yaptığında o alanın Rewind geçmişi temizlenir (eşya kopyalanmasını önlemek için).
-- Kayıtlar dünyadan çıkınca silinir.
+- İşçi kayıtları dünyayla birlikte kaydedilir; dünyaya yeniden girince çalışmaya devam eder. (Workers kapalı, normal Loop kayıtları kaydedilmez.)
 
 ---
 
