@@ -30,14 +30,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ServerLevel.class)
 public abstract class ServerLevelMixin {
     @Unique
-    private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
+    private int chronofield$pendingEntityExtra;
     @Unique
-    private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
+    private int chronofield$pendingBlockExtra;
     @Unique
-    private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
+    private int chronofield$pendingFluidExtra;
 
     @Unique
-    private static final ThreadLocal<StasisEdge.Flight> CHRONOFIELD$FLIGHT = new ThreadLocal<>();
+    private StasisEdge.Flight chronofield$flight;
     @Unique
     private boolean chronofield$currentChunkHasFields = false;
 
@@ -46,26 +46,26 @@ public abstract class ServerLevelMixin {
         ServerLevel self = (ServerLevel) (Object) this;
         int ticks = TemporalTickScheduler.evaluateEntityTick(self, entity);
         if (ticks <= 0) {
-            CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(0);
-            CHRONOFIELD$FLIGHT.remove();
+            this.chronofield$pendingEntityExtra = 0;
+            this.chronofield$flight = null;
             ci.cancel();
             return;
         }
-        CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(ticks - 1);
-        CHRONOFIELD$FLIGHT.set(TemporalTickScheduler.hasOperationalStasis(self) ? StasisEdge.watch(entity) : null);
+        this.chronofield$pendingEntityExtra = ticks - 1;
+        this.chronofield$flight = TemporalTickScheduler.hasOperationalStasis(self) ? StasisEdge.watch(entity) : null;
     }
 
     @Inject(method = "tickNonPassenger", at = @At("RETURN"))
     private void chronofield$onTickNonPassengerReturn(Entity entity, CallbackInfo ci) {
-        int extra = CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.get();
-        StasisEdge.Flight flight = CHRONOFIELD$FLIGHT.get();
-        CHRONOFIELD$FLIGHT.remove();
+        int extra = this.chronofield$pendingEntityExtra;
+        StasisEdge.Flight flight = this.chronofield$flight;
+        this.chronofield$flight = null;
         if (flight != null && TemporalTickScheduler.freezeAtStasisEdge((ServerLevel) (Object) this, entity, flight)) {
-            CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(0);
+            this.chronofield$pendingEntityExtra = 0;
             return;
         }
         if (extra > 0) {
-            CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(0);
+            this.chronofield$pendingEntityExtra = 0;
             ServerLevel self = (ServerLevel) (Object) this;
             ChronoFieldManager.ResolvedFieldState resolved = ChronoFieldManager.get(self)
                     .resolveAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
@@ -81,18 +81,18 @@ public abstract class ServerLevelMixin {
         ServerLevel self = (ServerLevel) (Object) this;
         int ticks = TemporalTickScheduler.evaluateScheduledBlockTick(self, pos, block);
         if (ticks <= 0) {
-            CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.set(0);
+            this.chronofield$pendingBlockExtra = 0;
             ci.cancel();
             return;
         }
-        CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.set(ticks - 1);
+        this.chronofield$pendingBlockExtra = ticks - 1;
     }
 
     @Inject(method = "tickBlock", at = @At("RETURN"))
     private void chronofield$onTickBlockReturn(BlockPos pos, Block block, CallbackInfo ci) {
-        int extra = CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.get();
+        int extra = this.chronofield$pendingBlockExtra;
         if (extra > 0) {
-            CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.set(0);
+            this.chronofield$pendingBlockExtra = 0;
             ServerLevel self = (ServerLevel) (Object) this;
             ChronoField field = ChronoFieldManager.get(self).resolveAtBlock(pos).primaryField();
             if (field != null) {
@@ -106,18 +106,18 @@ public abstract class ServerLevelMixin {
         ServerLevel self = (ServerLevel) (Object) this;
         int ticks = TemporalTickScheduler.evaluateScheduledFluidTick(self, pos, fluid);
         if (ticks <= 0) {
-            CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.set(0);
+            this.chronofield$pendingFluidExtra = 0;
             ci.cancel();
             return;
         }
-        CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.set(ticks - 1);
+        this.chronofield$pendingFluidExtra = ticks - 1;
     }
 
     @Inject(method = "tickFluid", at = @At("RETURN"))
     private void chronofield$onTickFluidReturn(BlockPos pos, Fluid fluid, CallbackInfo ci) {
-        int extra = CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.get();
+        int extra = this.chronofield$pendingFluidExtra;
         if (extra > 0) {
-            CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.set(0);
+            this.chronofield$pendingFluidExtra = 0;
             ServerLevel self = (ServerLevel) (Object) this;
             ChronoField field = ChronoFieldManager.get(self).resolveAtBlock(pos).primaryField();
             if (field != null) {

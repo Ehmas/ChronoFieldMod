@@ -35,8 +35,7 @@ public abstract class LevelMixin {
     // Re-entrant stack so nested setBlock calls (e.g. Redstone -> TntBlock.neighborChanged -> Air,
     // Pistons, Doors, Beds) never overwrite the outer mutation frame!
     @Unique
-    private static final ThreadLocal<Deque<PendingMutation>> CHRONOFIELD$MUTATION_STACK =
-            ThreadLocal.withInitial(ArrayDeque::new);
+    private final Deque<PendingMutation> chronofield$mutationStack = new ArrayDeque<>();
 
     @Redirect(
             method = "tickBlockEntities",
@@ -58,7 +57,7 @@ public abstract class LevelMixin {
 
         BlockActionCapture.onSetBlock(serverLevel, pos);
 
-        Deque<PendingMutation> stack = CHRONOFIELD$MUTATION_STACK.get();
+        Deque<PendingMutation> stack = this.chronofield$mutationStack;
 
         // O(1) fast path: skip completely if no recording ChronoFields exist at this block!
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
@@ -114,7 +113,7 @@ public abstract class LevelMixin {
     private void chronofield$onSetBlockReturn(BlockPos pos, BlockState newState, int flags, int recursionLeft, CallbackInfoReturnable<Boolean> cir) {
         if (!((Object) this instanceof ServerLevel serverLevel)) return;
 
-        Deque<PendingMutation> stack = CHRONOFIELD$MUTATION_STACK.get();
+        Deque<PendingMutation> stack = this.chronofield$mutationStack;
         if (stack.isEmpty()) return;
         PendingMutation pending = stack.pop();
         if (pending == CHRONOFIELD$NONE) return;
