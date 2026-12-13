@@ -1,5 +1,6 @@
 package com.chronofield.causality;
 
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -70,7 +71,9 @@ public final class EntityFrame {
         Vec3 pos = entity.position();
         Vec3 vel = entity.getDeltaMovement();
         float health = entity instanceof LivingEntity living ? living.getHealth() : -1.0f;
-        int special = entity instanceof PrimedTnt tnt ? tnt.getFuse() : 0;
+        // TNT: remaining fuse. Dropped items: stack size.
+        int special = entity instanceof PrimedTnt tnt ? tnt.getFuse()
+                : entity instanceof ItemEntity item ? item.getItem().getCount() : 0;
         boolean alive = entity.isAlive() && !entity.isRemoved()
                 && (!(entity instanceof LivingEntity living) || !living.isDeadOrDying());
 

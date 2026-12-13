@@ -71,6 +71,11 @@ public final class BlockActionCapture {
                 iterator.remove();
                 continue;
             }
+            // A neighbouring hopper, comparator... that merely changed state follows by itself
+            if (before.hasBlockEntity() && before.getBlock() == after.getBlock()) {
+                iterator.remove();
+                continue;
+            }
             // Containers would spill or swallow their contents; loop playback restores blocks on its own
             if (before.hasBlockEntity() || after.hasBlockEntity() || manager.isLoopVirtualAt(pos)) return false;
             action.after.put(pos, after);

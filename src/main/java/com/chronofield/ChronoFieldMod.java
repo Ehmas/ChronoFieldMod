@@ -1,5 +1,6 @@
 package com.chronofield;
 
+import net.minecraft.world.damagesource.DamageTypes;
 import com.chronofield.command.ChronoFieldCommand;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.item.DeathInsuranceItem;
@@ -60,7 +61,8 @@ public class ChronoFieldMod implements ModInitializer {
         ServerEntityEvents.ENTITY_LOAD.register(BlockActionCapture::onEntityAdded);
         // Nothing can hurt a player while they are being played backwards
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
-                !(entity instanceof ServerPlayer && PocketWatchRewinder.isProtected(entity.getUUID())));
+                !(entity instanceof ServerPlayer && PocketWatchRewinder.isProtected(entity.getUUID()))
+                        || source.is(DamageTypes.GENERIC_KILL));
         // Death Insurance held in a hand turns a fatal blow into a 10 second rewind
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer player && DeathInsuranceItem.trySave(player, source)));

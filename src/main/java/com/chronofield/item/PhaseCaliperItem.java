@@ -177,6 +177,8 @@ public class PhaseCaliperItem extends Item {
 
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand) {
+        // Cancelling a player's server tick would break their connection
+        if (target instanceof Player) return InteractionResult.PASS;
         if (player.level().isClientSide()) return InteractionResult.SUCCESS;
         if (target.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
             player.sendOverlayMessage(Component.translatable("message.chronofield.entity_immune"));

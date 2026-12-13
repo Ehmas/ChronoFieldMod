@@ -103,7 +103,7 @@ final class WorkerRecordingCodec {
         );
     }
 
-    private static Tag encodeState(BlockState state) {
+    static Tag encodeState(BlockState state) {
         return BlockState.CODEC.encodeStart(NbtOps.INSTANCE, state).getOrThrow();
     }
 
@@ -111,7 +111,7 @@ final class WorkerRecordingCodec {
      * Takes any tag type: default states are written as a plain string, others as a compound.
      * A block from a mod that is gone decodes as air, which workers never act on.
      */
-    private static BlockState decodeState(@Nullable Tag tag) {
+    static BlockState decodeState(@Nullable Tag tag) {
         if (tag == null) return Blocks.AIR.defaultBlockState();
         return BlockState.CODEC.parse(NbtOps.INSTANCE, tag).result().orElse(Blocks.AIR.defaultBlockState());
     }

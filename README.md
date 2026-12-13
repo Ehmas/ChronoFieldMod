@@ -148,6 +148,15 @@ Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın
 
 ---
 
+## Geri sarma ve döngü kuralları
+
+- Senin yere attığın veya ölünce düşen eşyalar geri sarılmaz; yerinde kalır.
+- Geri sarılan bir bloktan veya mobdan topladığın eşya envanterinden geri alınır. Harcadıysan (ör. işlediysen) geri alınamaz; blok yine de geri gelir.
+- Loop oynarken, döngünün üzerine yazacağı noktaya blok koyulamaz (yoksa kaybolurdu). Üst katman kaydederken koyduğun bloklar harcanmaz.
+- Geri sarılan alanda kırktığın koyunun yünü geri alınır ama koyun kırkılmış kalır.
+
+---
+
 ## Ölüm Sigortası (`Death Insurance`)
 
 Ana veya sol elde tutarken ölümcül darbe alırsan ölmek yerine **10 saniye** geriye oynatılırsın (Cep Saati gibi, blokların da geri alınır). Envanterde durması yetmez.

@@ -57,10 +57,11 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof TemporalCapacitorBlockEntity cap && level instanceof ServerLevel serverLevel) {
             // Infuse XP into Temporal Flux if player has XP and capacitor isn't full
-            if (cap.getStoredFlux() < cap.getMaxFlux() && (player.isCreative() || player.totalExperience > 0)) {
+            int owned = experiencePoints(player);
+            if (cap.getStoredFlux() < cap.getMaxFlux() && (player.isCreative() || owned > 0)) {
                 int xpToTake = player.isShiftKeyDown() ? 50 : 10;
                 if (!player.isCreative()) {
-                    xpToTake = Math.min(xpToTake, player.totalExperience);
+                    xpToTake = Math.min(xpToTake, owned);
                 }
                 if (xpToTake > 0) {
                     double fluxGain = xpToTake * ChronoFieldConfig.get().capacitorFluxPerXpPoint;
@@ -83,6 +84,18 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
             ));
         }
         return InteractionResult.CONSUME;
+    }
+
+    /**
+     * The experience the player has right now. {@code totalExperience} is no use: spending levels
+     * at an enchanting table or anvil does not lower it.
+     */
+    private static int experiencePoints(Player player) {
+        int level = player.experienceLevel;
+        double whole = level <= 16 ? level * level + 6.0 * level
+                : level <= 31 ? 2.5 * level * level - 40.5 * level + 360.0
+                : 4.5 * level * level - 162.5 * level + 2220.0;
+        return (int) whole + Math.round(player.experienceProgress * player.getXpNeededForNextLevel());
     }
 
     @Override

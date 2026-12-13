@@ -1,5 +1,10 @@
 package com.chronofield.loop;
 
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.CocoaBlock;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
@@ -80,14 +85,6 @@ public final class WorkerExecutor {
         };
     }
 
-    /** Rewinding across real worker output would duplicate it, so history starts afresh there. */
-    private static void forgetHistory(ServerLevel level, BlockPos pos) {
-        for (ChronoField f : ChronoFieldManager.get(level).getSpatialIndex()
-                .queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
-            f.getCausalityRecorder().clear();
-        }
-    }
-
     @Nullable
     private static Container findDepot(ServerLevel level, @Nullable BlockPos anchor) {
         if (anchor == null || !level.isLoaded(anchor)) return null;
@@ -114,6 +111,9 @@ public final class WorkerExecutor {
         if (block instanceof NetherWartBlock && current.getValue(NetherWartBlock.AGE) < action.before().getValue(NetherWartBlock.AGE)) {
             return Outcome.growing();
         }
+        if (block instanceof CocoaBlock && current.getValue(CocoaBlock.AGE) < action.before().getValue(CocoaBlock.AGE)) {
+            return Outcome.growing();
+        }
         if (depot == null) return Outcome.missing("no_depot");
 
         ItemStack tool = findTool(depot, current, action.item());
@@ -131,7 +131,7 @@ public final class WorkerExecutor {
             tool.hurtAndBreak(1, level, null, broken -> {});
         }
         depot.setChanged();
-        forgetHistory(level, pos);
+        ChronoFieldManager.get(level).forgetHistoryAt(pos);
         return Outcome.FINE;
     }
 
@@ -216,7 +216,7 @@ public final class WorkerExecutor {
             depot.removeItem(i, 1);
             playPlaceSound(level, pos, state);
             depot.setChanged();
-            forgetHistory(level, pos);
+            ChronoFieldManager.get(level).forgetHistoryAt(pos);
             return Outcome.FINE;
         }
         return Outcome.missing("no_item", Component.translatable(action.item().getDescriptionId()));
@@ -235,6 +235,7 @@ public final class WorkerExecutor {
                 new AABB(origin, origin).inflate(ATTACK_REACH),
                 e -> isFairGame(e) && (e.getType() == victim || (monster && e instanceof Enemy)))) {
             if (!field.contains(candidate.getX(), candidate.getY() + candidate.getBbHeight() * 0.5, candidate.getZ())) continue;
+            if (!inSight(level, origin, candidate)) continue;
             if (target == null || candidate.distanceToSqr(aim) < target.distanceToSqr(aim)) target = candidate;
         }
         if (target == null) return Outcome.FINE;
@@ -257,22 +258,36 @@ public final class WorkerExecutor {
         }
         if (!target.isAlive()) {
             if (depot != null) collectLoot(level, depot, target);
-            forgetHistory(level, target.blockPosition());
+            ChronoFieldManager.get(level).forgetHistoryAt(target.blockPosition());
         }
         return Outcome.FINE;
     }
 
-    /** Players, named creatures and pets are never attacked. */
+    /** A player cannot hit through walls, so neither can their echo. */
+    private static boolean inSight(ServerLevel level, Vec3 origin, LivingEntity target) {
+        Vec3 eye = origin.add(0.0, 1.62, 0.0);
+        for (Vec3 point : new Vec3[]{target.getEyePosition(), target.getBoundingBox().getCenter()}) {
+            if (level.clip(new ClipContext(eye, point, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                    CollisionContext.empty())).getType() == HitResult.Type.MISS) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Players, named creatures, armour stands and pets are never attacked. */
     private static boolean isFairGame(LivingEntity entity) {
         return entity.isAlive()
                 && !(entity instanceof Player)
                 && !entity.hasCustomName()
-                && !(entity instanceof TamableAnimal pet && pet.isTame());
+                && !(entity instanceof ArmorStand)
+                && !(entity instanceof TamableAnimal pet && pet.isTame())
+                && !(entity instanceof AbstractHorse horse && horse.isTamed());
     }
 
     private static void collectLoot(ServerLevel level, Container depot, LivingEntity killed) {
         for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, killed.getBoundingBox().inflate(1.0),
-                e -> e.getAge() == 0)) {
+                e -> e.getAge() == 0 && !e.entityTags().contains(ChronoFieldTags.PLAYER_DROP))) {
             ItemStack leftover = HopperBlockEntity.addItem(null, depot, item.getItem().copy(), null);
             if (leftover.isEmpty()) {
                 item.discard();

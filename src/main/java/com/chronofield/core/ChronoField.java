@@ -724,6 +724,7 @@ public final class ChronoField {
         tag.putInt("MaxEchoLayers", loopRecorder.getMaxLayers());
         tag.putBoolean("GhostWorkers", loopRecorder.isWorkerMode());
         loopRecorder.saveWorkers(tag);
+        loopRecorder.saveRealWorld(tag);
         tag.putInt("MaxRewindTicks", maxRewindTicks);
         tag.putDouble("RewindSpeed", rewindSpeed);
         tag.putBoolean("AutoRewindOnExplosion", autoRewindOnExplosion);
@@ -785,6 +786,7 @@ public final class ChronoField {
         } catch (RuntimeException e) {
             ChronoFieldMod.LOGGER.warn("Discarding unreadable worker recording of field {}", field.getId(), e);
         }
+        field.getLoopRecorder().loadRealWorld(tag);
         field.setMaxRewindTicks(tag.getIntOr("MaxRewindTicks", ChronoFieldConfig.get().maxRingBufferTicks));
         field.setRewindSpeed(tag.getDoubleOr("RewindSpeed", -1.0));
         field.setAutoRewindOnExplosion(tag.getBooleanOr("AutoRewindOnExplosion", false));

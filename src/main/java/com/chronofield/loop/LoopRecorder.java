@@ -243,6 +243,22 @@ public final class LoopRecorder {
         recordingLayer.workTimeline.computeIfAbsent(cursorTick, k -> new ArrayList<>(1)).add(action);
     }
 
+    /** The player took a block action back (Pocket Watch): the workers must not imitate it. */
+    public void retractWorkerAction(BlockPos pos) {
+        if (!workerMode || state != State.RECORDING || recordingLayer == null) return;
+        for (int tick = cursorTick; tick >= 0; tick--) {
+            List<WorkerAction> actions = recordingLayer.workTimeline.get(tick);
+            if (actions == null) continue;
+            for (int i = actions.size() - 1; i >= 0; i--) {
+                WorkerAction action = actions.get(i);
+                if (action.kind() != WorkerAction.Kind.ATTACK && action.pos().equals(pos)) {
+                    actions.remove(i);
+                    return;
+                }
+            }
+        }
+    }
+
     public float getProgress() {
         return durationTicks > 0 ? Math.min(1.0f, (float) cursorTick / durationTicks) : 0.0f;
     }
@@ -314,11 +330,10 @@ public final class LoopRecorder {
             cleanupAllEchoes(level);
             restoreRealWorld(level);
         }
-        this.realBlockStates.clear();
-        this.realBlockEntityNbt.clear();
+        // Whatever could not be put back (unloaded chunks) stays in realBlockStates until it can
         this.worldIsVirtual = false;
+        this.unsaved |= this.state != State.IDLE || this.resumeAfterLoad;
         this.resumeAfterLoad = false;
-        this.unsaved |= this.state != State.IDLE;
         this.state = State.IDLE;
         this.recordingLayer = null;
         this.cursorTick = 0;
@@ -349,6 +364,7 @@ public final class LoopRecorder {
             }
             if (worldIsVirtual && !realBlockStates.containsKey(immutablePos)) {
                 realBlockStates.put(immutablePos, oldState);
+                unsaved = true;
                 if (oldBeNbt != null) {
                     realBlockEntityNbt.put(immutablePos, oldBeNbt.copy());
                 }
@@ -532,7 +548,8 @@ public final class LoopRecorder {
         if (workerMode || worldIsVirtual) return;
         worldIsVirtual = true;
         for (BlockPos pos : initialBlockStates.keySet()) {
-            if (!level.isLoaded(pos)) continue;
+            // Still waiting to be restored: what stands there now is not the real block
+            if (!level.isLoaded(pos) || realBlockStates.containsKey(pos)) continue;
             realBlockStates.put(pos, level.getBlockState(pos));
             BlockEntity be = level.getBlockEntity(pos);
             if (be != null) {
@@ -547,6 +564,54 @@ public final class LoopRecorder {
 
     private void restoreRealWorld(ServerLevel level) {
         applyStates(level, realBlockStates, realBlockEntityNbt);
+        var iterator = realBlockStates.keySet().iterator();
+        while (iterator.hasNext()) {
+            BlockPos pos = iterator.next();
+            if (!level.isLoaded(pos)) continue;
+            realBlockEntityNbt.remove(pos);
+            iterator.remove();
+            unsaved = true;
+        }
+    }
+
+    /** Puts back blocks that were in unloaded chunks when the loop stopped. */
+    public void restorePending(ServerLevel level) {
+        if (state == State.IDLE && !realBlockStates.isEmpty()) restoreRealWorld(level);
+    }
+
+    /** Saved so that a quit or crash during playback cannot leave the loop's past in the world. */
+    public void saveRealWorld(CompoundTag tag) {
+        if (realBlockStates.isEmpty()) return;
+        ListTag blocks = new ListTag();
+        realBlockStates.forEach((pos, blockState) -> {
+            CompoundTag block = new CompoundTag();
+            block.putLong("Pos", pos.asLong());
+            block.put("State", WorkerRecordingCodec.encodeState(blockState));
+            CompoundTag blockEntity = realBlockEntityNbt.get(pos);
+            if (blockEntity != null) block.put("Nbt", blockEntity.copy());
+            blocks.add(block);
+        });
+        tag.put("LoopRealWorld", blocks);
+    }
+
+    public void loadRealWorld(CompoundTag tag) {
+        ListTag blocks = tag.getListOrEmpty("LoopRealWorld");
+        for (int i = 0; i < blocks.size(); i++) {
+            CompoundTag block = blocks.getCompoundOrEmpty(i);
+            BlockPos pos = BlockPos.of(block.getLongOr("Pos", 0L));
+            realBlockStates.put(pos, WorkerRecordingCodec.decodeState(block.get("State")));
+            block.getCompound("Nbt").ifPresent(nbt -> realBlockEntityNbt.put(pos, nbt));
+        }
+    }
+
+    /** During playback these blocks are overwritten and finally restored, so nothing may be built there. */
+    public boolean isOverwrittenByPlayback(BlockPos pos) {
+        return !workerMode && state == State.PLAYING && initialBlockStates.containsKey(pos);
+    }
+
+    /** While overdubbing, what players place is part of the recording and does not stay in the world. */
+    public boolean isOverdubbing() {
+        return !workerMode && state == State.RECORDING && !recordedLayers.isEmpty();
     }
 
     private void applyStates(ServerLevel level, Map<BlockPos, BlockState> states, Map<BlockPos, CompoundTag> blockEntityNbt) {

@@ -1,5 +1,7 @@
 package com.chronofield.watch;
 
+import java.util.Set;
+import java.util.HashSet;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -12,11 +14,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -36,6 +35,9 @@ public final class PocketWatchRewinder {
         final PlayerTimeline timeline = new PlayerTimeline();
         final Deque<BlockAction> actions = new ArrayDeque<>();
         ResourceKey<Level> dimension;
+        ServerPlayer player; // a respawned player is a new instance with a new past
+        // Every item dropped by the actions of the running rewind: stacks of different actions merge
+        final Set<UUID> drops = new HashSet<>();
 
         // Playback state; rewindLength == 0 means not rewinding
         int rewindLength;
@@ -66,9 +68,10 @@ public final class PocketWatchRewinder {
             }
             History history = HISTORIES.computeIfAbsent(player.getUUID(), id -> new History());
             ResourceKey<Level> dimension = player.level().dimension();
-            if (history.dimension != dimension) {
+            if (history.dimension != dimension || history.player != player) {
                 history.reset();
                 history.dimension = dimension;
+                history.player = player;
             }
             if (history.graceTicks > 0) history.graceTicks--;
             if (history.rewindLength > 0) {
@@ -154,6 +157,10 @@ public final class PocketWatchRewinder {
         history.rewound = 0;
         history.speed = speed;
         history.savingFromDeath = savingFromDeath;
+        history.drops.clear();
+        for (BlockAction action : history.actions) {
+            history.drops.addAll(action.drops.keySet());
+        }
         player.stopRiding();
         if (player.isSleeping()) player.stopSleeping();
         player.stopFallFlying();
@@ -200,12 +207,7 @@ public final class PocketWatchRewinder {
 
     private static void undoActionsAfter(ServerPlayer player, History history, long sequence) {
         while (!history.actions.isEmpty() && history.actions.peekLast().sequence > sequence) {
-            BlockAction action = history.actions.removeLast();
-            List<UUID> otherDrops = new ArrayList<>();
-            for (Iterator<BlockAction> it = history.actions.iterator(); it.hasNext(); ) {
-                otherDrops.addAll(it.next().drops.keySet());
-            }
-            BlockActionUndo.undo(player, action, otherDrops);
+            BlockActionUndo.undo(player, history.actions.removeLast(), history.drops);
         }
     }
 

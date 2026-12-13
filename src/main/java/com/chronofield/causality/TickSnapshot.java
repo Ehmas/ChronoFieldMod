@@ -11,6 +11,7 @@ public final class TickSnapshot {
     private final List<BlockDelta> blockDeltas = new ArrayList<>();
     private final List<EntityFrame> entityFrames = new ArrayList<>();
     private final List<WorldEventDelta> worldEvents = new ArrayList<>();
+    private final List<ItemMerge> itemMerges = new ArrayList<>(0);
     private int estimatedBytes = 64;
 
     public TickSnapshot(long gameTime) {
@@ -40,6 +41,15 @@ public final class TickSnapshot {
         estimatedBytes += event.estimatedBytes();
     }
 
+    public void addItemMerge(ItemMerge merge) {
+        itemMerges.add(merge);
+        estimatedBytes += 48;
+    }
+
+    public List<ItemMerge> itemMerges() {
+        return itemMerges;
+    }
+
     public List<BlockDelta> blockDeltas() {
         return blockDeltas;
     }
@@ -57,6 +67,6 @@ public final class TickSnapshot {
     }
 
     public boolean isEmpty() {
-        return blockDeltas.isEmpty() && entityFrames.isEmpty() && worldEvents.isEmpty();
+        return blockDeltas.isEmpty() && entityFrames.isEmpty() && worldEvents.isEmpty() && itemMerges.isEmpty();
     }
 }

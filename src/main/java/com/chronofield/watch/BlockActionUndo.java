@@ -1,6 +1,6 @@
 package com.chronofield.watch;
 
-import com.chronofield.core.ChronoField;
+import java.util.Set;
 import com.chronofield.core.ChronoFieldManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -28,7 +28,7 @@ final class BlockActionUndo {
     /**
      * @param droppedBefore ids of all item entities the player's recent actions dropped (drops may have merged)
      */
-    static void undo(ServerPlayer player, BlockAction action, List<UUID> droppedBefore) {
+    static void undo(ServerPlayer player, BlockAction action, Set<UUID> droppedBefore) {
         if (!worldStillMatches(action)) return;
 
         List<ItemStack> owed = combine(action.drops.values());
@@ -46,9 +46,8 @@ final class BlockActionUndo {
             action.level.setBlock(pos, entry.getValue(),
                     Block.UPDATE_ALL | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
             // A field rewinding across this change would apply it twice, so its history starts afresh
-            for (ChronoField field : manager.getSpatialIndex().queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
-                field.getCausalityRecorder().clear();
-            }
+            manager.forgetHistoryAt(pos);
+            manager.retractWorkerActionsAt(pos);
             action.level.sendParticles(ParticleTypes.REVERSE_PORTAL,
                     pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 6, 0.25, 0.25, 0.25, 0.01);
         }
@@ -90,7 +89,7 @@ final class BlockActionUndo {
     }
 
     /** Dropped item entities that may still hold our items: this action's own first, then the others. */
-    private static List<ItemEntity> groundSources(BlockAction action, List<UUID> droppedBefore, ItemStack wanted) {
+    private static List<ItemEntity> groundSources(BlockAction action, Set<UUID> droppedBefore, ItemStack wanted) {
         List<ItemEntity> sources = new ArrayList<>(2);
         List<UUID> ids = new ArrayList<>(action.drops.keySet());
         ids.addAll(droppedBefore);
@@ -104,7 +103,7 @@ final class BlockActionUndo {
         return sources;
     }
 
-    private static int available(ServerPlayer player, BlockAction action, List<UUID> droppedBefore, ItemStack wanted) {
+    private static int available(ServerPlayer player, BlockAction action, Set<UUID> droppedBefore, ItemStack wanted) {
         int count = 0;
         for (ItemEntity item : groundSources(action, droppedBefore, wanted)) {
             count += item.getItem().getCount();
@@ -117,7 +116,7 @@ final class BlockActionUndo {
         return count;
     }
 
-    private static void reclaim(ServerPlayer player, BlockAction action, List<UUID> droppedBefore, ItemStack wanted) {
+    private static void reclaim(ServerPlayer player, BlockAction action, Set<UUID> droppedBefore, ItemStack wanted) {
         int remaining = wanted.getCount();
         for (ItemEntity item : groundSources(action, droppedBefore, wanted)) {
             if (remaining <= 0) return;

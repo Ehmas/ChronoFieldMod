@@ -1,5 +1,9 @@
 package com.chronofield.core;
 
+import org.jetbrains.annotations.Nullable;
+import java.util.function.Consumer;
+import java.util.UUID;
+import com.chronofield.causality.ItemMerge;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.loop.EchoPhantomEntity;
@@ -370,21 +374,35 @@ public final class TemporalTickScheduler {
     }
 
     /**
-     * Records an actual item pickup inside a ChronoField for CausalityLedger anti-dupe.
+     * Records that items left an item entity, for CausalityLedger anti-dupe.
+     *
+     * @param playerId who got them, or null for the container at {@code holderPos}
      */
-    public static void onItemEntityPickedUp(ServerLevel level, ItemEntity itemEntity, Player player, ItemStack pickedUpStack) {
+    public static void onItemEntityPickedUp(
+            ServerLevel level, ItemEntity itemEntity, @Nullable UUID playerId, BlockPos holderPos, ItemStack pickedUpStack
+    ) {
         if (pickedUpStack.isEmpty()) return;
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
-        double x = itemEntity.getX(), y = itemEntity.getY(), z = itemEntity.getZ();
+        long time = level.getGameTime();
+        forFieldsWithHistoryOf(level, itemEntity, field -> field.getCausalityRecorder().ledger()
+                .recordPickedUpEntity(itemEntity.getUUID(), playerId, pickedUpStack, holderPos, time));
+    }
 
-        List<ChronoField> hits = manager.getSpatialIndex().queryPoint(x, y, z);
-        if (!hits.isEmpty()) {
-            long time = level.getGameTime();
-            BlockPos pos = itemEntity.blockPosition();
-            for (ChronoField f : hits) {
-                f.getCausalityRecorder().ledger().recordPickedUpEntity(
-                        itemEntity.getUUID(), player.getUUID(), pickedUpStack, pos, time
-                );
+    /** Something took the entity for good (a mob picked it up, an arrow was collected). */
+    public static void onEntityConsumed(ServerLevel level, Entity entity) {
+        forFieldsWithHistoryOf(level, entity,
+                field -> field.getCausalityRecorder().ledger().recordConsumed(entity.getUUID()));
+    }
+
+    public static void onItemEntitiesMerged(ServerLevel level, ItemEntity into, ItemEntity from, ItemMerge merge) {
+        forFieldsWithHistoryOf(level, into, field -> field.getCausalityRecorder().recordItemMerge(merge));
+    }
+
+    /** Fields whose history holds the entity, plus those it is in right now. */
+    private static void forFieldsWithHistoryOf(ServerLevel level, Entity entity, Consumer<ChronoField> action) {
+        for (ChronoField field : ChronoFieldManager.get(level).getAllFields()) {
+            if (!field.isTemporary() && (field.getCausalityRecorder().tracks(entity.getUUID())
+                    || field.contains(entity.getX(), entity.getY(), entity.getZ()))) {
+                action.accept(field);
             }
         }
     }

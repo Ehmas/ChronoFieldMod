@@ -1,0 +1,1112 @@
+package com.chronofield.gametest;
+
+import com.chronofield.ChronoFieldMod;
+import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.TimeMode;
+import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.PocketWatchRewinder;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.equine.Horse;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CocoaBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+
+/**
+ * Adversarial scenarios: item duplication, item loss, state leaking into the save, and
+ * worker / watch edge cases. Every scenario runs even if an earlier one failed.
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class ChronoFieldBugGameTest implements FabricClientGameTest {
+    private final List<String> failures = new ArrayList<>();
+    private ClientGameTestContext context;
+    private TestSingleplayerContext sp;
+    private BlockPos origin;
+    private int arenas;
+
+    private interface Scenario {
+        void run(BlockPos c) throws Exception;
+    }
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        this.context = context;
+        TestWorldSave save;
+        BlockPos loopBlock;
+        BlockPos frozenAt;
+        try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            this.sp = world;
+            context.waitTicks(30);
+            server((level, player) -> origin = player.blockPosition().offset(0, 0, 8));
+
+            scenario("stasis entities are saved as they really are", this::stasisSave);
+            scenario("rewound entities are saved as they really are", this::rewindSave);
+            scenario("rewind does not duplicate merged item stacks", this::mergeDupe);
+            scenario("rewind does not duplicate a mined and collected block", this::mineDupe);
+            scenario("rewind does not delete items a player dropped", this::droppedItemsKept);
+            scenario("rewind does not duplicate items a hopper took", this::hopperDupe);
+            scenario("rewind does not duplicate a collected arrow", this::arrowDupe);
+            scenario("loop playback does not swallow placed blocks", this::loopPlacement);
+            scenario("crafting grid works inside a loop", this::craftingInLoop);
+            scenario("capacitor only takes experience the player has", this::capacitorExperience);
+            scenario("/kill works while protected", this::killWhileProtected);
+            scenario("watch restores blocks whose drops merged", this::watchMergedDrops);
+            scenario("watch restores a placement next to a hopper", this::watchBesideHopper);
+            scenario("insurance saves from the void", this::insuranceVoid);
+            scenario("workers place wall torches", this::workerWallTorch);
+            scenario("workers leave unripe cocoa", this::workerCocoa);
+            scenario("echoes cannot hit through walls", this::echoThroughWall);
+            scenario("echoes spare tamed horses", this::echoTamedHorse);
+
+            scenario("rewind restores a broken chest without copying its contents", this::chestContents);
+            scenario("rewind revives a mob without copying its loot", this::mobLoot);
+            scenario("rewind does not duplicate fallen sand", this::fallenSand);
+            scenario("overdubbing does not consume placed blocks", this::overdubPlacement);
+            scenario("watch restores doors, beds and attached blocks", this::watchMultiBlocks);
+            scenario("workers do not imitate what the watch undid", this::watchRetractsWork);
+            scenario("insurance saves from a deadly fall", this::insuranceFall);
+            scenario("right-clicking the watch rewinds", this::realClickWatch);
+            scenario("a refused placement leaves the client in sync", this::realClickRefusedPlacement);
+            scenario("workers are switched on and watched through the real screen", this::realScreen);
+
+            AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
+            scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
+            frozenAt = frozen.get();
+
+            AtomicReference<BlockPos> away = new AtomicReference<>(origin);
+            scenario("set up a loop and walk away", c -> away.set(setUpLoopThenWalkAway()));
+            loopBlock = away.get();
+            save = world.getWorldSave();
+        }
+        try (TestSingleplayerContext world = save.open()) {
+            this.sp = world;
+            scenario("a frozen item falls again after a restart", c -> frozenAfterReload(frozenAt));
+            scenario("a loop left in unloaded chunks does not stay virtual", c -> loopAfterReload(loopBlock));
+        }
+        if (!failures.isEmpty()) {
+            throw new AssertionError("ChronoFieldBugGameTest FAILED:\n - " + String.join("\n - ", failures));
+        }
+        ChronoFieldMod.LOGGER.info("[BugTest] ALL SCENARIOS PASSED");
+    }
+
+    // ---- Framework ----
+
+    private void scenario(String name, Scenario body) {
+        try {
+            body.run(origin);
+            ChronoFieldMod.LOGGER.info("[BugTest] PASS {}", name);
+        } catch (Throwable t) {
+            failures.add(name + ": " + t.getMessage());
+            ChronoFieldMod.LOGGER.error("[BugTest] FAIL {}", name, t);
+        }
+    }
+
+    private void server(BiConsumer<ServerLevel, ServerPlayer> action) {
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            action.accept(player.level(), player);
+        });
+    }
+
+    /** A fresh stone floor with air above; the player is moved next to it in survival. */
+    private BlockPos arena() {
+        int index = arenas++;
+        BlockPos c = origin.offset((index % 6) * 24, 0, (index / 6) * 24);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 8.5);
+        });
+        context.waitTicks(10);
+        server((level, player) -> {
+            for (int dx = -9; dx <= 9; dx++) {
+                for (int dz = -10; dz <= 9; dz++) {
+                    level.setBlock(c.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                    for (int dy = 0; dy <= 6; dy++) {
+                        level.setBlock(c.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                    }
+                }
+            }
+            level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(10.0), e -> !(e instanceof ServerPlayer))
+                    .forEach(Entity::discard);
+            player.setGameMode(GameType.SURVIVAL);
+            player.getInventory().clearContent();
+            player.setHealth(20.0f);
+        });
+        context.waitTicks(3);
+        return c;
+    }
+
+    private static ChronoField recording(ServerLevel level, String id, BlockPos c) {
+        ChronoField field = ChronoFieldManager.get(level)
+                .createSphereField(id, Vec3.atCenterOf(c), 6.0, TimeMode.DILATION, 1.0, true);
+        field.setExemptionMode(ExemptionMode.ALL_PLAYERS);
+        return field;
+    }
+
+    private void rewind(String id, int ticks) {
+        server((level, player) -> {
+            ChronoField field = ChronoFieldManager.get(level).getField(id);
+            field.startRewind(ticks, -1.0);
+            ChronoFieldManager.get(level).markDirtyAndSync(field);
+        });
+        context.waitTicks(ticks + 10);
+    }
+
+    private void removeField(String id) {
+        server((level, player) -> ChronoFieldManager.get(level).removeField(id));
+    }
+
+    private void standAt(Vec3 pos) {
+        server((level, player) -> player.teleportTo(pos.x, pos.y, pos.z));
+    }
+
+    private static ItemEntity spawnItem(ServerLevel level, Vec3 pos, ItemStack stack) {
+        ItemEntity item = new ItemEntity(level, pos.x, pos.y, pos.z, stack);
+        item.setDeltaMovement(Vec3.ZERO);
+        level.addFreshEntity(item);
+        return item;
+    }
+
+    private static int onGround(ServerLevel level, BlockPos c, Item item) {
+        return level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(10.0), e -> e.getItem().is(item))
+                .stream().mapToInt(e -> e.getItem().getCount()).sum();
+    }
+
+    private static CompoundTag saved(ServerLevel level, Entity entity) {
+        TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+        entity.saveWithoutId(output);
+        return output.buildResult();
+    }
+
+    private static void placeAgainst(ServerPlayer player, Item item, BlockPos support, Direction face) {
+        ItemStack stack = new ItemStack(item);
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        Vec3 point = Vec3.atCenterOf(support).add(Vec3.atLowerCornerOf(face.getUnitVec3i()).scale(0.5));
+        stack.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, new BlockHitResult(point, face, support, false)));
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    // ---- Saving ----
+
+    private void stasisSave(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<ItemEntity> item = new AtomicReference<>();
+        server((level, player) -> {
+            ItemEntity entity = spawnItem(level, Vec3.atCenterOf(c.above(3)), new ItemStack(Items.DIAMOND));
+            entity.setDeltaMovement(0.2, 0.1, 0.0);
+            item.set(entity);
+            ChronoFieldManager.get(level).createSphereField("bt_stasis_save", Vec3.atCenterOf(c.above(3)), 4.0, TimeMode.STASIS, 0.0, true);
+        });
+        context.waitTicks(4);
+        try {
+            server((level, player) -> {
+                check(item.get().isNoGravity(), "precondition: the item should be frozen");
+                CompoundTag tag = saved(level, item.get());
+                check(!tag.getBooleanOr("NoGravity", false), "a frozen item is saved as weightless and floats for ever after a reload");
+                check(tag.getListOrEmpty("Motion").getDoubleOr(0, 0.0) > 0.01, "the momentum of a frozen item is lost on reload");
+            });
+        } finally {
+            removeField("bt_stasis_save");
+        }
+    }
+
+    private void rewindSave(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<Entity> cow = new AtomicReference<>();
+        server((level, player) -> {
+            var entity = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            level.addFreshEntity(entity);
+            cow.set(entity);
+            recording(level, "bt_rewind_save", c);
+        });
+        context.waitTicks(30);
+        try {
+            server((level, player) -> ChronoFieldManager.get(level).getField("bt_rewind_save").startRewind(25, -0.5));
+            context.waitTicks(4);
+            server((level, player) -> {
+                check(cow.get().isNoGravity(), "precondition: the cow should be held by the rewind");
+                check(!saved(level, cow.get()).getBooleanOr("NoGravity", false),
+                        "quitting during a rewind leaves mobs weightless for ever");
+            });
+        } finally {
+            removeField("bt_rewind_save");
+        }
+    }
+
+    // ---- Rewind fields: items ----
+
+    private void mergeDupe(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<ItemEntity> second = new AtomicReference<>();
+        server((level, player) -> {
+            spawnItem(level, Vec3.atBottomCenterOf(c).add(-2, 0, 0), new ItemStack(Items.COBBLESTONE));
+            second.set(spawnItem(level, Vec3.atBottomCenterOf(c).add(2, 0, 0), new ItemStack(Items.COBBLESTONE)));
+        });
+        context.waitTicks(5);
+        try {
+            server((level, player) -> recording(level, "bt_merge", c));
+            context.waitTicks(20);
+            server((level, player) -> second.get().setPos(c.getX() + 0.5 - 2, c.getY(), c.getZ() + 0.5));
+            context.waitTicks(45);
+            server((level, player) -> {
+                List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(8.0));
+                check(items.size() == 1, "precondition: the stacks should have merged, found " + items.size());
+            });
+            rewind("bt_merge", 55);
+            server((level, player) -> check(onGround(level, c, Items.COBBLESTONE) == 2,
+                    "expected 2 cobblestone after rewinding a merge, found " + onGround(level, c, Items.COBBLESTONE)));
+        } finally {
+            removeField("bt_merge");
+        }
+    }
+
+    private void mineDupe(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> level.setBlock(c, Blocks.DIAMOND_BLOCK.defaultBlockState(), 3));
+        context.waitTicks(3);
+        try {
+            server((level, player) -> recording(level, "bt_mine", c));
+            context.waitTicks(10);
+            server((level, player) -> {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+                player.gameMode.destroyBlock(c);
+            });
+            context.waitTicks(20);
+            standAt(Vec3.atBottomCenterOf(c));
+            context.waitTicks(15);
+            server((level, player) -> check(player.getInventory().countItem(Items.DIAMOND_BLOCK) == 1,
+                    "precondition: the drop should have been collected"));
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -8));
+            rewind("bt_mine", 60);
+            server((level, player) -> {
+                int held = player.getInventory().countItem(Items.DIAMOND_BLOCK) + onGround(level, c, Items.DIAMOND_BLOCK);
+                int standing = level.getBlockState(c).is(Blocks.DIAMOND_BLOCK) ? 1 : 0;
+                check(standing + held == 1, "one diamond block became " + standing + " placed + " + held + " items");
+            });
+        } finally {
+            removeField("bt_mine");
+        }
+    }
+
+    private void droppedItemsKept(BlockPos unused) {
+        BlockPos c = arena();
+        try {
+            server((level, player) -> recording(level, "bt_dropped", c));
+            context.waitTicks(10);
+            standAt(Vec3.atBottomCenterOf(c));
+            server((level, player) -> {
+                player.setYRot(0.0f);
+                player.drop(new ItemStack(Items.EMERALD, 7), false, net.minecraft.util.Prediction.SERVER_ONLY);
+            });
+            context.waitTicks(3);
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -8));
+            context.waitTicks(20);
+            rewind("bt_dropped", 45);
+            server((level, player) -> {
+                int left = onGround(level, c, Items.EMERALD) + player.getInventory().countItem(Items.EMERALD);
+                check(left == 7, "items the player dropped were deleted by the rewind, " + left + " of 7 left");
+            });
+        } finally {
+            removeField("bt_dropped");
+        }
+    }
+
+    private void hopperDupe(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> level.setBlock(c, Blocks.HOPPER.defaultBlockState(), 3));
+        context.waitTicks(3);
+        try {
+            server((level, player) -> {
+                spawnItem(level, Vec3.atBottomCenterOf(c).add(0, 5, 0), new ItemStack(Items.DIAMOND));
+                recording(level, "bt_hopper", c);
+            });
+            context.waitTicks(40);
+            server((level, player) -> check(((Container) level.getBlockEntity(c)).getItem(0).is(Items.DIAMOND),
+                    "precondition: the hopper should have taken the item"));
+            rewind("bt_hopper", 60);
+            server((level, player) -> {
+                Container hopper = (Container) level.getBlockEntity(c);
+                int total = onGround(level, c, Items.DIAMOND);
+                for (int i = 0; i < hopper.getContainerSize(); i++) {
+                    if (hopper.getItem(i).is(Items.DIAMOND)) total += hopper.getItem(i).getCount();
+                }
+                check(total == 1, "one diamond became " + total);
+            });
+        } finally {
+            removeField("bt_hopper");
+        }
+    }
+
+    private void arrowDupe(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+            arrow.setPos(c.getX() + 0.5, c.getY() + 1.0, c.getZ() + 0.5);
+            arrow.setDeltaMovement(0.0, -1.0, 0.0);
+            arrow.pickup = AbstractArrow.Pickup.ALLOWED;
+            level.addFreshEntity(arrow);
+        });
+        context.waitTicks(20);
+        try {
+            server((level, player) -> recording(level, "bt_arrow", c));
+            context.waitTicks(10);
+            standAt(Vec3.atBottomCenterOf(c));
+            context.waitTicks(10);
+            server((level, player) -> check(player.getInventory().countItem(Items.ARROW) == 1,
+                    "precondition: the arrow should have been collected"));
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -8));
+            rewind("bt_arrow", 45);
+            server((level, player) -> {
+                int total = player.getInventory().countItem(Items.ARROW)
+                        + level.getEntitiesOfClass(Arrow.class, new AABB(c).inflate(8.0)).size();
+                check(total == 1, "one arrow became " + total);
+            });
+        } finally {
+            removeField("bt_arrow");
+        }
+    }
+
+    // ---- Loop mode ----
+
+    private ChronoField startLoop(ServerLevel level, String id, BlockPos c) {
+        ChronoField field = ChronoFieldManager.get(level)
+                .createSphereField(id, Vec3.atCenterOf(c), 5.0, TimeMode.LOOP, 1.0, true);
+        field.getLoopRecorder().startRecording(level, field, 40);
+        return field;
+    }
+
+    private void loopPlacement(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
+            startLoop(level, "bt_loop_place", c);
+        });
+        context.waitTicks(10);
+        try {
+            server((level, player) -> player.gameMode.destroyBlock(c));
+            // Recording ends after 40 ticks; in the cycle the block disappears again around tick 10
+            context.waitTicks(55);
+            server((level, player) -> {
+                player.getInventory().clearContent();
+                check(level.getBlockState(c).isAir(), "precondition: the replay should have removed the block");
+                placeAgainst(player, Items.COBBLESTONE, c.below(), Direction.UP);
+                ChronoFieldManager.get(level).getField("bt_loop_place").getLoopRecorder().stop(level);
+                int kept = player.getInventory().countItem(Items.COBBLESTONE)
+                        + (level.getBlockState(c).is(Blocks.COBBLESTONE) ? 1 : 0);
+                check(kept == 1, "a block placed during playback vanished when the loop stopped");
+            });
+        } finally {
+            removeField("bt_loop_place");
+        }
+    }
+
+    private void craftingInLoop(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> startLoop(level, "bt_loop_craft", c));
+        context.waitTicks(50);
+        try {
+            standAt(Vec3.atBottomCenterOf(c));
+            context.waitTicks(2);
+            server((level, player) -> {
+                player.inventoryMenu.setCarried(new ItemStack(Items.OAK_LOG));
+                player.inventoryMenu.clicked(1, 0, ContainerInput.PICKUP, player);
+                player.inventoryMenu.clicked(1, 0, ContainerInput.PICKUP, player);
+                boolean gotBack = player.inventoryMenu.getCarried().is(Items.OAK_LOG);
+                player.inventoryMenu.setCarried(ItemStack.EMPTY);
+                player.inventoryMenu.getSlot(1).set(ItemStack.EMPTY);
+                check(gotBack, "items put in the crafting grid cannot be taken out while standing in a loop");
+            });
+        } finally {
+            removeField("bt_loop_craft");
+        }
+    }
+
+    // ---- Items and blocks of the mod ----
+
+    private void capacitorExperience(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            // What is left after spending every level at an enchanting table
+            player.totalExperience = 500;
+            player.experienceLevel = 0;
+            player.experienceProgress = 0.0f;
+            TemporalCapacitorBlockEntity capacitor = (TemporalCapacitorBlockEntity) level.getBlockEntity(c);
+            double before = capacitor.getStoredFlux();
+            level.getBlockState(c).useWithoutItem(level, player,
+                    new BlockHitResult(Vec3.atCenterOf(c), Direction.UP, c, false));
+            check(capacitor.getStoredFlux() == before,
+                    "free flux: a player without experience added " + (capacitor.getStoredFlux() - before));
+        });
+    }
+
+    private void killWhileProtected(BlockPos unused) {
+        arena();
+        context.waitTicks(40);
+        server((level, player) -> {
+            check(PocketWatchRewinder.start(player) == PocketWatchRewinder.Result.STARTED, "precondition: rewind must start");
+            check(ServerLivingEntityEvents.ALLOW_DAMAGE.invoker()
+                            .allowDamage(player, player.damageSources().genericKill(), Float.MAX_VALUE),
+                    "/kill does nothing while the watch is rewinding");
+        });
+        context.waitTicks(60);
+    }
+
+    // ---- Pocket Watch ----
+
+    private void watchMergedDrops(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos single = c.offset(-1, 0, 0);
+        BlockPos twice = c.offset(1, 0, 0);
+        server((level, player) -> {
+            level.setBlock(single, Blocks.OAK_SLAB.defaultBlockState(), 3);
+            level.setBlock(twice, Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE), 3);
+        });
+        context.waitTicks(40);
+        server((level, player) -> {
+            player.gameMode.destroyBlock(single);
+            player.gameMode.destroyBlock(twice);
+        });
+        context.waitTicks(2);
+        server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(8.0))
+                .forEach(e -> {
+                    e.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 2.5);
+                    e.setDeltaMovement(Vec3.ZERO);
+                }));
+        context.waitTicks(50);
+        server((level, player) -> {
+            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(8.0)).size() == 1,
+                    "precondition: the drops should have merged");
+            PocketWatchRewinder.start(player);
+        });
+        context.waitTicks(70);
+        server((level, player) -> {
+            check(level.getBlockState(single).is(Blocks.OAK_SLAB) && level.getBlockState(twice).is(Blocks.OAK_SLAB),
+                    "blocks not restored: " + level.getBlockState(single) + ", " + level.getBlockState(twice));
+            check(onGround(level, c, Items.OAK_SLAB) == 0, "drops left behind");
+        });
+    }
+
+    private void watchBesideHopper(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> level.setBlock(c, Blocks.HOPPER.defaultBlockState(), 3));
+        context.waitTicks(40);
+        server((level, player) -> placeAgainst(player, Items.REDSTONE_BLOCK, c.east().below(), Direction.UP));
+        context.waitTicks(5);
+        server((level, player) -> {
+            check(level.getBlockState(c.east()).is(Blocks.REDSTONE_BLOCK), "precondition: block placed");
+            PocketWatchRewinder.start(player);
+        });
+        context.waitTicks(70);
+        server((level, player) -> {
+            check(level.getBlockState(c.east()).isAir(), "the placed block was not taken back");
+            check(player.getInventory().countItem(Items.REDSTONE_BLOCK) == 1, "the placed block was not refunded");
+        });
+    }
+
+    private void insuranceVoid(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ModRegistry.DEATH_INSURANCE_ITEM)));
+        context.waitTicks(40);
+        standAt(Vec3.atBottomCenterOf(c).add(0, -200, 0));
+        context.waitTicks(4);
+        server((level, player) -> {
+            player.hurtServer(level, player.damageSources().fellOutOfWorld(), 1000.0f);
+            check(player.isAlive(), "the player died in the void with insurance in hand");
+        });
+        context.waitTicks(70);
+        server((level, player) -> {
+            check(player.isAlive() && player.getY() > c.getY() - 2, "not brought back out of the void, y=" + player.getY());
+            player.getInventory().clearContent();
+        });
+    }
+
+    // ---- Ghost Workers ----
+
+    /** An anchor with a chest next to it, in worker mode. */
+    private BlockPos workerArena() {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(0, 0, -3);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            level.setBlock(anchorPos.east(), Blocks.CHEST.defaultBlockState(), 3);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            anchor.initializeField(level, player);
+            ChronoField field = anchor.getOrCreateField(level);
+            field.setMode(TimeMode.LOOP);
+            field.getLoopRecorder().setWorkerMode(true, level);
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 1.5);
+            player.setGameMode(GameType.SURVIVAL);
+        });
+        context.waitTicks(5);
+        server((level, player) -> check(((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos))
+                .getOrCreateField(level).isOperational(), "precondition: the worker field must be running"));
+        return anchorPos;
+    }
+
+    private void record(BlockPos anchorPos) {
+        server((level, player) -> {
+            ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+            field.getLoopRecorder().startRecording(level, field, 30);
+        });
+        context.waitTicks(3);
+    }
+
+    private void removeAnchor(BlockPos anchorPos) {
+        server((level, player) -> level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3));
+    }
+
+    private static Container chest(ServerLevel level, BlockPos anchorPos) {
+        return (Container) level.getBlockEntity(anchorPos.east());
+    }
+
+    private void workerWallTorch(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos wall = anchorPos.offset(0, 0, 4);
+        BlockPos torch = wall.north();
+        server((level, player) -> level.setBlock(wall, Blocks.STONE.defaultBlockState(), 3));
+        record(anchorPos);
+        try {
+            server((level, player) -> placeAgainst(player, Items.TORCH, wall, Direction.NORTH));
+            context.waitTicks(40);
+            server((level, player) -> {
+                level.setBlock(torch, Blocks.AIR.defaultBlockState(), 3);
+                chest(level, anchorPos).setItem(0, new ItemStack(Items.TORCH, 5));
+            });
+            context.waitTicks(45);
+            server((level, player) -> check(level.getBlockState(torch).is(Blocks.WALL_TORCH),
+                    "the wall torch was not placed: " + level.getBlockState(torch)));
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void workerCocoa(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos log = anchorPos.offset(0, 0, 4);
+        BlockPos pod = log.north();
+        var ripe = Blocks.COCOA.defaultBlockState().setValue(CocoaBlock.FACING, Direction.SOUTH).setValue(CocoaBlock.AGE, 2);
+        server((level, player) -> {
+            level.setBlock(log, Blocks.JUNGLE_LOG.defaultBlockState(), 3);
+            level.setBlock(pod, ripe, 3);
+        });
+        record(anchorPos);
+        try {
+            server((level, player) -> player.gameMode.destroyBlock(pod));
+            context.waitTicks(40);
+            server((level, player) -> level.setBlock(pod, ripe, 3));
+            context.waitTicks(35);
+            server((level, player) -> check(level.getBlockState(pod).isAir(), "precondition: ripe cocoa must be harvested"));
+            server((level, player) -> level.setBlock(pod, ripe.setValue(CocoaBlock.AGE, 0), 3));
+            context.waitTicks(70);
+            server((level, player) -> check(level.getBlockState(pod).is(Blocks.COCOA), "unripe cocoa was harvested"));
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void echoThroughWall(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos mobPos = anchorPos.offset(0, 0, 4);
+        AtomicReference<LivingEntity> husk = new AtomicReference<>();
+        server((level, player) -> husk.set(spawnStill(level, mobPos)));
+        context.waitTicks(3);
+        record(anchorPos);
+        try {
+            server((level, player) -> husk.get().hurtServer(level, player.damageSources().playerAttack(player), 4.0f));
+            context.waitTicks(40);
+            server((level, player) -> husk.get().setHealth(husk.get().getMaxHealth()));
+            context.waitTicks(40);
+            server((level, player) -> check(husk.get().getHealth() < husk.get().getMaxHealth(),
+                    "precondition: the echo must hit in the open"));
+            server((level, player) -> {
+                husk.get().discard();
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dy = 0; dy <= 3; dy++) {
+                        level.setBlock(mobPos.offset(dx, dy, -1), Blocks.GLASS.defaultBlockState(), 3);
+                    }
+                }
+                husk.set(spawnStill(level, mobPos));
+            });
+            context.waitTicks(70);
+            server((level, player) -> {
+                check(husk.get().getHealth() == husk.get().getMaxHealth(), "the echo hit through a wall");
+                husk.get().discard();
+            });
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private static LivingEntity spawnStill(ServerLevel level, BlockPos pos) {
+        var husk = EntityTypes.HUSK.create(level, EntitySpawnReason.COMMAND);
+        husk.setPos(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+        husk.setNoAi(true);
+        level.addFreshEntity(husk);
+        return husk;
+    }
+
+    private void echoTamedHorse(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos mobPos = anchorPos.offset(0, 0, 4);
+        AtomicReference<Horse> horse = new AtomicReference<>();
+        server((level, player) -> {
+            Horse entity = EntityTypes.HORSE.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(mobPos.getX() + 0.5, mobPos.getY(), mobPos.getZ() + 0.5);
+            entity.setNoAi(true);
+            level.addFreshEntity(entity);
+            horse.set(entity);
+        });
+        context.waitTicks(3);
+        record(anchorPos);
+        try {
+            server((level, player) -> horse.get().hurtServer(level, player.damageSources().playerAttack(player), 2.0f));
+            context.waitTicks(40);
+            server((level, player) -> horse.get().setHealth(horse.get().getMaxHealth()));
+            context.waitTicks(40);
+            server((level, player) -> {
+                check(horse.get().getHealth() < horse.get().getMaxHealth(), "precondition: the echo must hit a wild horse");
+                horse.get().setTamed(true);
+                horse.get().setHealth(horse.get().getMaxHealth());
+            });
+            context.waitTicks(70);
+            server((level, player) -> {
+                check(horse.get().getHealth() == horse.get().getMaxHealth(), "the echo attacked a tamed horse");
+                horse.get().discard();
+            });
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    // ---- Second round ----
+
+    private void chestContents(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.CHEST.defaultBlockState(), 3);
+            ((Container) level.getBlockEntity(c)).setItem(0, new ItemStack(Items.DIAMOND, 10));
+        });
+        context.waitTicks(3);
+        try {
+            server((level, player) -> recording(level, "bt_chest", c));
+            context.waitTicks(10);
+            server((level, player) -> player.gameMode.destroyBlock(c));
+            context.waitTicks(20);
+            server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6.0))
+                    .forEach(e -> {
+                        e.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+                        e.setDeltaMovement(Vec3.ZERO);
+                    }));
+            standAt(Vec3.atBottomCenterOf(c));
+            context.waitTicks(15);
+            server((level, player) -> check(player.getInventory().countItem(Items.DIAMOND) == 10,
+                    "precondition: the contents should have been collected, got " + player.getInventory().countItem(Items.DIAMOND)));
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -8));
+            rewind("bt_chest", 70);
+            server((level, player) -> {
+                check(level.getBlockState(c).is(Blocks.CHEST), "the chest did not come back");
+                Container chest = (Container) level.getBlockEntity(c);
+                int inChest = 0;
+                for (int i = 0; i < chest.getContainerSize(); i++) {
+                    if (chest.getItem(i).is(Items.DIAMOND)) inChest += chest.getItem(i).getCount();
+                }
+                int held = player.getInventory().countItem(Items.DIAMOND);
+                int ground = onGround(level, c, Items.DIAMOND);
+                check(inChest + held + ground == 10, "10 diamonds became " + inChest + " chest + " + held + " held + " + ground + " ground");
+                check(player.getInventory().countItem(Items.CHEST) + onGround(level, c, Items.CHEST) == 0, "the chest was duplicated");
+            });
+        } finally {
+            removeField("bt_chest");
+        }
+    }
+
+    private void mobLoot(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<LivingEntity> pig = new AtomicReference<>();
+        server((level, player) -> {
+            var entity = EntityTypes.PIG.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            entity.setNoAi(true);
+            level.addFreshEntity(entity);
+            pig.set(entity);
+        });
+        context.waitTicks(5);
+        try {
+            server((level, player) -> recording(level, "bt_pig", c));
+            context.waitTicks(10);
+            server((level, player) -> pig.get().hurtServer(level, player.damageSources().playerAttack(player), 100.0f));
+            context.waitTicks(25);
+            standAt(Vec3.atBottomCenterOf(c));
+            context.waitTicks(15);
+            server((level, player) -> check(player.getInventory().countItem(Items.PORKCHOP) > 0, "precondition: loot collected"));
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -8));
+            rewind("bt_pig", 60);
+            server((level, player) -> {
+                Entity revived = level.getEntity(pig.get().getUUID());
+                check(revived instanceof LivingEntity living && living.isAlive(), "the pig did not come back");
+                int left = player.getInventory().countItem(Items.PORKCHOP) + onGround(level, c, Items.PORKCHOP);
+                check(left == 0, "the pig is alive and " + left + " porkchops still exist");
+                revived.discard();
+            });
+        } finally {
+            removeField("bt_pig");
+        }
+    }
+
+    private void fallenSand(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos support = c.above(3);
+        server((level, player) -> {
+            level.setBlock(support, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(support.above(), Blocks.SAND.defaultBlockState(), 3);
+        });
+        context.waitTicks(5);
+        try {
+            server((level, player) -> recording(level, "bt_sand", c.above(2)));
+            context.waitTicks(10);
+            server((level, player) -> level.setBlock(support, Blocks.AIR.defaultBlockState(), 3));
+            context.waitTicks(30);
+            server((level, player) -> check(level.getBlockState(c).is(Blocks.SAND), "precondition: sand landed"));
+            rewind("bt_sand", 35);
+            context.waitTicks(40);
+            server((level, player) -> {
+                int sand = 0;
+                for (int dy = 0; dy <= 5; dy++) {
+                    if (level.getBlockState(c.above(dy)).is(Blocks.SAND)) sand++;
+                }
+                sand += onGround(level, c, Items.SAND);
+                check(sand == 1, "one sand block became " + sand);
+            });
+        } finally {
+            removeField("bt_sand");
+        }
+    }
+
+    private void overdubPlacement(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            ChronoField field = ChronoFieldManager.get(level)
+                    .createSphereField("bt_overdub", Vec3.atCenterOf(c), 5.0, TimeMode.LOOP, 1.0, true);
+            field.getLoopRecorder().setMaxLayers(2);
+            field.getLoopRecorder().startRecording(level, field, 40);
+        });
+        context.waitTicks(45);
+        try {
+            server((level, player) -> {
+                ChronoField field = ChronoFieldManager.get(level).getField("bt_overdub");
+                field.getLoopRecorder().startRecording(level, field, 40);
+            });
+            context.waitTicks(3);
+            server((level, player) -> {
+                ItemStack stack = new ItemStack(Items.COBBLESTONE, 4);
+                player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+                stack.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(c.below()).add(0, 0.5, 0), Direction.UP, c.below(), false)));
+                check(level.getBlockState(c).is(Blocks.COBBLESTONE), "the block must be placed");
+                check(player.getMainHandItem().getCount() == 4, "a block that will not stay was consumed");
+                ChronoFieldManager.get(level).getField("bt_overdub").getLoopRecorder().stop(level);
+                check(level.getBlockState(c).isAir(), "the overdubbed block must not stay");
+            });
+        } finally {
+            removeField("bt_overdub");
+        }
+    }
+
+    private void watchMultiBlocks(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos door = c.offset(-2, 0, 0);
+        BlockPos bed = c.offset(0, 0, 0);
+        BlockPos base = c.offset(2, 0, 0);
+        server((level, player) -> {
+            player.setYRot(0.0f);
+            placeAgainst(player, Items.OAK_DOOR, door.below(), Direction.UP);
+            placeAgainst(player, Items.BED.red(), bed.below(), Direction.UP);
+            level.setBlock(base, Blocks.DIRT.defaultBlockState(), 3);
+            level.setBlock(base.above(), Blocks.TORCH.defaultBlockState(), 3);
+            player.getInventory().clearContent();
+        });
+        context.waitTicks(130);
+        AtomicReference<String> before = new AtomicReference<>();
+        server((level, player) -> {
+            before.set(describe(level, c));
+            player.gameMode.destroyBlock(door);
+            player.gameMode.destroyBlock(bed);
+            player.gameMode.destroyBlock(base);
+        });
+        context.waitTicks(5);
+        server((level, player) -> {
+            check(!describe(level, c).equals(before.get()), "precondition: blocks broken");
+            PocketWatchRewinder.start(player);
+        });
+        context.waitTicks(70);
+        server((level, player) -> {
+            check(describe(level, c).equals(before.get()), "not restored:\n was " + before.get() + "\n now " + describe(level, c));
+            for (Item item : List.of(Items.OAK_DOOR, Items.BED.red(), Items.DIRT, Items.TORCH)) {
+                int left = player.getInventory().countItem(item) + onGround(level, c, item);
+                check(left == 0, "drop left behind: " + left + " of " + item);
+            }
+        });
+    }
+
+    private static String describe(ServerLevel level, BlockPos c) {
+        StringBuilder out = new StringBuilder();
+        for (BlockPos pos : BlockPos.betweenClosed(c.offset(-3, 0, -2), c.offset(3, 2, 2))) {
+            if (!level.getBlockState(pos).isAir()) {
+                out.append(pos.subtract(c).toShortString()).append('=').append(level.getBlockState(pos).getBlock().getDescriptionId()).append(' ');
+            }
+        }
+        return out.toString();
+    }
+
+    private void watchRetractsWork(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos spot = anchorPos.offset(0, 0, 3);
+        context.waitTicks(30);
+        record(anchorPos);
+        try {
+            server((level, player) -> placeAgainst(player, Items.OAK_PLANKS, spot.below(), Direction.UP));
+            context.waitTicks(3);
+            server((level, player) -> PocketWatchRewinder.start(player));
+            context.waitTicks(40);
+            server((level, player) -> {
+                check(level.getBlockState(spot).isAir(), "precondition: the watch undid the placement");
+                chest(level, anchorPos).setItem(0, new ItemStack(Items.OAK_PLANKS, 5));
+            });
+            context.waitTicks(60);
+            server((level, player) -> check(level.getBlockState(spot).isAir(), "workers placed a block the watch had undone"));
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void insuranceFall(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            ItemStack insurance = new ItemStack(ModRegistry.DEATH_INSURANCE_ITEM);
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(insurance));
+            player.setItemInHand(InteractionHand.MAIN_HAND, insurance);
+        });
+        context.waitTicks(40);
+        standAt(Vec3.atBottomCenterOf(c).add(0, 60, 0));
+        AtomicReference<Boolean> saved = new AtomicReference<>(false);
+        for (int i = 0; i < 30 && !saved.get(); i++) {
+            context.waitTicks(5);
+            server((level, player) -> saved.set(PocketWatchRewinder.isRewinding(player.getUUID())));
+        }
+        check(saved.get(), "the fall should have triggered the insurance");
+        context.waitTicks(100);
+        server((level, player) -> {
+            check(player.isAlive(), "died after all");
+            check(player.getY() < c.getY() + 2 && player.getHealth() > 15.0f,
+                    "not back on the ground: y=" + (player.getY() - c.getY()) + " health=" + player.getHealth());
+            player.getInventory().clearContent();
+        });
+    }
+
+    // ---- Real input ----
+
+    private void look(float yRot, float xRot) {
+        context.runOnClient(client -> {
+            client.player.setYRot(yRot);
+            client.player.setXRot(xRot);
+        });
+        context.waitTicks(3);
+    }
+
+    private void realClickWatch(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.POCKET_WATCH_ITEM)));
+        context.waitTicks(40);
+        standAt(Vec3.atBottomCenterOf(c));
+        look(0.0f, -40.0f);
+        context.waitTicks(15);
+        context.getInput().holdKeyFor(options -> options.keyUse, 2);
+        context.waitTicks(8);
+        context.takeScreenshot("bug_watch_rewinding");
+        context.waitTicks(60);
+        server((level, player) -> {
+            check(player.getZ() < c.getZ() - 6, "the click did not rewind, z=" + (player.getZ() - c.getZ()));
+            check(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "no cooldown");
+        });
+        context.runOnClient(client -> {
+            check(client.player.getZ() < c.getZ() - 6, "the client was left behind, z=" + (client.player.getZ() - c.getZ()));
+            check(client.player.getCooldowns().isOnCooldown(client.player.getMainHandItem()), "client shows no cooldown");
+        });
+    }
+
+    private void realClickRefusedPlacement(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
+            startLoop(level, "bt_loop_click", c);
+        });
+        context.waitTicks(5);
+        try {
+            server((level, player) -> player.gameMode.destroyBlock(c));
+            context.waitTicks(52);
+            server((level, player) -> {
+                check(level.getBlockState(c).isAir(), "precondition: replay removed the block");
+                player.getInventory().clearContent();
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COBBLESTONE, 3));
+                player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 1.8);
+            });
+            context.waitTicks(4);
+            // Eye 1.62 above the floor, aiming at the middle of the floor block under c
+            look(0.0f, (float) Math.toDegrees(Math.atan2(1.62, 2.3)));
+            context.getInput().holdKeyFor(options -> options.keyUse, 2);
+            context.waitTicks(6);
+            server((level, player) -> check(player.getMainHandItem().getCount() == 3,
+                    "server consumed the block: " + player.getMainHandItem()));
+            context.runOnClient(client -> {
+                check(client.player.getMainHandItem().getCount() == 3, "client shows " + client.player.getMainHandItem().getCount() + " blocks");
+                check(client.level.getBlockState(c).isAir(), "client shows a ghost block");
+            });
+        } finally {
+            removeField("bt_loop_click");
+        }
+    }
+
+    private void realScreen(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(0, 1, 0);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            level.setBlock(anchorPos.below(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).initializeField(level, player);
+            level.setBlock(anchorPos.east(), Blocks.CHEST.defaultBlockState(), 3);
+            player.getInventory().clearContent();
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 2.5);
+        });
+        context.waitTicks(10);
+        try {
+            look(0.0f, 8.0f);
+            context.getInput().holdKeyFor(options -> options.keyUse, 2);
+            context.waitForScreen(com.chronofield.client.screen.ChronoAnchorScreen.class);
+            context.clickScreenButton("Workers: OFF");
+            context.waitTicks(2);
+            context.takeScreenshot("bug_anchor_screen_workers");
+            context.clickScreenButton("Done");
+            context.waitTicks(10);
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                check(field.getLoopRecorder().isWorkerMode(), "the button did not switch workers on");
+                field.setMode(TimeMode.LOOP);
+                field.getLoopRecorder().startRecording(level, field, 40);
+            });
+            context.waitTicks(5);
+            server((level, player) -> placeAgainst(player, Items.OAK_PLANKS, c.offset(-2, -1, 0), Direction.UP));
+            context.waitTicks(40);
+            // The chest is empty: the echo has to say so
+            server((level, player) -> {
+                level.setBlock(c.offset(-2, 0, 0), Blocks.AIR.defaultBlockState(), 3);
+                player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 6.5);
+            });
+            look(0.0f, 5.0f);
+            context.waitTicks(60);
+            context.takeScreenshot("bug_worker_status");
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    // ---- A frozen item across a restart ----
+
+    private BlockPos freezeItem() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            ChronoFieldManager.get(level).createSphereField("bt_frozen", Vec3.atCenterOf(c.above(3)), 3.0, TimeMode.STASIS, 0.0, true);
+            spawnItem(level, Vec3.atCenterOf(c.above(3)), new ItemStack(Items.NETHER_STAR));
+        });
+        context.waitTicks(10);
+        return c;
+    }
+
+    private void frozenAfterReload(BlockPos c) {
+        standAt(Vec3.atBottomCenterOf(c).add(0, 0, -6));
+        context.waitTicks(40);
+        removeField("bt_frozen");
+        context.waitTicks(40);
+        server((level, player) -> {
+            List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6.0),
+                    e -> e.getItem().is(Items.NETHER_STAR));
+            check(items.size() == 1, "the item is gone");
+            check(!items.getFirst().isNoGravity() && items.getFirst().getY() < c.getY() + 1,
+                    "still floating at " + (items.getFirst().getY() - c.getY()));
+        });
+    }
+
+    // ---- Loop across unloaded chunks and a restart ----
+
+    private BlockPos setUpLoopThenWalkAway() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
+            startLoop(level, "bt_loop_away", c);
+        });
+        context.waitTicks(35);
+        server((level, player) -> player.gameMode.destroyBlock(c));
+        context.waitTicks(12);
+        server((level, player) -> check(level.getBlockState(c).is(Blocks.STONE), "precondition: playback shows the past"));
+        server((level, player) -> {
+            player.setGameMode(GameType.SPECTATOR);
+            player.teleportTo(c.getX() + 3000.5, c.getY() + 10, c.getZ() + 0.5);
+        });
+        context.waitTicks(300);
+        server((level, player) -> ChronoFieldMod.LOGGER.info("[BugTest] loop chunk loaded after walking away: {}", level.isLoaded(c)));
+        return c;
+    }
+
+    private void loopAfterReload(BlockPos c) {
+        context.waitTicks(20);
+        standAt(Vec3.atBottomCenterOf(c).add(0, 10, -8));
+        context.waitTicks(60);
+        server((level, player) -> check(level.getBlockState(c).isAir(),
+                "the loop's past stayed in the world for good: " + level.getBlockState(c)));
+    }
+}

@@ -13,7 +13,10 @@
     "AbstractContainerMenuMixin",
     "AbstractArrowAccessor",
     "LivingEntityAccessor",
-    "ServerGamePacketListenerImplMixin"
+    "ServerGamePacketListenerImplMixin",
+    "EntitySaveMixin",
+    "LivingEntityMixin",
+    "HopperBlockEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1
