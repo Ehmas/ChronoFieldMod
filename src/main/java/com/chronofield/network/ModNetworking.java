@@ -27,6 +27,7 @@ public final class ModNetworking {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
                 ServerLevel level = player.level();
+                if (player.isSpectator() || !player.mayBuild()) return;
                 if (!level.isLoaded(payload.pos())) return;
                 if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
 

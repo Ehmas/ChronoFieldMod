@@ -170,7 +170,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 field.getFilterMode(),
                 List.copyOf(field.getFilteredEntityTypes()),
                 field.getLinkedRedstoneFieldId() != null ? field.getLinkedRedstoneFieldId() : "",
-                manager.countLinkedFollowers(field.getId())
+                manager.countLinkedFollowers(field.getId()),
+                field.getLoopRecorder().isWorkerMode()
         );
         ModNetworking.sendToPlayer(player, payload);
     }
@@ -183,7 +184,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
 
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         int maxRadius = (player.isCreative() || field.isCreativeMode()) ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
-        double clampedRadius = Math.max(2.0, Math.min(maxRadius, payload.radius()));
+        double requestedRadius = Double.isFinite(payload.radius()) ? payload.radius() : field.getRadius();
+        double clampedRadius = Math.max(2.0, Math.min(maxRadius, requestedRadius));
 
         this.redstoneMode = Math.floorMod(payload.redstoneMode(), 4);
         if (!payload.active() && field.getMode() == TimeMode.REWIND) {
@@ -282,6 +284,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             case LOOP_STOP -> {
                 field.getLoopRecorder().stop(level);
             }
+            case TOGGLE_GHOST_WORKERS ->
+                    field.getLoopRecorder().setWorkerMode(!field.getLoopRecorder().isWorkerMode(), level);
             case TOGGLE_SELF_EXEMPT -> {
                 if (field.getExemptPlayers().contains(player.getUUID())) {
                     field.removeExemptPlayer(player.getUUID());

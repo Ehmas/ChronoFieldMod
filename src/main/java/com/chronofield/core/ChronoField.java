@@ -721,6 +721,7 @@ public final class ChronoField {
         tag.putString("FilterMode", filterMode.getSerializedName());
         tag.putInt("LoopDuration", loopRecorder.getDurationTicks());
         tag.putInt("MaxEchoLayers", loopRecorder.getMaxLayers());
+        tag.putBoolean("GhostWorkers", loopRecorder.isWorkerMode());
         tag.putInt("MaxRewindTicks", maxRewindTicks);
         tag.putDouble("RewindSpeed", rewindSpeed);
         tag.putBoolean("AutoRewindOnExplosion", autoRewindOnExplosion);
@@ -776,6 +777,7 @@ public final class ChronoField {
         field.setFilterMode(TargetFilterMode.byName(tag.getStringOr("FilterMode", "all")));
         field.getLoopRecorder().setDurationTicks(tag.getIntOr("LoopDuration", 200));
         field.getLoopRecorder().setMaxLayers(tag.getIntOr("MaxEchoLayers", 1));
+        field.getLoopRecorder().setWorkerMode(tag.getBooleanOr("GhostWorkers", false), null);
         field.setMaxRewindTicks(tag.getIntOr("MaxRewindTicks", ChronoFieldConfig.get().maxRingBufferTicks));
         field.setRewindSpeed(tag.getDoubleOr("RewindSpeed", -1.0));
         field.setAutoRewindOnExplosion(tag.getBooleanOr("AutoRewindOnExplosion", false));

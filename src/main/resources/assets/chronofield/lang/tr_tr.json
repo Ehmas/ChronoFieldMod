@@ -30,5 +30,10 @@
   "message.chronofield.auto_rewind_triggered": "Patlama algılandı! '%s' alanı otomatik geri sarılıyor...",
   "message.chronofield.chain_rewind_triggered": "%s bağlı alanda senkronize Rewind başlatıldı",
   "message.chronofield.kinetic_charge": "Kinetik Şarj: %s/%s (%s)",
-  "message.chronofield.area_redirect": "%s donmuş mermi hedefe yönlendirildi!"
+  "message.chronofield.area_redirect": "%s donmuş mermi hedefe yönlendirildi!",
+  "item.chronofield.pocket_watch": "Cep Saati",
+  "tooltip.chronofield.pocket_watch.desc1": "Seni 5 saniye geri sarar.",
+  "tooltip.chronofield.pocket_watch.desc2": "Sağ Tık: konum, can ve açlığı geri alır (30 sn bekleme)",
+  "message.chronofield.watch_no_history": "Geri saracak kadar geçmiş henüz yok",
+  "message.chronofield.watch_blocked": "Geri sarılamıyor: o nokta artık dolu"
 }

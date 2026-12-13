@@ -6,6 +6,8 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.PocketWatchRewinder;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
@@ -46,6 +48,18 @@ public class ChronoFieldMod implements ModInitializer {
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
                 ChronoFieldManager.get(level).onChunkStatusChanged(chunk.getPos()));
 
+        // Pocket Watch history, one sample per player per tick
+        ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                PocketWatchRewinder.forget(handler.getPlayer().getUUID()));
+
+        // Ghost Workers record the blocks players break (placements come from BlockItemPlaceMixin)
+        PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
+            if (world instanceof ServerLevel serverLevel) {
+                TemporalTickScheduler.onPlayerBreakBlock(serverLevel, pos, state, player.getMainHandItem());
+            }
+        });
+
         // Record player block interactions (buttons, levers, doors) during Loop recording
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
             if (!world.isClientSide() && world instanceof ServerLevel serverLevel && player instanceof ServerPlayer sp) {
@@ -77,7 +91,11 @@ public class ChronoFieldMod implements ModInitializer {
 
         // Clean up managers on world unload / server stop
         ServerLevelEvents.UNLOAD.register((server, level) -> ChronoFieldManager.clearLevel(level));
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> ChronoFieldManager.clearAll());
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            ChronoFieldManager.clearAll();
+            PocketWatchRewinder.clearAll();
+        });
 
         LOGGER.info("ChronoField initialized for Minecraft 26.4 (Fabric).");
     }

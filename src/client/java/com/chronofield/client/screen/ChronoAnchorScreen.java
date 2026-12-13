@@ -69,6 +69,8 @@ public class ChronoAnchorScreen extends Screen {
     private ExemptionMode exemptionMode;
     private final boolean initialSelfExempt;
     private boolean selfExempt;
+    private final boolean initialGhostWorkers;
+    private boolean ghostWorkers;
     private boolean pendingClearHistory = false;
     private TargetFilterMode filterMode;
     private final Set<Identifier> filteredEntities = new LinkedHashSet<>();
@@ -96,6 +98,8 @@ public class ChronoAnchorScreen extends Screen {
         this.exemptionMode = data.exemptionMode();
         this.initialSelfExempt = data.selfExempt();
         this.selfExempt = data.selfExempt();
+        this.initialGhostWorkers = data.ghostWorkers();
+        this.ghostWorkers = data.ghostWorkers();
         this.redstoneMode = data.redstoneMode();
         this.active = data.active();
         this.creativeMode = data.creativeMode();
@@ -393,15 +397,23 @@ public class ChronoAnchorScreen extends Screen {
         row += 26;
 
         // Row 8: Done (apply all changes & exit) + Cancel (discard changes & exit)
+        // Ghost Workers: loop clones really break and place blocks, using the chest next to the Anchor
+        addRenderableWidget(Button.builder(
+                Component.literal("Workers: " + (ghostWorkers ? "ON" : "OFF")),
+                b -> {
+                    ghostWorkers = !ghostWorkers;
+                    init();
+                }).bounds(colL, row, 100, btnH).build());
+
         addRenderableWidget(Button.builder(
                 Component.literal("Done"),
                 b -> commitAndClose()
-        ).bounds(cx - 104, row, 100, btnH).build());
+        ).bounds(cx - 50, row, 100, btnH).build());
 
         addRenderableWidget(Button.builder(
                 Component.literal("Cancel"),
                 b -> onClose()
-        ).bounds(cx + 4, row, 100, btnH).build());
+        ).bounds(cx + 54, row, 100, btnH).build());
     }
 
     private static TimeMode nextPrimaryMode(TimeMode current) {
@@ -486,6 +498,9 @@ public class ChronoAnchorScreen extends Screen {
      */
     public void commitAndClose() {
         sendUpdate(UpdateAnchorPayload.Action.APPLY_SETTINGS);
+        if (ghostWorkers != initialGhostWorkers) {
+            sendUpdate(UpdateAnchorPayload.Action.TOGGLE_GHOST_WORKERS);
+        }
         if (selfExempt != initialSelfExempt) {
             sendUpdate(UpdateAnchorPayload.Action.TOGGLE_SELF_EXEMPT);
         }
@@ -498,6 +513,10 @@ public class ChronoAnchorScreen extends Screen {
     private void commitWithActionAndClose(UpdateAnchorPayload.Action action) {
         if (selfExempt != initialSelfExempt) {
             sendUpdate(UpdateAnchorPayload.Action.TOGGLE_SELF_EXEMPT);
+        }
+        // Must arrive before the loop action, because switching modes discards the recording
+        if (ghostWorkers != initialGhostWorkers) {
+            sendUpdate(UpdateAnchorPayload.Action.TOGGLE_GHOST_WORKERS);
         }
         sendUpdate(action);
         onClose();

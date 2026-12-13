@@ -4,6 +4,7 @@ import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.causality.TickSnapshot;
 import com.chronofield.causality.WorldEventDelta;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.loop.LoopRecorder;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
@@ -72,6 +73,15 @@ public final class ChronoFieldManager {
             }
             mgr.phaseShiftPhysics.clear();
             mgr.spatialIndex.clear();
+        }
+    }
+
+    /** Ends every loop so that the world is saved as it really is, not mid-playback. */
+    public static void stopAllLoops() {
+        for (ChronoFieldManager mgr : MANAGERS.values()) {
+            for (ChronoField field : mgr.savedData.getFieldsMap().values()) {
+                field.getLoopRecorder().stop(mgr.level);
+            }
         }
     }
 
@@ -467,6 +477,21 @@ public final class ChronoFieldManager {
         return resolveAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, null);
     }
 
+    public boolean isLoopVirtualAt(BlockPos pos) {
+        List<ChronoField> candidates = spatialIndex.getFieldsAtChunkOf(pos);
+        if (candidates == null || candidates.isEmpty()) return false;
+        for (int i = 0; i < candidates.size(); i++) {
+            ChronoField f = candidates.get(i);
+            if (f.isOperational()
+                    && f.getMode() == TimeMode.LOOP
+                    && f.getLoopRecorder().isVirtualAt(pos)
+                    && f.contains(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean isInEphemeralLoopAt(double x, double y, double z) {
         List<ChronoField> candidates = spatialIndex.getFieldsAtChunkOf(x, z);
         if (candidates == null || candidates.isEmpty()) return false;
@@ -537,6 +562,13 @@ public final class ChronoFieldManager {
                 if (expiredTemporaryIds == null) expiredTemporaryIds = new ArrayList<>(2);
                 expiredTemporaryIds.add(field.getId());
                 continue;
+            }
+            // A loop that can no longer run must give the real world back before the player can harvest the fake one
+            LoopRecorder loop = field.getLoopRecorder();
+            if (loop.getState() != LoopRecorder.State.IDLE && !field.isPausedUnloadedChunk()
+                    && (field.getMode() != TimeMode.LOOP || (!field.isOperational() && loop.isEphemeralActive()))) {
+                loop.stop(level);
+                broadcastFieldSync(field);
             }
             if (!field.isOperational()) {
                 if (field.getCausalityRecorder().hasHeldRewoundEntities()) {

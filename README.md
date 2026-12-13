@@ -41,6 +41,7 @@
 - **Anchor Hedef Filtresi:** Varsayılan olarak her şeyi etkiler (`All`); istersen arama destekli mob listesinden belirli mobları ekleyip çıkarabilir (`Only` / `Excl`) veya yalnızca düşman/mermi hedefleyebilirsin (`Host`).
 - **Senkronize Anchor Zinciri:** Birden fazla Zaman Çapasını birbirine bağlayıp tek merkezden kontrol et (Mod, Aktif/Pasif, Stasis, Rewind, Geçmiş Temizleme ve Analog Redstone senkronizasyonu).
 - **Patlamaya Tam Dayanıklı Çapa:** Zaman Çapası TNT, Creeper, Wither, Ender Dragon ve pistonlardan etkilenmez; yalnızca oyuncu tarafından kırılabilir.
+- **Loop sonrası gerçek dünya:** Normal Loop oynatımı durdurulduğunda (veya alan kapandığında) dünya, oynatımdan önceki gerçek hâline döner; böylece eşya kopyalanamaz.
 - **Akıllı Menü Deneyimi:** Anchor menüsündeyken tek oyunculuda oyun durur; yaptığın değişiklikler **`Done`** tuşuna basana kadar uygulanmaz (`Cancel` veya `ESC` ile iptal edilir).
 - **Sınır Görünürlüğü:** Her alan için sınırı `Full` (tam efekt), `Line` (sadece çerçeve) veya `Off` (tamamen görünmez) olarak ayarlayabilirsin.
 - **Düşük Yük Mimarisi:** Chunk bazlı uzamsal indeksleme (`ChunkFieldIndex`) sayesinde alan olmayan chunk'larda O(1) hızlı çıkış yapar; alan başına TPS bütçesi koruması içerir.
@@ -129,6 +130,29 @@ Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılı
 | **Toplu Mermi Yönlendirme** | Yakında donmuş mermiler varken havaya **Eğil + Sağ Tık** | 12 blok içindeki tüm donmuş mermileri nişan aldığın noktaya veya moba (48 blok menzil) çevirir. |
 | **Seçim / Bağlantı Temizleme** | Yakında donmuş mermi yokken havaya **Eğil + Sağ Tık** | Hafızadaki Köşe 1 / Köşe 2 ve Chrono-Link seçimini temizler. |
 | **Anchor Menüsü Açma** | Köşe seçimi yokken Anchor'a **Sağ Tık** | Doğrudan Zaman Çapası menüsünü açar. |
+
+---
+
+## Cep Saati (`Pocket Watch`)
+
+**Sağ Tık:** seni 5 saniye önceki hâline döndürür (konum, can, açlık, hava, yanma). Envanter ve dünya geri alınmaz. Survival'da 30 sn bekleme süresi vardır. Geri döneceğin nokta blokla dolmuşsa çalışmaz.
+
+Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın Külçesi.
+
+---
+
+## Hayalet İşçiler
+
+1. Zaman Çapasının **bitişiğine bir sandık** koy (depo).
+2. Çapa menüsünde `Mode: LOOP` ve `Workers: ON` seç, sonra `Rec` tuşuna bas.
+3. Kayıt süresince alanın içinde blok kır ve koy. Kayıt bitince hayaletler bunları **gerçekten** tekrarlar.
+
+- Koydukları bloklar sandıktan harcanır, kırdıklarından düşenler sandığa girer.
+- Ekinleri yalnızca yeniden olgunlaştığında toplarlar.
+- Kazma gerektiren bloklar için sandıkta uygun alet olmalıdır (aşınır).
+- Sandık, fırın gibi içi dolu bloklar ile kapı ve yatak gibi iki parçalı bloklara dokunmazlar.
+- Bir işçi iş yaptığında o alanın Rewind geçmişi temizlenir (eşya kopyalanmasını önlemek için).
+- Kayıtlar dünyadan çıkınca silinir.
 
 ---
 

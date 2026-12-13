@@ -1,6 +1,5 @@
 package com.chronofield.mixin;
 
-import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -17,17 +16,11 @@ public abstract class ItemEntityMixin {
     @Unique
     private ItemStack chronofield$prePickupStack = ItemStack.EMPTY;
 
-    @Inject(method = "playerTouch", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "playerTouch", at = @At("HEAD"))
     private void chronofield$onPlayerTouchHead(Player player, CallbackInfo ci) {
         ItemEntity self = (ItemEntity) (Object) this;
         if (!(self.level() instanceof ServerLevel serverLevel)) return;
 
-        if (ChronoFieldManager.get(serverLevel).isInEphemeralLoopAt(self.getX(), self.getY(), self.getZ())) {
-            // Ephemeral Loop anti-dupe: discard virtual dropped item instead of giving real items
-            self.discard();
-            ci.cancel();
-            return;
-        }
         chronofield$prePickupStack = self.getItem().copy();
     }
 

@@ -46,7 +46,8 @@ public record OpenAnchorScreenPayload(
         TargetFilterMode filterMode,
         List<Identifier> filteredEntities,
         String linkedFieldId,
-        int linkedFollowerCount
+        int linkedFollowerCount,
+        boolean ghostWorkers
 ) implements CustomPacketPayload {
 
     public static final Type<OpenAnchorScreenPayload> TYPE = new Type<>(
@@ -87,6 +88,7 @@ public record OpenAnchorScreenPayload(
                         }
                         buf.writeUtf(p.linkedFieldId, 128);
                         buf.writeVarInt(p.linkedFollowerCount);
+                        buf.writeBoolean(p.ghostWorkers);
                     },
                     buf -> {
                         BlockPos pos = buf.readBlockPos();
@@ -120,12 +122,13 @@ public record OpenAnchorScreenPayload(
                         }
                         String linkedFieldId = buf.readUtf(128);
                         int linkedFollowerCount = buf.readVarInt();
+                        boolean ghostWorkers = buf.readBoolean();
                         return new OpenAnchorScreenPayload(
                                 pos, fieldId, mode, shape, radius, timeScale, exemptionMode, selfExempt,
                                 redstoneMode, active, creativeMode, loopDurationTicks, fluxCurrent, fluxMax,
                                 recordedRewindTicks, maxRewindTicks, rewindSpeed, autoRewindOnExplosion,
                                 priority, loopRecordedLayers, loopMaxLayers, loopState, visibility,
-                                filterMode, filtered, linkedFieldId, linkedFollowerCount
+                                filterMode, filtered, linkedFieldId, linkedFollowerCount, ghostWorkers
                         );
                     }
             );

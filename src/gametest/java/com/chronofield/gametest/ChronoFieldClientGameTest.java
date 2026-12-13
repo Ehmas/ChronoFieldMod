@@ -18,6 +18,13 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -945,8 +952,185 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
             });
             ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 9: Anchor Target Filter (WHITELIST & BLACKLIST + Client Sync) verified!");
 
+            testPocketWatch(context, sp, pad);
+            testGhostWorkers(context, sp, pad);
+            testLoopCannotDuplicate(context, sp, pad);
+
             ChronoFieldMod.LOGGER.info("[ClientGameTest] ALL END-TO-END CLIENT GAMETESTS PASSED 100%!");
         }
+    }
+
+    private static void testPocketWatch(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos pad) {
+        Vec3 start = new Vec3(pad.getX() + 0.5, pad.getY(), pad.getZ() - 4.5);
+        Vec3 later = start.add(4.0, 0.0, 0.0);
+        ItemStack watch = new ItemStack(ModRegistry.POCKET_WATCH_ITEM);
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            player.setGameMode(GameType.SURVIVAL);
+            player.getInventory().clearContent();
+            player.setItemInHand(InteractionHand.MAIN_HAND, watch);
+            player.setHealth(20.0f);
+            player.teleportTo(start.x, start.y, start.z);
+        });
+        context.waitTicks(120);
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            player.teleportTo(later.x, later.y, later.z);
+            player.setHealth(6.0f);
+        });
+        context.waitTicks(10);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            BlockPos startBlock = BlockPos.containing(start);
+
+            // A block placed where we used to stand must veto the rewind
+            level.setBlock(startBlock, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(startBlock.above(), Blocks.STONE.defaultBlockState(), 3);
+            watch.use(level, player, InteractionHand.MAIN_HAND);
+            assertTrue(player.position().distanceTo(later) < 1.0, "Blocked rewind must not move the player");
+            assertTrue(!player.getCooldowns().isOnCooldown(watch), "Blocked rewind must not start the cooldown");
+            level.setBlock(startBlock, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(startBlock.above(), Blocks.AIR.defaultBlockState(), 3);
+
+            watch.use(level, player, InteractionHand.MAIN_HAND);
+            assertTrue(player.position().distanceTo(start) < 0.5, "Watch must restore position, at " + player.position());
+            assertTrue(player.getHealth() > 19.0f, "Watch must restore health, got " + player.getHealth());
+            assertTrue(player.getCooldowns().isOnCooldown(watch), "Watch must go on cooldown");
+        });
+        context.waitTicks(10);
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            assertTrue(player.position().distanceTo(start) < 0.5, "Client must accept the rewound position");
+            player.setGameMode(GameType.CREATIVE);
+            player.getInventory().clearContent();
+        });
+        ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 10: Pocket Watch");
+    }
+
+    private static void testGhostWorkers(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos pad) {
+        BlockPos anchorPos = pad.offset(5, 0, -5);
+        BlockPos chestPos = anchorPos.east();
+        BlockPos wheat = anchorPos.offset(-3, 0, 0);
+        BlockPos stone = anchorPos.offset(-3, 0, 2);
+        BlockPos placed = anchorPos.offset(-1, 0, 2);
+        BlockState ripe = Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7);
+
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            level.setBlock(wheat.below(), Blocks.FARMLAND.defaultBlockState(), 3);
+            level.setBlock(wheat, ripe, 3);
+            level.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            anchor.initializeField(level, player);
+            ChronoField field = anchor.getOrCreateField(level);
+            field.setMode(TimeMode.LOOP);
+            field.getLoopRecorder().setWorkerMode(true, level);
+            field.getLoopRecorder().startRecording(level, field, 20);
+            ChronoFieldManager.get(level).markDirtyAndSync(field);
+        });
+        context.waitTicks(3);
+        // The player harvests and replants, mines stone with a pickaxe and places a block
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            player.gameMode.destroyBlock(wheat);
+            placeFromHand(player, Items.WHEAT_SEEDS, wheat);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+            player.gameMode.destroyBlock(stone);
+            placeFromHand(player, Items.COBBLESTONE, placed);
+            player.getInventory().clearContent();
+        });
+        context.waitTicks(24);
+        // Reset the world and stock the depot
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            Container chest = (Container) level.getBlockEntity(chestPos);
+            chest.setItem(0, new ItemStack(Items.WHEAT_SEEDS, 4));
+            chest.setItem(1, new ItemStack(Items.IRON_PICKAXE));
+            chest.setItem(2, new ItemStack(Items.COBBLESTONE, 1));
+            level.setBlock(wheat, ripe, 3);
+            level.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            Container chest = (Container) level.getBlockEntity(chestPos);
+            assertTrue(chest.countItem(Items.WHEAT) == 1, "Workers must harvest wheat exactly once, got " + chest.countItem(Items.WHEAT));
+            assertTrue(level.getBlockState(wheat).is(Blocks.WHEAT) && level.getBlockState(wheat).getValue(CropBlock.AGE) < 7,
+                    "Workers must replant, found " + level.getBlockState(wheat));
+            assertTrue(level.getBlockState(stone).isAir(), "Workers must break stone when the chest has a pickaxe");
+            assertTrue(chest.getItem(1).getDamageValue() == 1, "Pickaxe must take one point of damage");
+            assertTrue(level.getBlockState(placed).is(Blocks.COBBLESTONE), "Workers must place the recorded block");
+            // One cobblestone stocked, one placed, one gained from the mined stone
+            assertTrue(chest.countItem(Items.COBBLESTONE) == 1, "Items must be conserved, cobblestone=" + chest.countItem(Items.COBBLESTONE));
+
+            chest.clearContent();
+            level.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            assertTrue(level.getBlockState(stone).is(Blocks.STONE), "No pickaxe in the chest: stone must stay");
+            assertTrue(level.getBlockState(placed).isAir(), "No blocks in the chest: nothing may be placed");
+            level.setBlock(chestPos, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(wheat, ripe, 3);
+        });
+        context.waitTicks(45);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            assertTrue(level.getBlockState(wheat) == ripe, "Without a depot chest workers must do nothing");
+            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+        });
+        ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 11: Ghost Workers");
+    }
+
+    private static void testLoopCannotDuplicate(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos pad) {
+        BlockPos center = pad.offset(-5, 0, -5);
+        BlockPos mined = center.offset(1, 0, 0);
+        BlockPos unrelated = center.offset(-1, 0, 0);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            level.setBlock(mined, Blocks.STONE.defaultBlockState(), 3);
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            ChronoField field = manager.createSphereField("gt_dupe", Vec3.atCenterOf(center), 4.0, TimeMode.LOOP, 1.0, true);
+            field.getLoopRecorder().startRecording(level, field, 20);
+        });
+        context.waitTicks(3);
+        sp.getServer().runOnServer(server ->
+                server.getPlayerList().getPlayers().getFirst().gameMode.destroyBlock(mined));
+        context.waitTicks(24);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            assertTrue(manager.isLoopVirtualAt(mined), "Replayed block must not drop items");
+            assertTrue(!manager.isLoopVirtualAt(unrelated), "Blocks the loop does not restore must still drop");
+            manager.getField("gt_dupe").getLoopRecorder().stop(level);
+            assertTrue(level.getBlockState(mined).isAir(), "Stopping must return the real world, found " + level.getBlockState(mined));
+
+            manager.getField("gt_dupe").getLoopRecorder().startPlayback(level, manager.getField("gt_dupe"));
+            assertTrue(level.getBlockState(mined).is(Blocks.STONE), "Playback must show the past");
+            manager.getField("gt_dupe").setActive(false);
+        });
+        context.waitTicks(3);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            assertTrue(level.getBlockState(mined).isAir(), "Switching the field off must return the real world");
+            ChronoFieldManager.get(level).removeField("gt_dupe");
+        });
+        ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 12: Loop cannot duplicate items");
+    }
+
+    private static void placeFromHand(ServerPlayer player, Item item, BlockPos target) {
+        ItemStack stack = new ItemStack(item);
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(target.below()).add(0.0, 0.5, 0.0), Direction.UP, target.below(), false);
+        stack.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit));
     }
 
     private static void assertTrue(boolean cond, String message) {

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " G ",
+    "ACA",
+    " G "
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "A": "minecraft:amethyst_shard",
+    "C": "minecraft:clock"
+  },
+  "result": {
+    "id": "chronofield:pocket_watch",
+    "count": 1
+  }
+}
