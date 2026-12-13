@@ -7,6 +7,8 @@ import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.TimeMode;
+import com.chronofield.loop.WorkerAction;
+import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -106,6 +108,9 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("right-clicking the watch rewinds", this::realClickWatch);
             scenario("a refused placement leaves the client in sync", this::realClickRefusedPlacement);
             scenario("workers are switched on and watched through the real screen", this::realScreen);
+
+            scenario("the caliper cannot move a field far from its anchor", this::farBounds);
+            scenario("a forged recording cannot turn one block into another", this::forgedRecording);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
@@ -1050,6 +1055,45 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             look(0.0f, 5.0f);
             context.waitTicks(60);
             context.takeScreenshot("bug_worker_status");
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    // ---- Security ----
+
+    private void farBounds(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        try {
+            server((level, player) -> {
+                ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                ChronoField field = anchor.getOrCreateField(level);
+                field.setCreativeMode(false);
+                Vec3 center = field.getBoundingBox().getCenter();
+                anchor.applyCustomBoxBounds(level, anchorPos.offset(500, 0, 0), anchorPos.offset(510, 4, 10), player);
+                check(field.getBoundingBox().getCenter().equals(center), "the field was moved 500 blocks away");
+                anchor.applyCustomBoxBounds(level, anchorPos.offset(-3, 0, -3), anchorPos.offset(3, 3, 3), player);
+                check(field.getShape() == com.chronofield.core.FieldShape.BOX, "a box around the anchor must still work");
+            });
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void forgedRecording(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos spot = anchorPos.offset(0, 0, 3);
+        try {
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                chest(level, anchorPos).setItem(0, new ItemStack(Items.DIRT, 1));
+                WorkerExecutor.perform(level, field, WorkerAction.placing(
+                        spot, Blocks.AIR.defaultBlockState(), Blocks.DIAMOND_BLOCK.defaultBlockState(), Items.DIRT));
+                check(level.getBlockState(spot).isAir(), "dirt became " + level.getBlockState(spot));
+                WorkerExecutor.perform(level, field, WorkerAction.placing(
+                        spot, Blocks.AIR.defaultBlockState(), Blocks.DIRT.defaultBlockState(), Items.DIRT));
+                check(level.getBlockState(spot).is(Blocks.DIRT), "an honest recording must still work");
+            });
         } finally {
             removeAnchor(anchorPos);
         }

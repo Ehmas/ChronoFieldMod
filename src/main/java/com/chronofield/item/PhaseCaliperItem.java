@@ -107,6 +107,7 @@ public class PhaseCaliperItem extends Item {
 
             if (player.isShiftKeyDown()) {
                 // Chrono-Link workflow
+                if (!anchor.mayConfigure(serverPlayer)) return InteractionResult.CONSUME;
                 String linkSource = getLinkSourceField(stack);
                 if (linkSource == null) {
                     updateCustomData(stack, tag -> tag.putString(KEY_LINK_SOURCE_FIELD, anchor.getFieldId()));

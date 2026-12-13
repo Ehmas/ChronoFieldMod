@@ -44,5 +44,7 @@
   "status.chronofield.no_tool": "uygun alet yok",
   "status.chronofield.no_weapon": "sandıkta %s yok",
   "status.chronofield.depot_full": "sandık dolu",
-  "status.chronofield.growing": "ekin büyümesini bekliyor"
+  "status.chronofield.growing": "ekin büyümesini bekliyor",
+  "message.chronofield.anchor_locked": "Bu çapa başkasına ait",
+  "message.chronofield.bounds_too_far": "Bu alan çapadan çok uzak"
 }

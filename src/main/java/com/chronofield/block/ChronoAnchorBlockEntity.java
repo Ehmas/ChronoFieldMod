@@ -1,5 +1,8 @@
 package com.chronofield.block;
 
+import java.util.UUID;
+import net.minecraft.server.permissions.Permissions;
+import com.chronofield.core.AnchorAccess;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
@@ -48,6 +51,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     private int redstoneMode = REDSTONE_IGNORE;
     private boolean lastRedstonePowered = false;
     private boolean creativeOwner = false;
+    @Nullable
+    private UUID owner;
 
     public ChronoAnchorBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.CHRONO_ANCHOR_BE, pos, state);
@@ -74,6 +79,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     public void initializeField(ServerLevel level, @Nullable ServerPlayer placer) {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         this.creativeOwner = placer != null && placer.isCreative();
+        if (placer != null) this.owner = placer.getUUID();
         this.fieldId = defaultFieldId(worldPosition);
 
         ChronoField field = manager.getField(fieldId);
@@ -113,9 +119,20 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return field;
     }
 
+    /** Spawn protection and ownership. Tells the player when the answer is no. */
+    public boolean mayConfigure(ServerPlayer player) {
+        boolean allowed = player.level().mayInteract(player, worldPosition) && AnchorAccess.mayConfigure(
+                owner, player.getUUID(), player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER),
+                ChronoFieldConfig.get().anchorOwnerOnly);
+        if (!allowed) {
+            player.sendOverlayMessage(Component.translatable("message.chronofield.anchor_locked"));
+        }
+        return allowed;
+    }
+
     public void applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
         ChronoField field = getOrCreateField(level);
-        if (field == null) return;
+        if (field == null || !mayConfigure(player)) return;
         double minX = Math.min(p1.getX(), p2.getX());
         double minY = Math.min(p1.getY(), p2.getY());
         double minZ = Math.min(p1.getZ(), p2.getZ());
@@ -132,7 +149,16 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         if ((maxY - minY) > maxSpan) maxY = minY + maxSpan;
         if ((maxZ - minZ) > maxSpan) maxZ = minZ + maxSpan;
 
-        field.setBoxBounds(new AABB(minX, minY, minZ, maxX, maxY, maxZ));
+        AABB bounds = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+        // Without this a survival player could freeze or loop any place in the world from afar
+        double reach = cfg.maxSurvivalRadius;
+        if (!player.isCreative() && !field.isCreativeMode()
+                && bounds.distanceToSqr(Vec3.atCenterOf(worldPosition)) > reach * reach) {
+            player.sendOverlayMessage(Component.translatable("message.chronofield.bounds_too_far"));
+            return;
+        }
+
+        field.setBoxBounds(bounds);
         ChronoFieldManager.get(level).reindexField(field);
         setChanged();
     }
@@ -140,7 +166,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     public void openScreenFor(ServerPlayer player) {
         ServerLevel level = player.level();
         ChronoField field = getOrCreateField(level);
-        if (field == null) return;
+        if (field == null || !mayConfigure(player)) return;
 
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         OpenAnchorScreenPayload payload = new OpenAnchorScreenPayload(
@@ -180,7 +206,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         ServerLevel level = player.level();
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = getOrCreateField(level);
-        if (field == null) return;
+        if (field == null || !mayConfigure(player)) return;
 
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         int maxRadius = (player.isCreative() || field.isCreativeMode()) ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
@@ -410,6 +436,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         output.putString("FieldId", fieldId);
         output.putInt("RedstoneMode", redstoneMode);
         output.putBoolean("CreativeOwner", creativeOwner);
+        if (owner != null) output.putString("Owner", owner.toString());
     }
 
     @Override
@@ -418,11 +445,19 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         this.fieldId = input.getStringOr("FieldId", defaultFieldId(worldPosition));
         this.redstoneMode = input.getIntOr("RedstoneMode", REDSTONE_IGNORE);
         this.creativeOwner = input.getBooleanOr("CreativeOwner", false);
+        try {
+            String stored = input.getStringOr("Owner", "");
+            this.owner = stored.isEmpty() ? null : UUID.fromString(stored);
+        } catch (IllegalArgumentException e) {
+            this.owner = null;
+        }
     }
 
     @Override
     public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
-        return saveWithoutMetadata(registries);
+        CompoundTag tag = saveWithoutMetadata(registries);
+        tag.remove("Owner");
+        return tag;
     }
 
     @Nullable

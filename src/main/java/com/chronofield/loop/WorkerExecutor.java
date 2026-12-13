@@ -194,7 +194,11 @@ public final class WorkerExecutor {
         BlockPos pos = action.pos();
         BlockState current = level.getBlockState(pos);
         BlockState state = action.after();
-        if (!isWorkable(state)) return Outcome.FINE;
+        // An edited save could otherwise turn dirt from the chest into any block at all
+        if (!isWorkable(state) || state.getBlock().asItem() != action.item()
+                || !level.getWorldBorder().isWithinBounds(pos)) {
+            return Outcome.FINE;
+        }
 
         // Stacking onto the same block (slabs, candles...) must start from exactly the recorded state
         boolean stacking = action.before().is(state.getBlock());

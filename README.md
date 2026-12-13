@@ -148,6 +148,15 @@ Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın
 
 ---
 
+## Güvenlik
+
+- Bir Zaman Çapasının ayarlarını (menü ve Faz Kumpası) yalnızca onu koyan oyuncu veya operatör değiştirebilir; doğuş koruması da geçerlidir. Kapatmak için `config/chronofield.json` içinde `anchorOwnerOnly: false`. Bu sürümden önce koyulan çapaların sahibi yoktur.
+- Hayatta kalma modunda Faz Kumpası ile alan çapadan uzağa taşınamaz.
+- Çapa ayar paketlerine hız sınırı vardır.
+- İşçiler yalnızca sandıktan aldıkları eşyanın bloğunu koyabilir (oynanmış kayıt dosyasına karşı).
+
+---
+
 ## Geri sarma ve döngü kuralları
 
 - Senin yere attığın veya ölünce düşen eşyalar geri sarılmaz; yerinde kalır.

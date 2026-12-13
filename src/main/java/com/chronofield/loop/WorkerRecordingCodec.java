@@ -20,6 +20,7 @@ import java.util.List;
  */
 final class WorkerRecordingCodec {
     private static final int LONGS_PER_FRAME = 6;
+    private static final int MAX_FRAMES = 1200; // the longest loop
     private static final long PRESENT = 1, SNEAKING = 2, SPRINTING = 4, SWINGING = 8, INTERACTED = 16;
 
     private WorkerRecordingCodec() {}
@@ -44,9 +45,16 @@ final class WorkerRecordingCodec {
 
     static List<EchoFrame> decodeFrames(long[] data) {
         List<EchoFrame> frames = new ArrayList<>(data.length / LONGS_PER_FRAME);
-        for (int o = 0; o + LONGS_PER_FRAME <= data.length; o += LONGS_PER_FRAME) {
+        for (int o = 0; o + LONGS_PER_FRAME <= data.length && frames.size() < MAX_FRAMES; o += LONGS_PER_FRAME) {
             long flags = data[o];
             if ((flags & PRESENT) == 0) {
+                frames.add(null);
+                continue;
+            }
+            // An edited save must not put an entity at NaN or infinity
+            if (!Double.isFinite(Double.longBitsToDouble(data[o + 1]))
+                    || !Double.isFinite(Double.longBitsToDouble(data[o + 2]))
+                    || !Double.isFinite(Double.longBitsToDouble(data[o + 3]))) {
                 frames.add(null);
                 continue;
             }

@@ -23,9 +23,12 @@ public final class ModNetworking {
         // C2S
         PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);
 
+        // The screen sends at most four updates at once; anything far beyond that is a flood
+        RateLimiter anchorUpdates = new RateLimiter(20, 20);
         ServerPlayNetworking.registerGlobalReceiver(UpdateAnchorPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
+                if (!anchorUpdates.allow(player.getUUID(), context.server().getTickCount())) return;
                 ServerLevel level = player.level();
                 if (player.isSpectator() || !player.mayBuild()) return;
                 if (!level.isLoaded(payload.pos())) return;
