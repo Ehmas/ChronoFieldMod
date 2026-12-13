@@ -8,6 +8,7 @@
 > - **Gerekli Mod:** Fabric API (`0.169.3+26.4` veya uyumlu sürüm)
 > - **Java:** JDK `25+`
 > - **Dil Desteği:** Türkçe (`tr_tr`) ve İngilizce (`en_us`)
+> - **Sahipler:** PavahGit, Claude, Gemini
 
 ---
 
@@ -339,6 +340,14 @@ build/libs/chronofield-1.0.0.jar
 1. **Minecraft 26.4** + **Fabric Loader (`0.20.1+`)** profili oluştur.
 2. **Fabric API (26.4)** ve derlediğin **`chronofield-1.0.0.jar`** dosyasını profilin `mods` klasörüne at.
 3. Oyunu başlat.
+
+---
+
+## Sahipler
+
+- **PavahGit**
+- **Claude**
+- **Gemini**
 
 ---
 

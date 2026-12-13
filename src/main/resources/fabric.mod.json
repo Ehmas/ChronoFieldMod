@@ -5,7 +5,9 @@
   "name": "ChronoField",
   "description": "Local temporal fields for Minecraft: Dilation, Stasis, Causal Rewind, Time Loops (Chrono-Echo), and Phase-Shift boundary physics.",
   "authors": [
-    "PavahGit"
+    "PavahGit",
+    "Claude",
+    "Gemini"
   ],
   "contact": {
     "sources": "https://github.com/PavahGit/ChronoFieldMod"
