@@ -113,6 +113,32 @@ public final class TemporalTickScheduler {
         return resolved.ticksToRun();
     }
 
+    /**
+     * After a tick: if the entity flew past the edge of a Stasis field, freezes it on that edge.
+     *
+     * @return true if it is now frozen
+     */
+    public static boolean freezeAtStasisEdge(ServerLevel level, Entity entity, StasisEdge.Flight flight) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        boolean stopped = StasisEdge.stop(entity, flight, (e, from, move) -> {
+            double first = 1.0;
+            for (ChronoField field : manager.getAllFields()) {
+                if (!field.isOperational() || field.getMode() != TimeMode.STASIS || !field.affectsEntity(e)) continue;
+                first = Math.min(first, StasisEdge.stopFraction(
+                        field.getShape(), field.getCenter(), field.getRadius(), field.getBoundingBox(), from, move));
+            }
+            return first;
+        });
+        if (!stopped) return false;
+        ChronoFieldManager.ResolvedFieldState there = manager.resolveAt(
+                entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
+        if (there.effectiveScale() != 0.0 || there.effectiveMode() == TimeMode.REWIND) return false;
+        entity.setDeltaMovement(flight.velocity());
+        manager.getPhaseShiftPhysics().updateBoundaryState(entity, 0.0, true);
+        return true;
+    }
+
     private static void applyNonExemptPlayerTimeScale(Player player, double scale) {
         if (scale <= 0.0) {
             // Stasis: freeze velocity cleanly while keeping connection alive
@@ -133,6 +159,7 @@ public final class TemporalTickScheduler {
             for (int i = 0; i < extraTicks; i++) {
                 if (entity.isRemoved() || !entity.isAlive()) break;
                 if (primaryField.isOverBudgetRightNow()) break;
+                if (ChronoFieldManager.get(level).getPhaseShiftPhysics().isLockedInStasis(entity.getUUID())) break;
                 level.tickNonPassenger(entity);
             }
             // Record a per-real-tick waypoint in SteppedInterpolationTracker for accelerated mobs so

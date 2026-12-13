@@ -2,6 +2,7 @@ package com.chronofield.mixin;
 
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.StasisEdge;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -34,6 +35,9 @@ public abstract class ServerLevelMixin {
     @Unique
     private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
 
+    @Unique
+    private static final ThreadLocal<StasisEdge.Flight> CHRONOFIELD$FLIGHT = new ThreadLocal<>();
+
     @Inject(method = "tickNonPassenger", at = @At("HEAD"), cancellable = true)
     private void chronofield$onTickNonPassengerHead(Entity entity, CallbackInfo ci) {
         ServerLevel self = (ServerLevel) (Object) this;
@@ -44,11 +48,18 @@ public abstract class ServerLevelMixin {
             return;
         }
         CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(ticks - 1);
+        CHRONOFIELD$FLIGHT.set(StasisEdge.watch(entity));
     }
 
     @Inject(method = "tickNonPassenger", at = @At("RETURN"))
     private void chronofield$onTickNonPassengerReturn(Entity entity, CallbackInfo ci) {
         int extra = CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.get();
+        StasisEdge.Flight flight = CHRONOFIELD$FLIGHT.get();
+        CHRONOFIELD$FLIGHT.remove();
+        if (flight != null && TemporalTickScheduler.freezeAtStasisEdge((ServerLevel) (Object) this, entity, flight)) {
+            CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(0);
+            return;
+        }
         if (extra > 0) {
             CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(0);
             ServerLevel self = (ServerLevel) (Object) this;

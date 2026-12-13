@@ -111,6 +111,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
 
             scenario("the caliper cannot move a field far from its anchor", this::farBounds);
             scenario("a forged recording cannot turn one block into another", this::forgedRecording);
+            scenario("a fast arrow stops at the edge of a stasis field", this::fastArrowStopsAtEdge);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
@@ -230,6 +231,52 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    // ---- Stasis edge ----
+
+    private void fastArrowStopsAtEdge(BlockPos unused) {
+        BlockPos c = arena();
+        Vec3 center = Vec3.atCenterOf(c.above(3));
+        double radius = 3.0;
+        // Starts 1.5 blocks outside, so the unfixed arrow would jump well past the edge.
+        Vec3 start = center.add(0.0, 0.0, -radius - 1.5);
+        AtomicReference<Entity> arrow = new AtomicReference<>();
+        server((level, player) -> {
+            ChronoFieldManager.get(level).createSphereField("bt_edge", center, radius, TimeMode.STASIS, 0.0, true)
+                    .setExemptionMode(ExemptionMode.ALL_PLAYERS);
+            ChronoFieldManager.get(level).markDirtyAndSync(ChronoFieldManager.get(level).getField("bt_edge"));
+        });
+        context.waitTicks(3);
+        server((level, player) -> {
+            Arrow entity = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(start.x, start.y, start.z);
+            entity.setDeltaMovement(0.0, 0.0, 3.0);
+            level.addFreshEntity(entity);
+            arrow.set(entity);
+        });
+        context.waitTicks(10);
+        try {
+            double[] serverDepth = new double[1];
+            int[] id = new int[1];
+            server((level, player) -> {
+                serverDepth[0] = radius - arrow.get().position().add(0.0, arrow.get().getBbHeight() * 0.5, 0.0).distanceTo(center);
+                id[0] = arrow.get().getId();
+            });
+            double clientDepth = context.computeOnClient(client -> {
+                Entity entity = client.level.getEntity(id[0]);
+                return radius - entity.position().add(0.0, entity.getBbHeight() * 0.5, 0.0).distanceTo(center);
+            });
+            check(serverDepth[0] >= 0.0 && serverDepth[0] < 0.4, "server arrow is " + serverDepth[0] + " blocks inside");
+            check(clientDepth >= 0.0 && clientDepth < 0.4, "client arrow is " + clientDepth + " blocks inside");
+            server((level, player) -> ChronoFieldManager.get(level).removeField("bt_edge"));
+            context.waitTicks(1);
+            server((level, player) -> check(arrow.get().getDeltaMovement().z > 2.0,
+                    "the arrow lost its speed: " + arrow.get().getDeltaMovement()));
+        } finally {
+            removeField("bt_edge");
+            server((level, player) -> arrow.get().discard());
+        }
     }
 
     // ---- Saving ----
