@@ -17,20 +17,22 @@ class PocketWatchAndWorkerTest {
     @Test
     void watchNeedsAtLeastOneSecondOfHistory() {
         PlayerTimeline timeline = new PlayerTimeline();
-        assertEquals(-1, timeline.rewindSlot());
+        assertEquals(0, timeline.rewindTicks());
         for (int t = 0; t < PlayerTimeline.MIN_TICKS; t++) record(timeline, t);
-        assertEquals(-1, timeline.rewindSlot());
+        assertEquals(0, timeline.rewindTicks());
         record(timeline, PlayerTimeline.MIN_TICKS);
-        assertEquals(0.0, timeline.x(timeline.rewindSlot()));
+        assertEquals(PlayerTimeline.MIN_TICKS, timeline.rewindTicks());
     }
 
     @Test
     void watchGoesBackExactlyFiveSecondsAfterTheBufferWraps() {
         PlayerTimeline timeline = new PlayerTimeline();
         for (int t = 0; t <= 1000; t++) record(timeline, t);
-        assertEquals(1000.0 - PlayerTimeline.REWIND_TICKS, timeline.x(timeline.rewindSlot()));
+        assertEquals(PlayerTimeline.REWIND_TICKS, timeline.rewindTicks());
+        long target = timeline.totalRecorded() - 1 - timeline.rewindTicks();
+        assertEquals(1000.0 - PlayerTimeline.REWIND_TICKS, timeline.x(timeline.slot(target)));
         timeline.clear();
-        assertEquals(-1, timeline.rewindSlot());
+        assertEquals(0, timeline.rewindTicks());
     }
 
     @Test

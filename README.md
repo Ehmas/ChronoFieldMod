@@ -135,7 +135,14 @@ Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılı
 
 ## Cep Saati (`Pocket Watch`)
 
-**Sağ Tık:** seni 5 saniye önceki hâline döndürür (konum, can, açlık, hava, yanma). Envanter ve dünya geri alınmaz. Survival'da 30 sn bekleme süresi vardır. Geri döneceğin nokta blokla dolmuşsa çalışmaz.
+**Sağ Tık:** son 5 saniyeni 2 kat hızla geriye oynatır: geçtiğin yoldan geri gidersin; can, açlık, hava ve yanma da geri döner. Bu sırada hasar almazsın. Survival'da 30 sn bekleme süresi vardır.
+
+Bu sürede kırdığın bloklar geri gelir, koyduğun bloklar kaldırılıp eşyası sana iade edilir.
+
+- Geri gelen bloğun düşürdüğü eşya yerden veya envanterinden geri alınır. Onu attıysan, harcadıysan ya da sandığa koyduysan ve envanterinde aynısından başka yoksa blok kırık kalır.
+- Kırdığın yere bu arada kum, çakıl gibi bir şey düştüyse o blok geri gelmez.
+- Sandık, fırın gibi içi dolu bloklar geri alınmaz. Kova, çapa ve kemik tozu işlemleri de geri alınmaz.
+- Moblar, mermiler ve attığın eşyalar etkilenmez.
 
 Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın Külçesi.
 

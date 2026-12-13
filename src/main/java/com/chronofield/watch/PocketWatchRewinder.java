@@ -11,18 +11,39 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * Tracks the last 5 seconds of every player and rewinds one on demand (Pocket Watch).
- * Only the player's own state goes back; inventory and world are left untouched, so nothing can be duplicated.
+ * Tracks the last 5 seconds of every player and, on demand, plays them backwards (Pocket Watch):
+ * the player retraces their steps and the blocks they broke or placed are put back.
+ * Mobs, projectiles and items the player threw are left alone.
  */
 public final class PocketWatchRewinder {
+    /** Recorded ticks replayed per server tick: 2 = twice real speed, so 5 s rewind in 2.5 s. */
+    private static final int REWIND_SPEED = 2;
+
     private static final class History {
         final PlayerTimeline timeline = new PlayerTimeline();
+        final Deque<BlockAction> actions = new ArrayDeque<>();
         ResourceKey<Level> dimension;
+
+        // Playback state; rewindLength == 0 means not rewinding
+        int rewindLength;
+        int rewound;
+
+        void reset() {
+            timeline.clear();
+            actions.clear();
+            rewindLength = 0;
+            rewound = 0;
+        }
     }
 
     private static final Map<UUID, History> HISTORIES = new HashMap<>();
@@ -40,19 +61,49 @@ public final class PocketWatchRewinder {
             History history = HISTORIES.computeIfAbsent(player.getUUID(), id -> new History());
             ResourceKey<Level> dimension = player.level().dimension();
             if (history.dimension != dimension) {
-                history.timeline.clear();
+                history.reset();
                 history.dimension = dimension;
             }
-            history.timeline.record(
-                    player.getX(), player.getY(), player.getZ(),
-                    player.getYRot(), player.getXRot(),
-                    player.getHealth(),
-                    player.getFoodData().getFoodLevel(),
-                    player.getFoodData().getSaturationLevel(),
-                    player.getAirSupply(),
-                    player.getRemainingFireTicks()
-            );
+            if (history.rewindLength > 0) {
+                stepBack(player, history);
+            } else {
+                record(player, history);
+            }
         }
+    }
+
+    private static void record(ServerPlayer player, History history) {
+        history.timeline.record(
+                player.getX(), player.getY(), player.getZ(),
+                player.getYRot(), player.getXRot(),
+                player.getHealth(),
+                player.getFoodData().getFoodLevel(),
+                player.getFoodData().getSaturationLevel(),
+                player.getAirSupply(),
+                player.getRemainingFireTicks()
+        );
+        // Forget block actions that fell out of the rewind window
+        long oldest = history.timeline.totalRecorded() - 1 - PlayerTimeline.REWIND_TICKS;
+        while (!history.actions.isEmpty() && history.actions.peekFirst().sequence <= oldest) {
+            history.actions.removeFirst();
+        }
+    }
+
+    /** Sequence number for a block action happening now, or -1 if it should not be remembered. */
+    static long nextSequence(ServerPlayer player) {
+        History history = HISTORIES.get(player.getUUID());
+        if (history == null || history.rewindLength > 0 || history.dimension != player.level().dimension()) return -1;
+        return history.timeline.totalRecorded();
+    }
+
+    static void remember(ServerPlayer player, BlockAction action) {
+        History history = HISTORIES.get(player.getUUID());
+        if (history != null) history.actions.addLast(action);
+    }
+
+    public static boolean isRewinding(UUID playerId) {
+        History history = HISTORIES.get(playerId);
+        return history != null && history.rewindLength > 0;
     }
 
     public static void forget(UUID playerId) {
@@ -64,26 +115,43 @@ public final class PocketWatchRewinder {
     }
 
     public enum Result {
-        REWOUND,
-        NO_HISTORY,
-        BLOCKED
+        STARTED,
+        ALREADY_REWINDING,
+        NO_HISTORY
     }
 
-    public static Result rewind(ServerPlayer player) {
+    public static Result start(ServerPlayer player) {
         History history = HISTORIES.get(player.getUUID());
-        ServerLevel level = player.level();
-        if (history == null || history.dimension != level.dimension()) return Result.NO_HISTORY;
-        PlayerTimeline timeline = history.timeline;
-        int slot = timeline.rewindSlot();
-        if (slot < 0) return Result.NO_HISTORY;
+        if (history == null || history.dimension != player.level().dimension()) return Result.NO_HISTORY;
+        if (history.rewindLength > 0) return Result.ALREADY_REWINDING;
+        int ticks = history.timeline.rewindTicks();
+        if (ticks == 0) return Result.NO_HISTORY;
 
-        Vec3 target = new Vec3(timeline.x(slot), timeline.y(slot), timeline.z(slot));
-        if (!fits(level, player, target)) return Result.BLOCKED;
-
-        effects(level, player.position());
+        history.rewindLength = ticks;
+        history.rewound = 0;
         player.stopRiding();
         if (player.isSleeping()) player.stopSleeping();
         player.stopFallFlying();
+        sound(player.level(), player.position());
+        return Result.STARTED;
+    }
+
+    private static void stepBack(ServerPlayer player, History history) {
+        PlayerTimeline timeline = history.timeline;
+        long newest = timeline.totalRecorded() - 1;
+        long sequence = newest - history.rewound;
+        for (int i = 0; i < REWIND_SPEED && history.rewound < history.rewindLength; i++) {
+            history.rewound++;
+            sequence = newest - history.rewound;
+            undoActionsAfter(player, history, sequence);
+        }
+
+        int slot = timeline.slot(sequence);
+        Vec3 target = new Vec3(timeline.x(slot), timeline.y(slot), timeline.z(slot));
+        boolean finished = history.rewound >= history.rewindLength;
+        if (finished) {
+            target = freeSpot(player.level(), player, target);
+        }
 
         player.connection.teleport(target.x, target.y, target.z, timeline.yRot(slot), timeline.xRot(slot));
         player.setDeltaMovement(Vec3.ZERO);
@@ -93,24 +161,39 @@ public final class PocketWatchRewinder {
         player.getFoodData().setSaturation(timeline.saturation(slot));
         player.setAirSupply(timeline.air(slot));
         player.setRemainingFireTicks(timeline.fire(slot));
-        effects(level, target);
+        player.level().sendParticles(ParticleTypes.REVERSE_PORTAL, target.x, target.y + 1.0, target.z, 4, 0.2, 0.5, 0.2, 0.01);
 
-        timeline.clear();
-        return Result.REWOUND;
+        if (finished) {
+            sound(player.level(), target);
+            history.reset();
+        }
     }
 
-    /** Refuses to put the player inside blocks that appeared there in the meantime. */
-    private static boolean fits(ServerLevel level, ServerPlayer player, Vec3 target) {
-        for (Pose pose : FITTING_POSES) {
-            if (level.noCollision(player, player.getDimensions(pose).makeBoundingBox(target).deflate(1.0E-6))) {
-                return true;
+    private static void undoActionsAfter(ServerPlayer player, History history, long sequence) {
+        while (!history.actions.isEmpty() && history.actions.peekLast().sequence > sequence) {
+            BlockAction action = history.actions.removeLast();
+            List<UUID> otherDrops = new ArrayList<>();
+            for (Iterator<BlockAction> it = history.actions.iterator(); it.hasNext(); ) {
+                otherDrops.addAll(it.next().drops.keySet());
+            }
+            BlockActionUndo.undo(player, action, otherDrops);
+        }
+    }
+
+    /** The recorded spot, or just above it if a block we could not undo is in the way. */
+    private static Vec3 freeSpot(ServerLevel level, ServerPlayer player, Vec3 target) {
+        for (int up = 0; up <= 3; up++) {
+            Vec3 candidate = target.add(0.0, up, 0.0);
+            for (Pose pose : FITTING_POSES) {
+                if (level.noCollision(player, player.getDimensions(pose).makeBoundingBox(candidate).deflate(1.0E-6))) {
+                    return candidate;
+                }
             }
         }
-        return false;
+        return target;
     }
 
-    private static void effects(ServerLevel level, Vec3 pos) {
-        level.sendParticles(ParticleTypes.REVERSE_PORTAL, pos.x, pos.y + 1.0, pos.z, 24, 0.3, 0.6, 0.3, 0.02);
+    private static void sound(ServerLevel level, Vec3 pos) {
         level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.5f, 1.6f);
     }
 }

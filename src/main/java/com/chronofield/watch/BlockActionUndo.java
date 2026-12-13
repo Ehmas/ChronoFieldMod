@@ -1,0 +1,155 @@
+package com.chronofield.watch;
+
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChronoFieldManager;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Reverses one {@link BlockAction} without creating or destroying items:
+ * a broken block only comes back if what it dropped can be taken back.
+ */
+final class BlockActionUndo {
+    private BlockActionUndo() {}
+
+    /**
+     * @param droppedBefore ids of all item entities the player's recent actions dropped (drops may have merged)
+     */
+    static void undo(ServerPlayer player, BlockAction action, List<UUID> droppedBefore) {
+        if (!worldStillMatches(action)) return;
+
+        List<ItemStack> owed = combine(action.drops.values());
+        for (ItemStack stack : owed) {
+            if (available(player, action, droppedBefore, stack) < stack.getCount()) return;
+        }
+        for (ItemStack stack : owed) {
+            reclaim(player, action, droppedBefore, stack);
+        }
+        reclaimExperience(player, action);
+
+        ChronoFieldManager manager = ChronoFieldManager.get(action.level);
+        for (Map.Entry<BlockPos, BlockState> entry : action.before.entrySet()) {
+            BlockPos pos = entry.getKey();
+            action.level.setBlock(pos, entry.getValue(),
+                    Block.UPDATE_ALL | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+            // A field rewinding across this change would apply it twice, so its history starts afresh
+            for (ChronoField field : manager.getSpatialIndex().queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
+                field.getCausalityRecorder().clear();
+            }
+            action.level.sendParticles(ParticleTypes.REVERSE_PORTAL,
+                    pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 6, 0.25, 0.25, 0.25, 0.01);
+        }
+
+        if (!action.refund.isEmpty()) {
+            ItemStack refund = action.refund.copy();
+            if (!player.getInventory().add(refund) && !refund.isEmpty()) {
+                player.spawnAtLocation(action.level, refund);
+            }
+        }
+    }
+
+    /** Skip the action if anything else has changed those blocks since (growth and redstone states are fine). */
+    private static boolean worldStillMatches(BlockAction action) {
+        for (Map.Entry<BlockPos, BlockState> entry : action.after.entrySet()) {
+            BlockPos pos = entry.getKey();
+            if (!action.level.isLoaded(pos)) return false;
+            BlockState current = action.level.getBlockState(pos);
+            BlockState expected = entry.getValue();
+            boolean floodedHole = expected.isAir() && current.getBlock() instanceof LiquidBlock;
+            if (!current.is(expected.getBlock()) && !floodedHole) return false;
+        }
+        return true;
+    }
+
+    private static List<ItemStack> combine(Iterable<ItemStack> stacks) {
+        List<ItemStack> combined = new ArrayList<>(2);
+        outer:
+        for (ItemStack stack : stacks) {
+            for (ItemStack existing : combined) {
+                if (ItemStack.isSameItemSameComponents(existing, stack)) {
+                    existing.grow(stack.getCount());
+                    continue outer;
+                }
+            }
+            combined.add(stack.copy());
+        }
+        return combined;
+    }
+
+    /** Dropped item entities that may still hold our items: this action's own first, then the others. */
+    private static List<ItemEntity> groundSources(BlockAction action, List<UUID> droppedBefore, ItemStack wanted) {
+        List<ItemEntity> sources = new ArrayList<>(2);
+        List<UUID> ids = new ArrayList<>(action.drops.keySet());
+        ids.addAll(droppedBefore);
+        for (UUID id : ids) {
+            Entity entity = action.level.getEntity(id);
+            if (entity instanceof ItemEntity item && !item.isRemoved() && !sources.contains(item)
+                    && ItemStack.isSameItemSameComponents(item.getItem(), wanted)) {
+                sources.add(item);
+            }
+        }
+        return sources;
+    }
+
+    private static int available(ServerPlayer player, BlockAction action, List<UUID> droppedBefore, ItemStack wanted) {
+        int count = 0;
+        for (ItemEntity item : groundSources(action, droppedBefore, wanted)) {
+            count += item.getItem().getCount();
+        }
+        Inventory inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (ItemStack.isSameItemSameComponents(stack, wanted)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    private static void reclaim(ServerPlayer player, BlockAction action, List<UUID> droppedBefore, ItemStack wanted) {
+        int remaining = wanted.getCount();
+        for (ItemEntity item : groundSources(action, droppedBefore, wanted)) {
+            if (remaining <= 0) return;
+            ItemStack stack = item.getItem().copy();
+            int taken = Math.min(remaining, stack.getCount());
+            remaining -= taken;
+            stack.shrink(taken);
+            if (stack.isEmpty()) {
+                item.discard();
+            } else {
+                item.setItem(stack);
+            }
+        }
+        Inventory inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (ItemStack.isSameItemSameComponents(stack, wanted)) {
+                int taken = Math.min(remaining, stack.getCount());
+                remaining -= taken;
+                stack.shrink(taken);
+            }
+        }
+    }
+
+    private static void reclaimExperience(ServerPlayer player, BlockAction action) {
+        for (Map.Entry<UUID, Integer> orb : action.experience.entrySet()) {
+            Entity entity = action.level.getEntity(orb.getKey());
+            if (entity != null && !entity.isRemoved()) {
+                entity.discard();
+            } else {
+                player.giveExperiencePoints(-orb.getValue());
+            }
+        }
+    }
+}

@@ -32,8 +32,7 @@
   "message.chronofield.kinetic_charge": "Kinetik Şarj: %s/%s (%s)",
   "message.chronofield.area_redirect": "%s donmuş mermi hedefe yönlendirildi!",
   "item.chronofield.pocket_watch": "Cep Saati",
-  "tooltip.chronofield.pocket_watch.desc1": "Seni 5 saniye geri sarar.",
-  "tooltip.chronofield.pocket_watch.desc2": "Sağ Tık: konum, can ve açlığı geri alır (30 sn bekleme)",
-  "message.chronofield.watch_no_history": "Geri saracak kadar geçmiş henüz yok",
-  "message.chronofield.watch_blocked": "Geri sarılamıyor: o nokta artık dolu"
+  "tooltip.chronofield.pocket_watch.desc1": "Son 5 saniyeni geriye oynatır.",
+  "tooltip.chronofield.pocket_watch.desc2": "Sağ Tık: adımlarını geri al, kırıp koyduğun bloklar eski hâline dönsün (30 sn bekleme)",
+  "message.chronofield.watch_no_history": "Geri saracak kadar geçmiş henüz yok"
 }

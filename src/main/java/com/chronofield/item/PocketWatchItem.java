@@ -17,7 +17,7 @@ import net.minecraft.world.level.Level;
 import java.util.function.Consumer;
 
 /**
- * Pocket Watch: right-click to rewind yourself 5 seconds (position, health, hunger, air, fire).
+ * Pocket Watch: right-click to play your last 5 seconds backwards, including the blocks you broke or placed.
  */
 public class PocketWatchItem extends Item {
     public static final int COOLDOWN_TICKS = 600; // 30s
@@ -32,8 +32,8 @@ public class PocketWatchItem extends Item {
             return InteractionResult.SUCCESS;
         }
         ItemStack stack = player.getItemInHand(hand);
-        switch (PocketWatchRewinder.rewind(serverPlayer)) {
-            case REWOUND -> {
+        switch (PocketWatchRewinder.start(serverPlayer)) {
+            case STARTED -> {
                 player.awardStat(Stats.ITEM_USED.get(this));
                 if (!player.isCreative()) {
                     player.getCooldowns().addCooldown(stack, COOLDOWN_TICKS);
@@ -41,7 +41,7 @@ public class PocketWatchItem extends Item {
                 return InteractionResult.SUCCESS;
             }
             case NO_HISTORY -> player.sendOverlayMessage(Component.translatable("message.chronofield.watch_no_history"));
-            case BLOCKED -> player.sendOverlayMessage(Component.translatable("message.chronofield.watch_blocked"));
+            case ALREADY_REWINDING -> {}
         }
         return InteractionResult.FAIL;
     }

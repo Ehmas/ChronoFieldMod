@@ -32,8 +32,7 @@
   "message.chronofield.kinetic_charge": "Kinetic Charge: %s/%s (%s)",
   "message.chronofield.area_redirect": "Redirected %s frozen projectiles toward target!",
   "item.chronofield.pocket_watch": "Pocket Watch",
-  "tooltip.chronofield.pocket_watch.desc1": "Rewinds you 5 seconds.",
-  "tooltip.chronofield.pocket_watch.desc2": "Right-Click: restore position, health and hunger (30s cooldown)",
-  "message.chronofield.watch_no_history": "Not enough history to rewind yet",
-  "message.chronofield.watch_blocked": "Cannot rewind: that spot is blocked now"
+  "tooltip.chronofield.pocket_watch.desc1": "Plays your last 5 seconds backwards.",
+  "tooltip.chronofield.pocket_watch.desc2": "Right-Click: retrace your steps and undo blocks you broke or placed (30s cooldown)",
+  "message.chronofield.watch_no_history": "Not enough history to rewind yet"
 }

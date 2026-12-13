@@ -23,43 +23,42 @@ public final class PlayerTimeline {
     private final int[] air = new int[CAPACITY];
     private final int[] fire = new int[CAPACITY];
 
-    private int head = 0; // next slot to write
-    private int size = 0;
+    private long total = 0; // samples recorded since the last clear; sample n lives in slot n % CAPACITY
 
     public void record(double px, double py, double pz, float yaw, float pitch,
                        float hp, int foodLevel, float sat, int airSupply, int fireTicks) {
-        x[head] = px;
-        y[head] = py;
-        z[head] = pz;
-        yRot[head] = yaw;
-        xRot[head] = pitch;
-        health[head] = hp;
-        food[head] = foodLevel;
-        saturation[head] = sat;
-        air[head] = airSupply;
-        fire[head] = fireTicks;
-        head = (head + 1) % CAPACITY;
-        if (size < CAPACITY) size++;
+        int slot = (int) (total % CAPACITY);
+        x[slot] = px;
+        y[slot] = py;
+        z[slot] = pz;
+        yRot[slot] = yaw;
+        xRot[slot] = pitch;
+        health[slot] = hp;
+        food[slot] = foodLevel;
+        saturation[slot] = sat;
+        air[slot] = airSupply;
+        fire[slot] = fireTicks;
+        total++;
     }
 
     public void clear() {
-        head = 0;
-        size = 0;
+        total = 0;
     }
 
-    /** Number of ticks we can currently go back. */
-    public int availableTicks() {
-        return Math.max(0, size - 1);
+    /** Number of samples recorded; also the sequence number the next sample will get. */
+    public long totalRecorded() {
+        return total;
     }
 
-    /**
-     * Slot index of the sample {@code REWIND_TICKS} ago (or the oldest one we have),
-     * or -1 when there is less than {@code MIN_TICKS} of history.
-     */
-    public int rewindSlot() {
-        int back = Math.min(REWIND_TICKS, availableTicks());
-        if (back < MIN_TICKS) return -1;
-        return Math.floorMod(head - 1 - back, CAPACITY);
+    /** How many ticks a rewind would go back now, or 0 when there is less than {@code MIN_TICKS} of history. */
+    public int rewindTicks() {
+        int back = (int) Math.min(REWIND_TICKS, Math.max(0, total - 1));
+        return back < MIN_TICKS ? 0 : back;
+    }
+
+    /** Slot of the sample with the given sequence number (must be among the newest {@code CAPACITY}). */
+    public int slot(long sequence) {
+        return (int) (sequence % CAPACITY);
     }
 
     public double x(int slot) { return x[slot]; }

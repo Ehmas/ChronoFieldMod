@@ -14,6 +14,7 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronoOrbEntity;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -22,6 +23,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -962,17 +964,40 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
 
     private static void testPocketWatch(ClientGameTestContext context, TestSingleplayerContext sp, BlockPos pad) {
         Vec3 start = new Vec3(pad.getX() + 0.5, pad.getY(), pad.getZ() - 4.5);
-        Vec3 later = start.add(4.0, 0.0, 0.0);
+        Vec3 later = start.add(6.0, 0.0, 0.0);
+        BlockPos mined = BlockPos.containing(start).offset(0, 0, 3);
+        BlockPos kept = mined.east();
+        BlockPos placed = mined.west(2);
         ItemStack watch = new ItemStack(ModRegistry.POCKET_WATCH_ITEM);
+        AtomicReference<UUID> cowRef = new AtomicReference<>();
         sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
             player.setGameMode(GameType.SURVIVAL);
             player.getInventory().clearContent();
-            player.setItemInHand(InteractionHand.MAIN_HAND, watch);
             player.setHealth(20.0f);
             player.teleportTo(start.x, start.y, start.z);
+            level.setBlock(mined, Blocks.DIRT.defaultBlockState(), 3);
+            level.setBlock(kept, Blocks.SAND.defaultBlockState(), 3);
+            level.setBlock(placed, Blocks.AIR.defaultBlockState(), 3);
         });
         context.waitTicks(120);
+        // Break two blocks, place one, walk away, get hurt
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            player.gameMode.destroyBlock(mined);
+            player.gameMode.destroyBlock(kept);
+            placeFromHand(player, Items.COBBLESTONE, placed);
+            assertTrue(player.getMainHandItem().isEmpty(), "Placing in survival must consume the block");
+            player.setItemInHand(InteractionHand.MAIN_HAND, watch);
+            var cow = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+            cow.setPos(later.x, later.y, later.z + 2.0);
+            cow.setNoAi(true);
+            level.addFreshEntity(cow);
+            cowRef.set(cow.getUUID());
+        });
+        context.waitTicks(3);
         sp.getServer().runOnServer(server -> {
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
             player.teleportTo(later.x, later.y, later.z);
@@ -982,28 +1007,41 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
         sp.getServer().runOnServer(server -> {
             ServerLevel level = server.overworld();
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
-            BlockPos startBlock = BlockPos.containing(start);
-
-            // A block placed where we used to stand must veto the rewind
-            level.setBlock(startBlock, Blocks.STONE.defaultBlockState(), 3);
-            level.setBlock(startBlock.above(), Blocks.STONE.defaultBlockState(), 3);
+            // Throw away what the sand dropped, wherever it is now: that block must then stay broken
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                if (player.getInventory().getItem(i).is(Items.SAND)) player.getInventory().setItem(i, ItemStack.EMPTY);
+            }
+            level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(kept).inflate(8.0),
+                    e -> e.getItem().is(Items.SAND)).forEach(Entity::discard);
             watch.use(level, player, InteractionHand.MAIN_HAND);
-            assertTrue(player.position().distanceTo(later) < 1.0, "Blocked rewind must not move the player");
-            assertTrue(!player.getCooldowns().isOnCooldown(watch), "Blocked rewind must not start the cooldown");
-            level.setBlock(startBlock, Blocks.AIR.defaultBlockState(), 3);
-            level.setBlock(startBlock.above(), Blocks.AIR.defaultBlockState(), 3);
-
-            watch.use(level, player, InteractionHand.MAIN_HAND);
-            assertTrue(player.position().distanceTo(start) < 0.5, "Watch must restore position, at " + player.position());
-            assertTrue(player.getHealth() > 19.0f, "Watch must restore health, got " + player.getHealth());
+            assertTrue(player.position().distanceTo(later) < 1.0, "Rewind must not jump straight to the past");
             assertTrue(player.getCooldowns().isOnCooldown(watch), "Watch must go on cooldown");
         });
-        context.waitTicks(10);
+        context.waitTicks(3);
         sp.getServer().runOnServer(server -> {
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
-            assertTrue(player.position().distanceTo(start) < 0.5, "Client must accept the rewound position");
+            assertTrue(PocketWatchRewinder.isRewinding(player.getUUID()), "Rewind must take several ticks");
+        });
+        context.waitTicks(70);
+        sp.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            Inventory inventory = player.getInventory();
+            assertTrue(!PocketWatchRewinder.isRewinding(player.getUUID()), "Rewind must have finished");
+            assertTrue(player.position().distanceTo(start) < 0.5, "Watch must restore position, at " + player.position());
+            assertTrue(player.getHealth() > 19.0f, "Watch must restore health, got " + player.getHealth());
+            assertTrue(level.getBlockState(mined).is(Blocks.DIRT), "Broken block must return: " + level.getBlockState(mined));
+            assertTrue(level.getBlockState(placed).isAir(), "Placed block must be removed: " + level.getBlockState(placed));
+            assertTrue(inventory.countItem(Items.COBBLESTONE) == 1, "Placed item must be refunded once");
+            assertTrue(inventory.countItem(Items.DIRT) == 0, "Drop of the restored block must be taken back");
+            assertTrue(level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(mined).inflate(8.0),
+                    e -> e.getItem().is(Items.DIRT)).isEmpty(), "No dirt may be left on the ground");
+            assertTrue(level.getBlockState(kept).isAir(), "Block whose drop is gone must stay broken");
+            Entity cow = level.getEntity(cowRef.get());
+            assertTrue(cow != null && cow.position().distanceTo(later.add(0.0, 0.0, 2.0)) < 0.5, "Mobs must be left alone");
+            cow.discard();
             player.setGameMode(GameType.CREATIVE);
-            player.getInventory().clearContent();
+            inventory.clearContent();
         });
         ChronoFieldMod.LOGGER.info("[ClientGameTest] PASS Test 10: Pocket Watch");
     }

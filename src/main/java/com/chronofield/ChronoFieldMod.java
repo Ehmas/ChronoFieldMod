@@ -6,7 +6,10 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.BlockActionCapture;
 import com.chronofield.watch.PocketWatchRewinder;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -52,6 +55,11 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
                 PocketWatchRewinder.forget(handler.getPlayer().getUUID()));
+
+        ServerEntityEvents.ENTITY_LOAD.register(BlockActionCapture::onEntityAdded);
+        // Nothing can hurt a player while they are being played backwards
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer && PocketWatchRewinder.isRewinding(entity.getUUID())));
 
         // Ghost Workers record the blocks players break (placements come from BlockItemPlaceMixin)
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {

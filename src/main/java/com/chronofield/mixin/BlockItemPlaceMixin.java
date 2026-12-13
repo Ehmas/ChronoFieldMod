@@ -1,6 +1,8 @@
 package com.chronofield.mixin;
 
 import com.chronofield.core.TemporalTickScheduler;
+import com.chronofield.watch.BlockActionCapture;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,12 +29,21 @@ public abstract class BlockItemPlaceMixin {
     private void chronofield$beforePlace(BlockPlaceContext context, CallbackInfoReturnable<InteractionResult> cir) {
         if (context.getLevel() instanceof ServerLevel level) {
             chronofield$stateBeforePlace = level.getBlockState(context.getClickedPos());
+            if (context.getPlayer() instanceof ServerPlayer player) {
+                ItemStack refund = player.getAbilities().instabuild
+                        ? ItemStack.EMPTY
+                        : context.getItemInHand().copyWithCount(1);
+                BlockActionCapture.begin(player, refund);
+            }
         }
     }
 
     @Inject(method = "place", at = @At("RETURN"))
     private void chronofield$afterPlace(BlockPlaceContext context, CallbackInfoReturnable<InteractionResult> cir) {
         if (!(context.getLevel() instanceof ServerLevel level)) return;
+        if (context.getPlayer() instanceof ServerPlayer) {
+            BlockActionCapture.end();
+        }
         BlockState before = chronofield$stateBeforePlace;
         chronofield$stateBeforePlace = null;
         if (before == null || !cir.getReturnValue().consumesAction()
