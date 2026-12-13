@@ -110,7 +110,7 @@ public final class ModRegistry {
                         .lightLevel(state -> state.getValue(TemporalCapacitorBlock.CHARGED) ? 8 : 1))
         );
 
-        // 2. Items (3 minimalist core elements)
+        // 2. Items
         CHRONO_ANCHOR_ITEM = Registry.register(
                 BuiltInRegistries.ITEM,
                 CHRONO_ANCHOR_ITEM_KEY,

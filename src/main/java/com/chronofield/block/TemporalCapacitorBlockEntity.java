@@ -23,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public class TemporalCapacitorBlockEntity extends BlockEntity {
     private double storedFlux = 2000.0; // Start with modest initial charge for immediate testing
+    private int lastComparatorOutput = -1;
 
     public TemporalCapacitorBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.TEMPORAL_CAPACITOR_BE, pos, state);
@@ -44,6 +45,17 @@ public class TemporalCapacitorBlockEntity extends BlockEntity {
         return (int) Math.round(getFillRatio() * 15.0);
     }
 
+    private void markFluxChanged() {
+        int comp = getComparatorOutput();
+        if (comp != lastComparatorOutput) {
+            lastComparatorOutput = comp;
+            setChanged();
+        } else if (this.level != null) {
+            // Mark chunk dirty for persistence without triggering comparator updates every tick
+            this.level.blockEntityChanged(this.worldPosition);
+        }
+    }
+
     public double addFlux(double amount) {
         if (amount <= 0.0) return 0.0;
         double max = getMaxFlux();
@@ -51,7 +63,7 @@ public class TemporalCapacitorBlockEntity extends BlockEntity {
         storedFlux = Math.min(max, storedFlux + amount);
         double added = storedFlux - before;
         if (added > 0.0) {
-            setChanged();
+            markFluxChanged();
         }
         return added;
     }
@@ -61,7 +73,7 @@ public class TemporalCapacitorBlockEntity extends BlockEntity {
         double taken = Math.min(storedFlux, requested);
         storedFlux -= taken;
         if (taken > 0.0) {
-            setChanged();
+            markFluxChanged();
         }
         return taken;
     }

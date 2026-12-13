@@ -1,12 +1,12 @@
 package com.chronofield.mixin;
 
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -44,7 +44,9 @@ public abstract class ServerGamePacketListenerImplMixin {
         AABB search = this.player.getBoundingBox().expandTowards(look.scale(5.5)).inflate(1.5);
 
         List<Projectile> projectiles = level.getEntitiesOfClass(Projectile.class, search,
-                p -> !p.isRemoved() && (manager.getPhaseShiftPhysics().isLockedInStasis(p.getUUID())
+                p -> !p.isRemoved()
+                        && !p.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                        && (manager.getPhaseShiftPhysics().isLockedInStasis(p.getUUID())
                         || manager.isEntityInLocalStasis(p.getUUID())
                         || manager.resolveAt(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ(), p).effectiveMode() == TimeMode.STASIS));
         if (projectiles.isEmpty()) return;

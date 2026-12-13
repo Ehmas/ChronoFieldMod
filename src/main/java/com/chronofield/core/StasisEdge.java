@@ -39,15 +39,23 @@ public final class StasisEdge {
         return new Flight(entity.position(), velocity);
     }
 
-    /** Puts the entity on the field's edge if its last move went past one. */
-    public static boolean stop(Entity entity, Flight flight, Fields fields) {
-        if (entity.isRemoved()) return false;
+    /** Computes the position on the field's edge if the entity's last move crossed one, or null. */
+    @Nullable
+    public static Vec3 stopPosition(Entity entity, Flight flight, Fields fields) {
+        if (entity.isRemoved()) return null;
         Vec3 move = entity.position().subtract(flight.start());
-        if (move.distanceToSqr(flight.velocity()) > TOLERANCE * TOLERANCE) return false;
+        if (move.distanceToSqr(flight.velocity()) > TOLERANCE * TOLERANCE) return null;
         Vec3 from = flight.start().add(0.0, entity.getBbHeight() * 0.5, 0.0);
         double fraction = fields.stopFraction(entity, from, move);
-        if (fraction >= 1.0) return false;
-        entity.setPos(flight.start().add(move.scale(fraction)));
+        if (fraction >= 1.0) return null;
+        return flight.start().add(move.scale(fraction));
+    }
+
+    /** Puts the entity on the field's edge if its last move went past one. */
+    public static boolean stop(Entity entity, Flight flight, Fields fields) {
+        Vec3 stopPos = stopPosition(entity, flight, fields);
+        if (stopPos == null) return false;
+        entity.setPos(stopPos);
         return true;
     }
 

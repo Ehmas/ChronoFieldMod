@@ -46,12 +46,12 @@ public class ChronoFieldClient implements ClientModInitializer {
             if (client.level != null) {
                 ClientFieldCache.onClientTick(client.level.dimension());
                 if (client.player != null && !client.player.isSpectator()) {
-                    ClientFieldCache.ClientField inside = ClientFieldCache.findPrimaryAt(
+                    ClientFieldCache.ClientField inside = ClientFieldCache.findPrimaryAtForPlayer(
                             client.player.getX(),
                             client.player.getY() + client.player.getBbHeight() * 0.5,
                             client.player.getZ()
                     );
-                    if (inside != null && inside.isOperational() && !inside.localPlayerExempt) {
+                    if (inside != null && inside.isOperational()) {
                         double scale = inside.effectiveScale;
                         if (scale <= 0.0) {
                             client.player.setDeltaMovement(Vec3.ZERO);
@@ -67,9 +67,8 @@ public class ChronoFieldClient implements ClientModInitializer {
             }
         });
 
-        // Hook client-side BlockEntity ticking into ClientFieldCache
-        TemporalTickScheduler.setClientBlockEntityEvaluator((level, pos) ->
-                ClientFieldCache.evaluateClientBlockEntityTicks(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
+        // Hook client-side BlockEntity ticking into ClientFieldCache (O(1) fast exit when no fields exist)
+        TemporalTickScheduler.setClientBlockEntityEvaluator(ClientFieldCache::evaluateClientBlockEntityTicks);
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientFieldCache.clear());
 

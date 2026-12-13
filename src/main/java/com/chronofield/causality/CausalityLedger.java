@@ -1,11 +1,5 @@
 package com.chronofield.causality;
 
-import org.jetbrains.annotations.Nullable;
-import java.util.Set;
-import java.util.Map;
-import java.util.LinkedHashSet;
-import java.util.LinkedHashMap;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.CausalityMode;
 import net.minecraft.core.BlockPos;
@@ -14,13 +8,18 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -40,7 +39,19 @@ public final class CausalityLedger {
     ) {}
 
     /** Who took an item off the ground: a player, or else the container at {@code sourcePos}. */
-    private record Pickup(@Nullable UUID holderPlayerId, BlockPos sourcePos, long recordedGameTime) {}
+    private static final class Pickup {
+        @Nullable final UUID holderPlayerId;
+        final BlockPos sourcePos;
+        final long recordedGameTime;
+        ItemStack stack;
+
+        Pickup(@Nullable UUID holderPlayerId, BlockPos sourcePos, long recordedGameTime, ItemStack stack) {
+            this.holderPlayerId = holderPlayerId;
+            this.sourcePos = sourcePos;
+            this.recordedGameTime = recordedGameTime;
+            this.stack = stack;
+        }
+    }
 
     private static final int MAX_ENTRIES = 512;
 
@@ -54,14 +65,19 @@ public final class CausalityLedger {
         Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         entries.add(new LedgerEntry(playerId, itemId, stack.getCount(), sourcePos.immutable(), gameTime));
         // Bound ledger size to prevent unbounded growth
-        while (entries.size() > 512) {
+        while (entries.size() > MAX_ENTRIES) {
             entries.removeFirst();
         }
     }
 
     public void recordPickedUpEntity(UUID itemEntityId, @Nullable UUID playerId, ItemStack stack, BlockPos pos, long gameTime) {
         if (stack.isEmpty()) return;
-        pickups.put(itemEntityId, new Pickup(playerId, pos.immutable(), gameTime));
+        Pickup existing = pickups.get(itemEntityId);
+        if (existing != null && ItemStack.isSameItemSameComponents(existing.stack, stack)) {
+            existing.stack.grow(stack.getCount());
+            return;
+        }
+        pickups.put(itemEntityId, new Pickup(playerId, pos.immutable(), gameTime, stack.copy()));
         if (pickups.size() > MAX_ENTRIES) {
             pickups.remove(pickups.keySet().iterator().next());
         }
@@ -83,7 +99,7 @@ public final class CausalityLedger {
         return consumed.contains(entityId);
     }
 
-    public void reconcileRestoredContainer(ServerLevel level, BlockPos pos, Container container, long restoredTick) {
+    public void reconcileRestoredContainer(ServerLevel level, BlockPos pos, Container container, long restoredTick, boolean wasBroken) {
         CausalityMode mode = ChronoFieldConfig.get().getCausalityMode();
         Iterator<LedgerEntry> it = entries.iterator();
         while (it.hasNext()) {
@@ -102,7 +118,7 @@ public final class CausalityLedger {
                 ServerPlayer player = level.getServer().getPlayerList().getPlayer(entry.holderPlayerId());
                 int reclaimed = 0;
                 if (player != null) {
-                    reclaimed = removeFromPlayerInventory(player.getInventory(), item, entry.count());
+                    reclaimed = removeFromContainer(player.getInventory(), item, entry.count());
                 }
                 int missing = entry.count() - reclaimed;
                 if (missing > 0) {
@@ -115,12 +131,26 @@ public final class CausalityLedger {
             }
             it.remove();
         }
+
+        // If the container was broken and its spilled drops were collected and spent/stashed (never reclaimed),
+        // strip those unreclaimed stacks from the restored container so breaking + stashing + rewinding cannot dupe.
+        if (wasBroken && !pickups.isEmpty()) {
+            Iterator<Pickup> pit = pickups.values().iterator();
+            while (pit.hasNext()) {
+                Pickup pickup = pit.next();
+                if (pickup.recordedGameTime < restoredTick || pickup.stack.isEmpty()) continue;
+                if (pickup.sourcePos.distManhattan(pos) > 8) continue;
+                int stripped = removeMatchingFromContainer(container, pickup.stack, pickup.stack.getCount());
+                if (stripped > 0) {
+                    pickup.stack.shrink(stripped);
+                    if (pickup.stack.isEmpty()) {
+                        pit.remove();
+                    }
+                }
+            }
+        }
     }
 
-    /**
-     * Reconciles a dropped ItemEntity about to be respawned by Rewind.
-     * Returns true if the item is permitted to respawn (and in STRICT mode reclaims it from player).
-     */
     /**
      * An item that was taken off the ground only goes back there if it can be taken back from
      * whoever got it, so that it never exists twice.
@@ -130,11 +160,11 @@ public final class CausalityLedger {
         if (pickup == null) return true;
 
         Container source = null;
-        if (pickup.holderPlayerId() != null) {
-            ServerPlayer player = level.getServer().getPlayerList().getPlayer(pickup.holderPlayerId());
+        if (pickup.holderPlayerId != null) {
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(pickup.holderPlayerId);
             if (player != null) source = player.getInventory();
-        } else if (level.isLoaded(pickup.sourcePos())) {
-            source = HopperBlockEntity.getContainerAt(level, pickup.sourcePos());
+        } else if (level.isLoaded(pickup.sourcePos)) {
+            source = HopperBlockEntity.getContainerAt(level, pickup.sourcePos);
         }
         if (source == null || wanted.isEmpty()) return false;
 
@@ -145,32 +175,23 @@ public final class CausalityLedger {
         }
         if (available < wanted.getCount()) return false;
 
-        int remaining = wanted.getCount();
-        for (int i = 0; i < source.getContainerSize() && remaining > 0; i++) {
-            ItemStack stack = source.getItem(i);
-            if (ItemStack.isSameItemSameComponents(stack, wanted)) {
-                int take = Math.min(stack.getCount(), remaining);
-                stack.shrink(take);
-                remaining -= take;
-            }
-        }
-        source.setChanged();
+        removeMatchingFromContainer(source, wanted, wanted.getCount());
         pickups.remove(entityId);
         return true;
     }
 
-    private static int removeFromPlayerInventory(Inventory inv, Item item, int maxToRemove) {
+    private static int removeMatchingFromContainer(Container container, ItemStack template, int maxToRemove) {
         int removed = 0;
-        for (int i = 0; i < inv.getContainerSize() && removed < maxToRemove; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (!stack.isEmpty() && stack.is(item)) {
+        for (int i = 0; i < container.getContainerSize() && removed < maxToRemove; i++) {
+            ItemStack stack = container.getItem(i);
+            if (!stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, template)) {
                 int take = Math.min(stack.getCount(), maxToRemove - removed);
                 stack.shrink(take);
                 removed += take;
             }
         }
         if (removed > 0) {
-            inv.setChanged();
+            container.setChanged();
         }
         return removed;
     }
@@ -193,7 +214,7 @@ public final class CausalityLedger {
 
     public void pruneBefore(long minGameTime) {
         entries.removeIf(e -> e.recordedGameTime() < minGameTime);
-        pickups.values().removeIf(p -> p.recordedGameTime() < minGameTime);
+        pickups.values().removeIf(p -> p.recordedGameTime < minGameTime);
     }
 
     public void clear() {

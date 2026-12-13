@@ -1,7 +1,8 @@
 package com.chronofield.mixin;
 
-import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.causality.ItemMerge;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -60,6 +61,8 @@ public abstract class ItemEntityMixin {
     private void chronofield$onPlayerTouchHead(Player player, CallbackInfo ci) {
         ItemEntity self = (ItemEntity) (Object) this;
         if (!(self.level() instanceof ServerLevel serverLevel)) return;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasRecordingFields()) return;
 
         chronofield$prePickupStack = self.getItem().copy();
     }

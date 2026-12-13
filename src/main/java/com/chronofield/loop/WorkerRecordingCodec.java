@@ -92,21 +92,36 @@ final class WorkerRecordingCodec {
         return tag;
     }
 
+    private static final float MAX_ACTION_DAMAGE = 100.0f;
+
     static WorkerAction decodeAction(CompoundTag tag) {
         String victimId = tag.getStringOr("Victim", "");
         boolean attack = !victimId.isEmpty();
-        EntityType<?> victim = attack ? BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(victimId)) : null;
-        Vec3 origin = attack
-                ? new Vec3(tag.getDoubleOr("OriginX", 0), tag.getDoubleOr("OriginY", 0), tag.getDoubleOr("OriginZ", 0))
-                : null;
+        EntityType<?> victim = null;
+        Vec3 origin = null;
+        if (attack) {
+            Identifier parsedVictim = Identifier.tryParse(victimId);
+            victim = parsedVictim != null ? BuiltInRegistries.ENTITY_TYPE.getValue(parsedVictim) : null;
+            double ox = tag.getDoubleOr("OriginX", 0);
+            double oy = tag.getDoubleOr("OriginY", 0);
+            double oz = tag.getDoubleOr("OriginZ", 0);
+            if (Double.isFinite(ox) && Double.isFinite(oy) && Double.isFinite(oz)) {
+                origin = new Vec3(ox, oy, oz);
+            } else {
+                victim = null;
+            }
+        }
+        float rawDamage = tag.getFloatOr("Damage", 0.0f);
+        float damage = Float.isFinite(rawDamage) ? Math.clamp(rawDamage, 0.0f, MAX_ACTION_DAMAGE) : 0.0f;
+        Identifier parsedItem = Identifier.tryParse(tag.getStringOr("Item", "minecraft:air"));
         return new WorkerAction(
                 WorkerAction.Kind.valueOf(tag.getStringOr("Kind", "BREAK")),
                 BlockPos.of(tag.getLongOr("Pos", 0L)),
                 decodeState(tag.get("Before")),
                 decodeState(tag.get("After")),
-                BuiltInRegistries.ITEM.getValue(Identifier.parse(tag.getStringOr("Item", "minecraft:air"))),
+                parsedItem != null ? BuiltInRegistries.ITEM.getValue(parsedItem) : BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:air")),
                 origin,
-                tag.getFloatOr("Damage", 0.0f),
+                damage,
                 victim
         );
     }

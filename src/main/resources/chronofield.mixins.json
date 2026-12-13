@@ -12,6 +12,7 @@
     "ServerPlayerGameModeMixin",
     "AbstractContainerMenuMixin",
     "AbstractArrowAccessor",
+    "CompoundContainerAccessor",
     "LivingEntityAccessor",
     "ServerGamePacketListenerImplMixin",
     "EntitySaveMixin",

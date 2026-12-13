@@ -1,30 +1,33 @@
 package com.chronofield;
 
-import net.minecraft.world.damagesource.DamageTypes;
 import com.chronofield.command.ChronoFieldCommand;
 import com.chronofield.config.ChronoFieldConfig;
-import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TemporalTickScheduler;
+import com.chronofield.item.DeathInsuranceItem;
+import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.BlockActionCapture;
 import com.chronofield.watch.PocketWatchRewinder;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.projectile.Projectile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,8 +58,11 @@ public class ChronoFieldMod implements ModInitializer {
 
         // Pocket Watch history, one sample per player per tick
         ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-                PocketWatchRewinder.forget(handler.getPlayer().getUUID()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            var playerId = handler.getPlayer().getUUID();
+            PocketWatchRewinder.forget(playerId);
+            ModNetworking.forgetPlayer(playerId);
+        });
 
         ServerEntityEvents.ENTITY_LOAD.register(BlockActionCapture::onEntityAdded);
         // Nothing can hurt a player while they are being played backwards
@@ -68,7 +74,7 @@ public class ChronoFieldMod implements ModInitializer {
                 !(entity instanceof ServerPlayer player && DeathInsuranceItem.trySave(player, source)));
         // Ghost Workers record melee hits on creatures
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
-            if (amount > 0 && !(victim instanceof ServerPlayer)
+            if (amount > 0 && WorkerExecutor.isFairGame(victim)
                     && source.getDirectEntity() instanceof ServerPlayer player
                     && victim.level() instanceof ServerLevel serverLevel) {
                 TemporalTickScheduler.onPlayerAttack(serverLevel, player, victim, amount);
@@ -94,8 +100,9 @@ public class ChronoFieldMod implements ModInitializer {
         // Projectile-only Kinetic Storage for directly attackable frozen projectiles (e.g. Ghast Fireballs)
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!world.isClientSide() && world instanceof ServerLevel serverLevel
-                    && player instanceof ServerPlayer sp
-                    && entity instanceof Projectile proj) {
+                    && player instanceof ServerPlayer sp && !sp.isSpectator()
+                    && entity instanceof Projectile proj
+                    && !proj.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
                 ChronoFieldManager mgr = ChronoFieldManager.get(serverLevel);
                 if (mgr.getPhaseShiftPhysics().isLockedInStasis(proj.getUUID())
                         || mgr.isEntityInLocalStasis(proj.getUUID())) {
@@ -106,11 +113,13 @@ public class ChronoFieldMod implements ModInitializer {
             return InteractionResult.PASS;
         });
 
-        // Sync active ChronoFields when a player joins
+        // Sync active ChronoFields when a player joins or changes dimensions
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.getPlayer();
             ChronoFieldManager.get(player.level()).syncAllToPlayer(player);
         });
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
+                ChronoFieldManager.get(destination).syncAllToPlayer(player));
 
         // Clean up managers on world unload / server stop
         ServerLevelEvents.UNLOAD.register((server, level) -> ChronoFieldManager.clearLevel(level));
@@ -118,6 +127,8 @@ public class ChronoFieldMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             ChronoFieldManager.clearAll();
             PocketWatchRewinder.clearAll();
+            BlockActionCapture.clear();
+            ModNetworking.clearRateLimits();
         });
 
         LOGGER.info("ChronoField initialized for Minecraft 26.4 (Fabric).");

@@ -9,8 +9,21 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.UUID;
+
 public final class ModNetworking {
+    // The screen sends at most four updates at once; anything far beyond that is a flood
+    private static final RateLimiter ANCHOR_UPDATES = new RateLimiter(20, 20);
+
     private ModNetworking() {}
+
+    public static void forgetPlayer(UUID playerId) {
+        ANCHOR_UPDATES.forget(playerId);
+    }
+
+    public static void clearRateLimits() {
+        ANCHOR_UPDATES.clear();
+    }
 
     public static void registerPayloadsAndServerHandlers() {
         // S2C
@@ -23,12 +36,10 @@ public final class ModNetworking {
         // C2S
         PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);
 
-        // The screen sends at most four updates at once; anything far beyond that is a flood
-        RateLimiter anchorUpdates = new RateLimiter(20, 20);
         ServerPlayNetworking.registerGlobalReceiver(UpdateAnchorPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
-                if (!anchorUpdates.allow(player.getUUID(), context.server().getTickCount())) return;
+                if (!ANCHOR_UPDATES.allow(player.getUUID(), context.server().getTickCount())) return;
                 ServerLevel level = player.level();
                 if (player.isSpectator() || !player.mayBuild()) return;
                 if (!level.isLoaded(payload.pos())) return;

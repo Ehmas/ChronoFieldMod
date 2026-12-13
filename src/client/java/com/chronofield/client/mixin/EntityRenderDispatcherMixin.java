@@ -20,7 +20,8 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 public abstract class EntityRenderDispatcherMixin {
     @ModifyVariable(method = "extractEntity", at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private float chronofield$modifyEntityPartialTick(float partialTick, Entity entity) {
-        if (entity == null || entity instanceof Player || entity instanceof EchoPhantomEntity) {
+        if (!ClientFieldCache.hasAnyActiveEffect()
+                || entity == null || entity instanceof Player || entity instanceof EchoPhantomEntity) {
             return partialTick;
         }
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {

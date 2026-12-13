@@ -26,6 +26,34 @@ import java.util.Collection;
  * - Mode-distinct color palettes (Cyan slowdown, Amber acceleration, Frosted Stasis, Violet Rewind, Emerald Loop)
  */
 public final class ChronoFieldWorldRenderer {
+    private static final int SPHERE_STACKS = 12;
+    private static final int SPHERE_SLICES = 20;
+    private static final int RING_SEGMENTS = 40;
+
+    private static final double[] SPHERE_PHI = new double[SPHERE_STACKS + 1];
+    private static final double[] SPHERE_SIN_PHI = new double[SPHERE_STACKS + 1];
+    private static final double[] SPHERE_COS_PHI = new double[SPHERE_STACKS + 1];
+    private static final double[] SPHERE_THETA = new double[SPHERE_SLICES + 1];
+    private static final double[] SPHERE_COS_THETA = new double[SPHERE_SLICES + 1];
+    private static final double[] SPHERE_SIN_THETA = new double[SPHERE_SLICES + 1];
+    private static final double[] RING_TILT_COS = {1.0, Math.cos(Math.PI / 3.0), Math.cos(-Math.PI / 3.0)};
+    private static final double[] RING_TILT_SIN = {0.0, Math.sin(Math.PI / 3.0), Math.sin(-Math.PI / 3.0)};
+
+    static {
+        for (int i = 0; i <= SPHERE_STACKS; i++) {
+            double phi = Math.PI * ((double) i / SPHERE_STACKS - 0.5);
+            SPHERE_PHI[i] = phi;
+            SPHERE_SIN_PHI[i] = Math.sin(phi);
+            SPHERE_COS_PHI[i] = Math.cos(phi);
+        }
+        for (int j = 0; j <= SPHERE_SLICES; j++) {
+            double th = 2.0 * Math.PI * j / SPHERE_SLICES;
+            SPHERE_THETA[j] = th;
+            SPHERE_COS_THETA[j] = Math.cos(th);
+            SPHERE_SIN_THETA[j] = Math.sin(th);
+        }
+    }
+
     private ChronoFieldWorldRenderer() {}
 
     public static void submitFieldVisuals(LevelRenderState renderState, SubmitNodeCollector collector) {
@@ -43,7 +71,7 @@ public final class ChronoFieldWorldRenderer {
                 for (ClientFieldCache.ClientField field : fields) {
                     if (!field.active || field.visibility != FieldVisibility.FULL) continue;
                     if (frustum != null && !frustum.isVisible(field.box)) continue;
-                    int[] rgba = getFieldShellColor(field, timeSeconds);
+                    int rgba = getFieldShellColor(field, timeSeconds);
                     if (field.shape == FieldShape.SPHERE) {
                         renderSphereShell(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
                     } else {
@@ -57,7 +85,7 @@ public final class ChronoFieldWorldRenderer {
                 for (ClientFieldCache.ClientField field : fields) {
                     if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
                     if (frustum != null && !frustum.isVisible(field.box)) continue;
-                    int[] rgba = getFieldEdgeColor(field, timeSeconds);
+                    int rgba = getFieldEdgeColor(field, timeSeconds);
                     if (field.shape == FieldShape.SPHERE) {
                         renderSphereRings(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
                     } else {
@@ -101,7 +129,10 @@ public final class ChronoFieldWorldRenderer {
                     if (follower.linkedFieldId.isEmpty()) continue;
                     ClientFieldCache.ClientField master = ClientFieldCache.getField(follower.linkedFieldId);
                     if (master != null) {
-                        emitLine(pose, consumer, master.center, follower.center, 195, 130, 255, 220, 2.5f);
+                        emitLine(pose, consumer,
+                                master.center.x, master.center.y, master.center.z,
+                                follower.center.x, follower.center.y, follower.center.z,
+                                195, 130, 255, 220, 2.5f);
                     }
                 }
             });
@@ -123,54 +154,55 @@ public final class ChronoFieldWorldRenderer {
             box = new AABB(only);
         }
 
-        int[] selColor = {255, 220, 64, 220};
         collector.submitCustomGeometry(poseStack, RenderTypes.linesTranslucent(), (pose, consumer) ->
-                drawBoxEdges(pose, consumer, box, selColor[0], selColor[1], selColor[2], selColor[3], 2.5f)
+                drawBoxEdges(pose, consumer, box, 255, 220, 64, 220, 2.5f)
         );
     }
 
-    private static int[] getFieldShellColor(ClientFieldCache.ClientField field, float time) {
+    private static int packRgba(int r, int g, int b, int a) {
+        return ((r & 0xFF) << 24) | ((g & 0xFF) << 16) | ((b & 0xFF) << 8) | (a & 0xFF);
+    }
+
+    private static int getFieldShellColor(ClientFieldCache.ClientField field, float time) {
         if (field.pausedUnloaded || field.starvedOfFlux) {
-            return new int[]{120, 120, 130, 26};
+            return packRgba(120, 120, 130, 26);
         }
         float pulse = 0.85f + 0.15f * (float) Math.sin(time * 2.5f);
         return switch (field.mode) {
-            case STASIS -> new int[]{215, 232, 248, (int) (46 * pulse)};
-            case REWIND -> new int[]{192, 100, 255, (int) (54 * pulse)};
-            case LOOP -> new int[]{46, 218, 162, (int) (44 * pulse)};
+            case STASIS -> packRgba(215, 232, 248, (int) (46 * pulse));
+            case REWIND -> packRgba(192, 100, 255, (int) (54 * pulse));
+            case LOOP -> packRgba(46, 218, 162, (int) (44 * pulse));
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {
-                    // Slowdown: cool cyan-blue
-                    yield new int[]{45, 185, 250, (int) (42 * pulse)};
+                    yield packRgba(45, 185, 250, (int) (42 * pulse));
                 } else if (field.effectiveScale > 1.01) {
-                    // Acceleration: warm amber-gold
-                    yield new int[]{250, 175, 40, (int) (46 * pulse)};
+                    yield packRgba(250, 175, 40, (int) (46 * pulse));
                 } else {
-                    yield new int[]{160, 210, 235, 22};
+                    yield packRgba(160, 210, 235, 22);
                 }
             }
         };
     }
 
-    private static int[] getFieldEdgeColor(ClientFieldCache.ClientField field, float time) {
+    private static int getFieldEdgeColor(ClientFieldCache.ClientField field, float time) {
         if (field.overloaded) {
             int flash = ((int) (time * 8.0f) % 2 == 0) ? 255 : 140;
-            return new int[]{255, 65, 65, flash};
+            return packRgba(255, 65, 65, flash);
         }
         if (field.pausedUnloaded || field.starvedOfFlux) {
-            return new int[]{150, 150, 165, 120};
+            return packRgba(150, 150, 165, 120);
         }
         return switch (field.mode) {
-            case STASIS -> new int[]{235, 246, 255, 195};
-            case REWIND -> new int[]{225, 135, 255, 220};
-            case LOOP -> new int[]{75, 245, 185, 210};
+            case STASIS -> packRgba(235, 246, 255, 195);
+            case REWIND -> packRgba(225, 135, 255, 220);
+            case LOOP -> packRgba(75, 245, 185, 210);
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {
-                    yield new int[]{80, 220, 255, 200};
+                    yield packRgba(80, 220, 255, 200);
                 } else if (field.effectiveScale > 1.01) {
-                    yield new int[]{255, 200, 70, 215};
+                    yield packRgba(255, 200, 70, 215);
                 } else {
-                    yield new int[]{180, 220, 240, 110};
+                    yield packRgba(180, 220, 240, 110);
                 }
             }
         };
@@ -178,87 +210,91 @@ public final class ChronoFieldWorldRenderer {
 
     private static void renderSphereShell(
             PoseStack.Pose pose, VertexConsumer consumer,
-            Vec3 center, double radius, int[] rgba, float time, ClientFieldCache.ClientField field
+            Vec3 center, double radius, int rgba, float time, ClientFieldCache.ClientField field
     ) {
-        int stacks = 12;
-        int slices = 20;
+        int r = (rgba >>> 24) & 0xFF, g = (rgba >>> 16) & 0xFF, b = (rgba >>> 8) & 0xFF, baseA = rgba & 0xFF;
         float speed = field.mode == TimeMode.REWIND ? -2.2f : (field.mode == TimeMode.STASIS ? 0.0f : (float) field.effectiveScale);
         float phase = time * (0.4f + 0.6f * speed);
+        double cx = center.x, cy = center.y, cz = center.z;
 
-        for (int i = 0; i < stacks; i++) {
-            double phi0 = Math.PI * ((double) i / stacks - 0.5);
-            double phi1 = Math.PI * ((double) (i + 1) / stacks - 0.5);
-            double y0 = Math.sin(phi0), r0 = Math.cos(phi0);
-            double y1 = Math.sin(phi1), r1 = Math.cos(phi1);
+        for (int i = 0; i < SPHERE_STACKS; i++) {
+            double phi0 = SPHERE_PHI[i];
+            float y00 = (float) (cy + radius * SPHERE_SIN_PHI[i]);
+            float y11 = (float) (cy + radius * SPHERE_SIN_PHI[i + 1]);
+            double rad0 = radius * SPHERE_COS_PHI[i];
+            double rad1 = radius * SPHERE_COS_PHI[i + 1];
 
-            for (int j = 0; j < slices; j++) {
-                double th0 = 2.0 * Math.PI * j / slices;
-                double th1 = 2.0 * Math.PI * (j + 1) / slices;
+            for (int j = 0; j < SPHERE_SLICES; j++) {
+                double cos0 = SPHERE_COS_THETA[j], sin0 = SPHERE_SIN_THETA[j];
+                double cos1 = SPHERE_COS_THETA[j + 1], sin1 = SPHERE_SIN_THETA[j + 1];
 
-                // Subtle refractive shimmer wave in alpha
-                float wave = 0.72f + 0.28f * (float) Math.sin(phi0 * 4.0 + th0 * 2.0 + phase * 3.0);
-                int a = Math.max(8, Math.min(220, (int) (rgba[3] * wave)));
+                float wave = 0.72f + 0.28f * (float) Math.sin(phi0 * 4.0 + SPHERE_THETA[j] * 2.0 + phase * 3.0);
+                int a = Math.clamp((int) (baseA * wave), 8, 220);
 
-                float x00 = (float) (center.x + radius * r0 * Math.cos(th0));
-                float y00 = (float) (center.y + radius * y0);
-                float z00 = (float) (center.z + radius * r0 * Math.sin(th0));
-
-                float x10 = (float) (center.x + radius * r0 * Math.cos(th1));
-                float z10 = (float) (center.z + radius * r0 * Math.sin(th1));
-
-                float x11 = (float) (center.x + radius * r1 * Math.cos(th1));
-                float y11 = (float) (center.y + radius * y1);
-                float z11 = (float) (center.z + radius * r1 * Math.sin(th1));
-
-                float x01 = (float) (center.x + radius * r1 * Math.cos(th0));
-                float z01 = (float) (center.z + radius * r1 * Math.sin(th0));
+                float x00 = (float) (cx + rad0 * cos0);
+                float z00 = (float) (cz + rad0 * sin0);
+                float x10 = (float) (cx + rad0 * cos1);
+                float z10 = (float) (cz + rad0 * sin1);
+                float x11 = (float) (cx + rad1 * cos1);
+                float z11 = (float) (cz + rad1 * sin1);
+                float x01 = (float) (cx + rad1 * cos0);
+                float z01 = (float) (cz + rad1 * sin0);
 
                 // Front & back winding so shell is visible from both outside and inside
-                emitQuad(pose, consumer, x00, y00, z00, x10, y00, z10, x11, y11, z11, x01, y11, z01, rgba[0], rgba[1], rgba[2], a);
-                emitQuad(pose, consumer, x01, y11, z01, x11, y11, z11, x10, y00, z10, x00, y00, z00, rgba[0], rgba[1], rgba[2], a / 2);
+                emitQuad(pose, consumer, x00, y00, z00, x10, y00, z10, x11, y11, z11, x01, y11, z01, r, g, b, a);
+                emitQuad(pose, consumer, x01, y11, z01, x11, y11, z11, x10, y00, z10, x00, y00, z00, r, g, b, a / 2);
             }
         }
     }
 
     private static void renderSphereRings(
             PoseStack.Pose pose, VertexConsumer consumer,
-            Vec3 center, double radius, int[] rgba, float time, ClientFieldCache.ClientField field
+            Vec3 center, double radius, int rgba, float time, ClientFieldCache.ClientField field
     ) {
+        int red = (rgba >>> 24) & 0xFF, g = (rgba >>> 16) & 0xFF, b = (rgba >>> 8) & 0xFF, alpha = rgba & 0xFF;
         float rot = field.mode == TimeMode.STASIS ? 0.0f : time * (float) (field.mode == TimeMode.REWIND ? -1.4 : 0.45 * Math.max(0.2, field.effectiveScale));
-        int segments = 40;
-        double r = radius + 0.02;
+        double rad = radius + 0.02;
+        double cx = center.x, cy = center.y, cz = center.z;
+        double step = 2.0 * Math.PI / RING_SEGMENTS;
 
-        // Equatorial ring + 2 tilted temporal gyroscope rings + meridian rings
+        // Equatorial ring + 2 tilted temporal gyroscope rings
         for (int ring = 0; ring < 3; ring++) {
-            double tiltX = ring == 0 ? 0.0 : (ring == 1 ? Math.PI / 3.0 : -Math.PI / 3.0);
+            double cTilt = RING_TILT_COS[ring];
+            double sTilt = RING_TILT_SIN[ring];
             double spin = rot + ring * 1.1;
-            for (int i = 0; i < segments; i++) {
-                double a0 = 2.0 * Math.PI * i / segments + spin;
-                double a1 = 2.0 * Math.PI * (i + 1) / segments + spin;
+            double cYaw = Math.cos(spin * 0.4);
+            double sYaw = Math.sin(spin * 0.4);
 
-                Vec3 p0 = rotatePoint(r * Math.cos(a0), 0.0, r * Math.sin(a0), tiltX, spin * 0.4).add(center);
-                Vec3 p1 = rotatePoint(r * Math.cos(a1), 0.0, r * Math.sin(a1), tiltX, spin * 0.4).add(center);
-                emitLine(pose, consumer, p0, p1, rgba[0], rgba[1], rgba[2], rgba[3], 2.0f);
+            double lx0 = rad * Math.cos(spin);
+            double lz0 = rad * Math.sin(spin);
+            double ry0 = -lz0 * sTilt;
+            double rz0 = lz0 * cTilt;
+            double px = cx + lx0 * cYaw + rz0 * sYaw;
+            double py = cy + ry0;
+            double pz = cz - lx0 * sYaw + rz0 * cYaw;
+
+            for (int i = 1; i <= RING_SEGMENTS; i++) {
+                double a1 = i * step + spin;
+                double lx1 = rad * Math.cos(a1);
+                double lz1 = rad * Math.sin(a1);
+                double ry1 = -lz1 * sTilt;
+                double rz1 = lz1 * cTilt;
+                double nx = cx + lx1 * cYaw + rz1 * sYaw;
+                double ny = cy + ry1;
+                double nz = cz - lx1 * sYaw + rz1 * cYaw;
+
+                emitLine(pose, consumer, px, py, pz, nx, ny, nz, red, g, b, alpha, 2.0f);
+                px = nx;
+                py = ny;
+                pz = nz;
             }
         }
     }
 
-    private static Vec3 rotatePoint(double x, double y, double z, double rx, double ry) {
-        // Rotate X
-        double cy = Math.cos(rx), sy = Math.sin(rx);
-        double y1 = y * cy - z * sy;
-        double z1 = y * sy + z * cy;
-        // Rotate Y
-        double c2 = Math.cos(ry), s2 = Math.sin(ry);
-        double x2 = x * c2 + z1 * s2;
-        double z2 = -x * s2 + z1 * c2;
-        return new Vec3(x2, y1, z2);
-    }
-
-    private static void renderBoxShell(PoseStack.Pose pose, VertexConsumer consumer, AABB b, int[] rgba) {
+    private static void renderBoxShell(PoseStack.Pose pose, VertexConsumer consumer, AABB b, int rgba) {
         float x0 = (float) b.minX, y0 = (float) b.minY, z0 = (float) b.minZ;
         float x1 = (float) b.maxX, y1 = (float) b.maxY, z1 = (float) b.maxZ;
-        int r = rgba[0], g = rgba[1], bl = rgba[2], a = rgba[3];
+        int r = (rgba >>> 24) & 0xFF, g = (rgba >>> 16) & 0xFF, bl = (rgba >>> 8) & 0xFF, a = rgba & 0xFF;
 
         // 6 faces (both sides for inside/outside visibility)
         emitDoubleQuad(pose, consumer, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, r, g, bl, a); // North
@@ -270,50 +306,41 @@ public final class ChronoFieldWorldRenderer {
     }
 
     private static void renderBoxWireframe(
-            PoseStack.Pose pose, VertexConsumer consumer, AABB b, int[] rgba, float time, ClientFieldCache.ClientField field
+            PoseStack.Pose pose, VertexConsumer consumer, AABB b, int rgba, float time, ClientFieldCache.ClientField field
     ) {
-        drawBoxEdges(pose, consumer, b, rgba[0], rgba[1], rgba[2], rgba[3], 2.2f);
+        int r = (rgba >>> 24) & 0xFF, g = (rgba >>> 16) & 0xFF, bl = (rgba >>> 8) & 0xFF, a = rgba & 0xFF;
+        drawBoxEdges(pose, consumer, b, r, g, bl, a, 2.2f);
         // Animated horizontal scanline ring sliding up/down the box (reversed during Rewind!)
         float dir = field.mode == TimeMode.REWIND ? -1.0f : (field.mode == TimeMode.STASIS ? 0.0f : 1.0f);
         float t = field.mode == TimeMode.STASIS ? 0.5f : ((time * 0.45f * dir) % 1.0f + 1.0f) % 1.0f;
         double scanY = b.minY + (b.maxY - b.minY) * t;
-        Vec3 c0 = new Vec3(b.minX, scanY, b.minZ);
-        Vec3 c1 = new Vec3(b.maxX, scanY, b.minZ);
-        Vec3 c2 = new Vec3(b.maxX, scanY, b.maxZ);
-        Vec3 c3 = new Vec3(b.minX, scanY, b.maxZ);
-        emitLine(pose, consumer, c0, c1, rgba[0], rgba[1], rgba[2], rgba[3], 1.8f);
-        emitLine(pose, consumer, c1, c2, rgba[0], rgba[1], rgba[2], rgba[3], 1.8f);
-        emitLine(pose, consumer, c2, c3, rgba[0], rgba[1], rgba[2], rgba[3], 1.8f);
-        emitLine(pose, consumer, c3, c0, rgba[0], rgba[1], rgba[2], rgba[3], 1.8f);
+        emitLine(pose, consumer, b.minX, scanY, b.minZ, b.maxX, scanY, b.minZ, r, g, bl, a, 1.8f);
+        emitLine(pose, consumer, b.maxX, scanY, b.minZ, b.maxX, scanY, b.maxZ, r, g, bl, a, 1.8f);
+        emitLine(pose, consumer, b.maxX, scanY, b.maxZ, b.minX, scanY, b.maxZ, r, g, bl, a, 1.8f);
+        emitLine(pose, consumer, b.minX, scanY, b.maxZ, b.minX, scanY, b.minZ, r, g, bl, a, 1.8f);
     }
 
     private static void drawBoxEdges(
             PoseStack.Pose pose, VertexConsumer consumer, AABB b, int r, int g, int bl, int a, float width
     ) {
-        Vec3 p000 = new Vec3(b.minX, b.minY, b.minZ);
-        Vec3 p100 = new Vec3(b.maxX, b.minY, b.minZ);
-        Vec3 p101 = new Vec3(b.maxX, b.minY, b.maxZ);
-        Vec3 p001 = new Vec3(b.minX, b.minY, b.maxZ);
-        Vec3 p010 = new Vec3(b.minX, b.maxY, b.minZ);
-        Vec3 p110 = new Vec3(b.maxX, b.maxY, b.minZ);
-        Vec3 p111 = new Vec3(b.maxX, b.maxY, b.maxZ);
-        Vec3 p011 = new Vec3(b.minX, b.maxY, b.maxZ);
+        double x0 = b.minX, y0 = b.minY, z0 = b.minZ;
+        double x1 = b.maxX, y1 = b.maxY, z1 = b.maxZ;
 
         // Bottom
-        emitLine(pose, consumer, p000, p100, r, g, bl, a, width);
-        emitLine(pose, consumer, p100, p101, r, g, bl, a, width);
-        emitLine(pose, consumer, p101, p001, r, g, bl, a, width);
-        emitLine(pose, consumer, p001, p000, r, g, bl, a, width);
+        emitLine(pose, consumer, x0, y0, z0, x1, y0, z0, r, g, bl, a, width);
+        emitLine(pose, consumer, x1, y0, z0, x1, y0, z1, r, g, bl, a, width);
+        emitLine(pose, consumer, x1, y0, z1, x0, y0, z1, r, g, bl, a, width);
+        emitLine(pose, consumer, x0, y0, z1, x0, y0, z0, r, g, bl, a, width);
         // Top
-        emitLine(pose, consumer, p010, p110, r, g, bl, a, width);
-        emitLine(pose, consumer, p110, p111, r, g, bl, a, width);
-        emitLine(pose, consumer, p111, p011, r, g, bl, a, width);
-        emitLine(pose, consumer, p011, p010, r, g, bl, a, width);
+        emitLine(pose, consumer, x0, y1, z0, x1, y1, z0, r, g, bl, a, width);
+        emitLine(pose, consumer, x1, y1, z0, x1, y1, z1, r, g, bl, a, width);
+        emitLine(pose, consumer, x1, y1, z1, x0, y1, z1, r, g, bl, a, width);
+        emitLine(pose, consumer, x0, y1, z1, x0, y1, z0, r, g, bl, a, width);
         // Verticals
-        emitLine(pose, consumer, p000, p010, r, g, bl, a, width);
-        emitLine(pose, consumer, p100, p110, r, g, bl, a, width);
-        emitLine(pose, consumer, p101, p111, r, g, bl, a, width);
-        emitLine(pose, consumer, p001, p011, r, g, bl, a, width);
+        emitLine(pose, consumer, x0, y0, z0, x0, y1, z0, r, g, bl, a, width);
+        emitLine(pose, consumer, x1, y0, z0, x1, y1, z0, r, g, bl, a, width);
+        emitLine(pose, consumer, x1, y0, z1, x1, y1, z1, r, g, bl, a, width);
+        emitLine(pose, consumer, x0, y0, z1, x0, y1, z1, r, g, bl, a, width);
     }
 
     private static void emitDoubleQuad(
@@ -344,19 +371,21 @@ public final class ChronoFieldWorldRenderer {
 
     private static void emitLine(
             PoseStack.Pose pose, VertexConsumer consumer,
-            Vec3 a, Vec3 b, int r, int g, int bl, int alpha, float lineWidth
+            double ax, double ay, double az,
+            double bx, double by, double bz,
+            int r, int g, int bl, int alpha, float lineWidth
     ) {
-        float dx = (float) (b.x - a.x);
-        float dy = (float) (b.y - a.y);
-        float dz = (float) (b.z - a.z);
+        float dx = (float) (bx - ax);
+        float dy = (float) (by - ay);
+        float dz = (float) (bz - az);
         float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (len < 1e-5f) return;
         float nx = dx / len, ny = dy / len, nz = dz / len;
-        consumer.addVertex(pose, (float) a.x, (float) a.y, (float) a.z)
+        consumer.addVertex(pose, (float) ax, (float) ay, (float) az)
                 .setColor(r, g, bl, alpha)
                 .setNormal(pose, nx, ny, nz)
                 .setLineWidth(lineWidth);
-        consumer.addVertex(pose, (float) b.x, (float) b.y, (float) b.z)
+        consumer.addVertex(pose, (float) bx, (float) by, (float) bz)
                 .setColor(r, g, bl, alpha)
                 .setNormal(pose, nx, ny, nz)
                 .setLineWidth(lineWidth);

@@ -1,19 +1,28 @@
 package com.chronofield.mixin;
 
+import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.Hopper;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Items sucked up by hoppers are recorded like picked up ones, so that a rewind cannot copy them. */
+/**
+ * Prevents hoppers from duplicating items across Rewind or looting/swallowing items in ephemeral Loops.
+ */
 @Mixin(HopperBlockEntity.class)
 public abstract class HopperBlockEntityMixin {
     @Unique
@@ -21,10 +30,21 @@ public abstract class HopperBlockEntityMixin {
 
     @Inject(
             method = "addItem(Lnet/minecraft/world/Container;Lnet/minecraft/world/entity/item/ItemEntity;)Z",
-            at = @At("HEAD")
+            at = @At("HEAD"),
+            cancellable = true
     )
     private static void chronofield$beforeSuck(Container container, ItemEntity entity, CallbackInfoReturnable<Boolean> cir) {
-        chronofield$beforeSuck = entity.getItem().copy();
+        chronofield$beforeSuck = ItemStack.EMPTY;
+        if (!(entity.level() instanceof ServerLevel level)) return;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return;
+        if (TemporalTickScheduler.isContainerInEphemeralLoop(level, container)) {
+            cir.setReturnValue(false);
+            return;
+        }
+        if (manager.hasRecordingFields()) {
+            chronofield$beforeSuck = entity.getItem().copy();
+        }
     }
 
     @Inject(
@@ -44,5 +64,60 @@ public abstract class HopperBlockEntityMixin {
         } else {
             TemporalTickScheduler.onEntityConsumed(level, entity);
         }
+    }
+
+    @Inject(method = "tryTakeInItemFromSlot", at = @At("HEAD"), cancellable = true)
+    private static void chronofield$beforeTakeFromSlot(
+            Hopper hopper, Container source, int slot, Direction direction, CallbackInfoReturnable<Boolean> cir
+    ) {
+        ServerLevel level = TemporalTickScheduler.resolveContainerLevel(source);
+        if (level == null) level = TemporalTickScheduler.resolveContainerLevel(hopper);
+        if (level == null) return;
+        if (TemporalTickScheduler.isContainerInEphemeralLoop(level, source)
+                || TemporalTickScheduler.isContainerInEphemeralLoop(level, hopper)) {
+            cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "tryTakeInItemFromSlot", at = @At("RETURN"))
+    private static void chronofield$afterTakeFromSlot(
+            Hopper hopper, Container source, int slot, Direction direction, CallbackInfoReturnable<Boolean> cir
+    ) {
+        if (!cir.getReturnValue()) return;
+        ServerLevel level = TemporalTickScheduler.resolveContainerLevel(source);
+        if (level == null) return;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasRecordingFields()) return;
+        TemporalTickScheduler.forEachContainerPos(source, manager::forgetHistoryAt);
+    }
+
+    @Inject(method = "ejectItems", at = @At("HEAD"), cancellable = true)
+    private static void chronofield$beforeEjectItems(
+            Level level, BlockPos pos, HopperBlockEntity hopper, CallbackInfoReturnable<Boolean> cir
+    ) {
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasAnyFields()) return;
+        if (manager.isInEphemeralLoopAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
+            cir.setReturnValue(false);
+            return;
+        }
+        BlockState state = hopper.getBlockState();
+        if (state.hasProperty(HopperBlock.FACING)) {
+            BlockPos target = pos.relative(state.getValue(HopperBlock.FACING));
+            if (manager.isInEphemeralLoopAt(target.getX() + 0.5, target.getY() + 0.5, target.getZ() + 0.5)) {
+                cir.setReturnValue(false);
+            }
+        }
+    }
+
+    @Inject(method = "ejectItems", at = @At("RETURN"))
+    private static void chronofield$afterEjectItems(
+            Level level, BlockPos pos, HopperBlockEntity hopper, CallbackInfoReturnable<Boolean> cir
+    ) {
+        if (!cir.getReturnValue() || !(level instanceof ServerLevel serverLevel)) return;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasRecordingFields()) return;
+        manager.forgetHistoryAt(pos);
     }
 }

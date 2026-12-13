@@ -316,5 +316,44 @@ class ChronoFieldCoreTest {
         assertEquals(300, ChronoFieldCommand.parseDurationTicks("15s"));
         assertEquals(10, ChronoFieldCommand.parseDurationTicks("0.5s"));
         assertEquals(40, ChronoFieldCommand.parseDurationTicks("40"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("0s"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("-5s"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("NaNs"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("Infinitys"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("-10t"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("0"));
+    }
+
+    @Test
+    void starvedDilationFieldStillComputesPositiveFluxCost() {
+        ChronoField slow = ChronoField.createSphere("starved_slow", 1, new Vec3(0, 64, 0), 6.0, TimeMode.DILATION, 0.25);
+        slow.setCreativeMode(false);
+        slow.setStarvedOfFlux(true);
+        slow.advanceTickAccumulator();
+        assertEquals(1.0, slow.getEffectiveTimeScale(), 1e-6);
+        assertTrue(slow.computeFluxCostPerTick() > 0.0, "Starved slow dilation field must keep positive flux cost");
+
+        ChronoField fast = ChronoField.createSphere("starved_fast", 2, new Vec3(0, 64, 0), 6.0, TimeMode.DILATION, 4.0);
+        fast.setCreativeMode(false);
+        fast.setStarvedOfFlux(true);
+        fast.advanceTickAccumulator();
+        assertEquals(1.0, fast.getEffectiveTimeScale(), 1e-6);
+        assertTrue(fast.computeFluxCostPerTick() > 0.0, "Starved accelerated dilation field must keep positive flux cost");
+    }
+
+    @Test
+    void malformedNbtGeometrySanitizesSafely() {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("Id", "corrupt");
+        tag.putString("Shape", "sphere");
+        tag.putDouble("Cx", Double.NaN);
+        tag.putDouble("Cy", Double.POSITIVE_INFINITY);
+        tag.putDouble("Cz", Double.NEGATIVE_INFINITY);
+        tag.putDouble("Radius", Double.NaN);
+        ChronoField loaded = ChronoField.loadFromTag(tag);
+        assertTrue(Double.isFinite(loaded.getCenter().x));
+        assertTrue(Double.isFinite(loaded.getCenter().y));
+        assertTrue(Double.isFinite(loaded.getCenter().z));
+        assertTrue(Double.isFinite(loaded.getRadius()) && loaded.getRadius() >= 1.0);
     }
 }

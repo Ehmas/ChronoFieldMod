@@ -1,38 +1,42 @@
 package com.chronofield.core;
 
-import org.jetbrains.annotations.Nullable;
-import java.util.function.Consumer;
-import java.util.UUID;
-import com.chronofield.causality.ItemMerge;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.causality.ItemMerge;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.WorkerAction;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.level.block.Blocks;
+import com.chronofield.mixin.CompoundContainerAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.CompoundContainer;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.SteppedInterpolationTracker;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Central Temporal Tick Engine called by Mixin injection points:
@@ -72,10 +76,10 @@ public final class TemporalTickScheduler {
      */
     public static int evaluateEntityTick(ServerLevel level, Entity entity) {
         if (IN_EXTRA_ENTITY_TICK.get()) return 1;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyActiveEffect()) return 1;
         if (entity instanceof EchoPhantomEntity) return 1;
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return 1;
-
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
 
         // Single-entity local stasis from Phase Caliper
         if (manager.isEntityInLocalStasis(entity.getUUID())) {
@@ -113,27 +117,48 @@ public final class TemporalTickScheduler {
         return resolved.ticksToRun();
     }
 
+    public static boolean hasOperationalStasis(ServerLevel level) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        return manager != null && manager.hasOperationalStasis();
+    }
+
     /**
      * After a tick: if the entity flew past the edge of a Stasis field, freezes it on that edge.
      *
      * @return true if it is now frozen
      */
     public static boolean freezeAtStasisEdge(ServerLevel level, Entity entity, StasisEdge.Flight flight) {
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasOperationalStasis()) return false;
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
-        boolean stopped = StasisEdge.stop(entity, flight, (e, from, move) -> {
+
+        Vec3 stopPos = StasisEdge.stopPosition(entity, flight, (e, from, move) -> {
+            double toX = from.x + move.x;
+            double toY = from.y + move.y;
+            double toZ = from.z + move.z;
+            double minX = Math.min(from.x, toX), maxX = Math.max(from.x, toX);
+            double minY = Math.min(from.y, toY), maxY = Math.max(from.y, toY);
+            double minZ = Math.min(from.z, toZ), maxZ = Math.max(from.z, toZ);
             double first = 1.0;
             for (ChronoField field : manager.getAllFields()) {
-                if (!field.isOperational() || field.getMode() != TimeMode.STASIS || !field.affectsEntity(e)) continue;
+                if (!field.isOperational() || field.getMode() != TimeMode.STASIS) continue;
+                AABB box = field.getBoundingBox();
+                if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
+                    continue;
+                }
+                if (!field.affectsEntity(e)) continue;
                 first = Math.min(first, StasisEdge.stopFraction(
-                        field.getShape(), field.getCenter(), field.getRadius(), field.getBoundingBox(), from, move));
+                        field.getShape(), field.getCenter(), field.getRadius(), box, from, move));
             }
             return first;
         });
-        if (!stopped) return false;
+        if (stopPos == null) return false;
+
         ChronoFieldManager.ResolvedFieldState there = manager.resolveAt(
-                entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
+                stopPos.x, stopPos.y + entity.getBbHeight() * 0.5, stopPos.z, entity);
         if (there.effectiveScale() != 0.0 || there.effectiveMode() == TimeMode.REWIND) return false;
+
+        entity.setPos(stopPos);
         entity.setDeltaMovement(flight.velocity());
         manager.getPhaseShiftPhysics().updateBoundaryState(entity, 0.0, true);
         return true;
@@ -180,9 +205,10 @@ public final class TemporalTickScheduler {
      */
     public static int evaluateScheduledBlockTick(ServerLevel level, BlockPos pos, Block block) {
         if (IN_EXTRA_BLOCK_TICK.get()) return 1;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
         if (block.defaultBlockState().is(ChronoFieldTags.IMMUNE_BLOCKS)) return 1;
 
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
         if (resolved.primaryField() == null) return 1;
 
@@ -223,8 +249,9 @@ public final class TemporalTickScheduler {
      */
     public static int evaluateScheduledFluidTick(ServerLevel level, BlockPos pos, Fluid fluid) {
         if (IN_EXTRA_FLUID_TICK.get()) return 1;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
 
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
         if (resolved.primaryField() == null) return 1;
 
@@ -263,8 +290,9 @@ public final class TemporalTickScheduler {
      * Returns true if random ticks at this BlockPos should execute, and how many times.
      */
     public static int evaluateRandomTick(ServerLevel level, BlockPos pos, BlockState state) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
         if (state.is(ChronoFieldTags.IMMUNE_BLOCKS)) return 1;
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
         if (resolved.primaryField() == null) return 1;
         if (resolved.primaryField().isOverBudgetRightNow() && resolved.ticksToRun() > 1) {
@@ -277,7 +305,8 @@ public final class TemporalTickScheduler {
      * Fast O(1) check if a chunk has any fields before inspecting random ticks inside tickChunk.
      */
     public static boolean chunkHasFields(ServerLevel level, LevelChunk chunk) {
-        return ChronoFieldManager.get(level).getSpatialIndex().hasFieldsInChunk(chunk.getPos().x(), chunk.getPos().z());
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        return manager != null && manager.getSpatialIndex().hasFieldsInChunk(chunk.getPos().x(), chunk.getPos().z());
     }
 
     /**
@@ -291,21 +320,19 @@ public final class TemporalTickScheduler {
                 ticker.tick();
                 return;
             }
-            BlockPos pos = ticker.getPos();
-            BlockEntity clientBe = level.getBlockEntity(pos);
-            if (clientBe instanceof ChronoAnchorBlockEntity || clientBe instanceof TemporalCapacitorBlockEntity) {
-                ticker.tick();
-                return;
-            }
-            int clientTicks = evaluator.evaluate(level, pos);
+            int clientTicks = evaluator.evaluate(level, ticker.getPos());
             for (int i = 0; i < clientTicks; i++) {
                 if (ticker.isRemoved()) break;
                 ticker.tick();
             }
             return;
         }
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasAnyFields()) {
+            ticker.tick();
+            return;
+        }
         BlockPos pos = ticker.getPos();
-        ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
         List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
         if (candidates == null || candidates.isEmpty()) {
             // O(1) fast path: no fields in this chunk!
@@ -357,24 +384,30 @@ public final class TemporalTickScheduler {
             BlockState newState,
             CompoundTag oldBeNbt
     ) {
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null) return;
         List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
         if (candidates == null || candidates.isEmpty()) return;
 
         CompoundTag newBeNbt = null;
-        BlockEntity newBe = level.getBlockEntity(pos);
-        if (newBe != null) {
-            try {
-                TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
-                newBe.saveWithFullMetadata(out);
-                newBeNbt = out.buildResult();
-            } catch (Exception ignored) {
-            }
-        }
+        boolean serializedNewBe = false;
 
         for (int i = 0; i < candidates.size(); i++) {
             ChronoField field = candidates.get(i);
             if (!field.isOperational() || field.isTemporary() || !field.affectsBlocks() || !field.contains(pos)) continue;
+
+            if (!serializedNewBe) {
+                serializedNewBe = true;
+                BlockEntity newBe = level.getBlockEntity(pos);
+                if (newBe != null) {
+                    try {
+                        TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+                        newBe.saveWithFullMetadata(out);
+                        newBeNbt = out.buildResult();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
 
             if (field.getMode() != TimeMode.REWIND && !field.getLoopRecorder().isApplyingReset()) {
                 field.getCausalityRecorder().recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt);
@@ -421,17 +454,99 @@ public final class TemporalTickScheduler {
     }
 
     public static void onItemEntitiesMerged(ServerLevel level, ItemEntity into, ItemEntity from, ItemMerge merge) {
-        forFieldsWithHistoryOf(level, into, field -> field.getCausalityRecorder().recordItemMerge(merge));
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasRecordingFields()) return;
+        UUID intoId = into.getUUID();
+        UUID fromId = from.getUUID();
+        for (ChronoField field : manager.getAllFields()) {
+            if (field.isTemporary()) continue;
+            var recorder = field.getCausalityRecorder();
+            if (recorder.tracks(intoId) || recorder.tracks(fromId)
+                    || field.contains(into.getX(), into.getY(), into.getZ())
+                    || field.contains(from.getX(), from.getY(), from.getZ())) {
+                recorder.recordItemMerge(merge);
+            }
+        }
     }
 
     /** Fields whose history holds the entity, plus those it is in right now. */
     private static void forFieldsWithHistoryOf(ServerLevel level, Entity entity, Consumer<ChronoField> action) {
-        for (ChronoField field : ChronoFieldManager.get(level).getAllFields()) {
-            if (!field.isTemporary() && (field.getCausalityRecorder().tracks(entity.getUUID())
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasRecordingFields()) return;
+        UUID entityId = entity.getUUID();
+        for (ChronoField field : manager.getAllFields()) {
+            if (!field.isTemporary() && (field.getCausalityRecorder().tracks(entityId)
                     || field.contains(entity.getX(), entity.getY(), entity.getZ()))) {
                 action.accept(field);
             }
         }
+    }
+
+    /** Resolves the world BlockPos for a container slot (including each half of a double chest). */
+    @Nullable
+    public static BlockPos resolveContainerSlotPos(Container container, int containerSlot) {
+        if (container instanceof BlockEntity be) {
+            return be.getBlockPos();
+        }
+        if (container instanceof CompoundContainer compound) {
+            CompoundContainerAccessor acc = (CompoundContainerAccessor) compound;
+            Container first = acc.chronofield$getContainer1();
+            Container target = containerSlot < first.getContainerSize() ? first : acc.chronofield$getContainer2();
+            return resolveContainerSlotPos(target, containerSlot < first.getContainerSize() ? containerSlot : containerSlot - first.getContainerSize());
+        }
+        if (container instanceof Entity entity) {
+            return entity.blockPosition();
+        }
+        return null;
+    }
+
+    /** Visits every world BlockPos backing a container (both halves for a double chest). */
+    public static void forEachContainerPos(Container container, Consumer<BlockPos> action) {
+        if (container instanceof BlockEntity be) {
+            action.accept(be.getBlockPos());
+        } else if (container instanceof CompoundContainer compound) {
+            CompoundContainerAccessor acc = (CompoundContainerAccessor) compound;
+            forEachContainerPos(acc.chronofield$getContainer1(), action);
+            forEachContainerPos(acc.chronofield$getContainer2(), action);
+        } else if (container instanceof Entity entity) {
+            action.accept(entity.blockPosition());
+        }
+    }
+
+    /** Resolves the ServerLevel owning a container, if any. */
+    @Nullable
+    public static ServerLevel resolveContainerLevel(Container container) {
+        if (container instanceof BlockEntity be && be.getLevel() instanceof ServerLevel sl) {
+            return sl;
+        }
+        if (container instanceof CompoundContainer compound) {
+            CompoundContainerAccessor acc = (CompoundContainerAccessor) compound;
+            ServerLevel sl = resolveContainerLevel(acc.chronofield$getContainer1());
+            return sl != null ? sl : resolveContainerLevel(acc.chronofield$getContainer2());
+        }
+        if (container instanceof Entity entity && entity.level() instanceof ServerLevel sl) {
+            return sl;
+        }
+        return null;
+    }
+
+    /** Whether any block backing this container lies inside an active ephemeral Loop. */
+    public static boolean isContainerInEphemeralLoop(ServerLevel level, Container container) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return false;
+        if (container instanceof BlockEntity be) {
+            BlockPos p = be.getBlockPos();
+            return manager.isInEphemeralLoopAt(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5);
+        }
+        if (container instanceof CompoundContainer compound) {
+            CompoundContainerAccessor acc = (CompoundContainerAccessor) compound;
+            return isContainerInEphemeralLoop(level, acc.chronofield$getContainer1())
+                    || isContainerInEphemeralLoop(level, acc.chronofield$getContainer2());
+        }
+        if (container instanceof Entity entity) {
+            return manager.isInEphemeralLoopAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ());
+        }
+        return false;
     }
 
     public static void onContainerItemExtracted(ServerLevel level, ServerPlayer player, BlockPos containerPos, ItemStack extracted) {

@@ -19,7 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class SoundEngineMixin {
     @Inject(method = "calculatePitch", at = @At("RETURN"), cancellable = true)
     private void chronofield$scaleSoundPitch(SoundInstance sound, CallbackInfoReturnable<Float> cir) {
-        if (chronofield$isNonPositional(sound)) return;
+        if (!ClientFieldCache.hasAnyFields() || chronofield$isNonPositional(sound)) return;
         float mult = ClientFieldCache.computeAudioPitchMultiplier(sound.getX(), sound.getY(), sound.getZ());
         if (Math.abs(mult - 1.0f) > 0.01f) {
             float adjusted = Math.clamp(cir.getReturnValue() * mult, 0.25f, 2.0f);
@@ -33,7 +33,7 @@ public abstract class SoundEngineMixin {
             cancellable = true
     )
     private void chronofield$scaleSoundVolume(SoundInstance sound, CallbackInfoReturnable<Float> cir) {
-        if (chronofield$isNonPositional(sound)) return;
+        if (!ClientFieldCache.hasAnyFields() || chronofield$isNonPositional(sound)) return;
         float mult = ClientFieldCache.computeAudioVolumeMultiplier(sound.getX(), sound.getY(), sound.getZ());
         if (Math.abs(mult - 1.0f) > 0.01f) {
             cir.setReturnValue(Math.clamp(cir.getReturnValue() * mult, 0.0f, 1.0f));

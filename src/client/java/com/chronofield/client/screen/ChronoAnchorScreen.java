@@ -1,6 +1,7 @@
 package com.chronofield.client.screen;
 
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
@@ -235,7 +236,8 @@ public class ChronoAnchorScreen extends Screen {
         addRenderableWidget(Button.builder(
                 Component.literal("+"),
                 b -> {
-                    int maxR = creativeMode ? 64 : 16;
+                    ChronoFieldConfig cfg = ChronoFieldConfig.get();
+                    int maxR = creativeMode ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
                     radius = Math.min(maxR, radius + 1.0);
                     init();
                 }).bounds(colR + 128, row, 26, btnH).build());
@@ -554,6 +556,14 @@ public class ChronoAnchorScreen extends Screen {
         graphics.centeredText(this.font, subtitle, cx, top + 17, 0xFF94A3B8);
 
         super.extractRenderState(graphics);
+    }
+
+    @Override
+    public void removed() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        super.removed();
     }
 
     @Override

@@ -48,26 +48,61 @@ public class ChronoFieldConfig {
     // Phase Caliper single-entity local stasis
     public int caliperEntityStasisTicks = 100; // 5 seconds
 
+    private transient OverlapRule cachedOverlapRule = OverlapRule.PRIORITY_MULTIPLICATIVE;
+    private transient CausalityMode cachedCausalityMode = CausalityMode.SOFT;
+
     public static ChronoFieldConfig get() {
         return INSTANCE;
     }
 
     public OverlapRule getOverlapRule() {
-        return OverlapRule.byName(overlapRule);
+        return cachedOverlapRule;
     }
 
     public void setOverlapRule(OverlapRule rule) {
-        this.overlapRule = rule.getSerializedName();
+        this.cachedOverlapRule = rule != null ? rule : OverlapRule.PRIORITY_MULTIPLICATIVE;
+        this.overlapRule = this.cachedOverlapRule.getSerializedName();
         save();
     }
 
     public CausalityMode getCausalityMode() {
-        return CausalityMode.byName(causalityMode);
+        return cachedCausalityMode;
     }
 
     public void setCausalityMode(CausalityMode mode) {
-        this.causalityMode = mode.getSerializedName();
+        this.cachedCausalityMode = mode != null ? mode : CausalityMode.SOFT;
+        this.causalityMode = this.cachedCausalityMode.getSerializedName();
         save();
+    }
+
+    private void sanitize() {
+        cachedOverlapRule = OverlapRule.byName(overlapRule);
+        overlapRule = cachedOverlapRule.getSerializedName();
+        cachedCausalityMode = CausalityMode.byName(causalityMode);
+        causalityMode = cachedCausalityMode.getSerializedName();
+
+        maxRingBufferTicks = Math.clamp(maxRingBufferTicks, 20, 3600);
+        maxRingBufferBytes = Math.clamp(maxRingBufferBytes, 65536, 32 * 1024 * 1024);
+        maxMsPerTickPerField = Double.isFinite(maxMsPerTickPerField) ? Math.clamp(maxMsPerTickPerField, 0.25, 50.0) : 4.0;
+        maxAcceleratedVolumeBlocks = Math.max(64, maxAcceleratedVolumeBlocks);
+        minTimeScale = Double.isFinite(minTimeScale) ? Math.clamp(minTimeScale, 0.01, 1.0) : 0.05;
+        maxTimeScale = Double.isFinite(maxTimeScale) ? Math.clamp(maxTimeScale, Math.max(1.0, minTimeScale), 4.0) : 4.0;
+        maxSurvivalRadius = Math.clamp(maxSurvivalRadius, 2, 128);
+        maxCreativeRadius = Math.clamp(maxCreativeRadius, maxSurvivalRadius, 256);
+
+        fluxCostPerTickDilation = sanitizeNonNeg(fluxCostPerTickDilation, 1.0);
+        fluxCostPerTickStasis = sanitizeNonNeg(fluxCostPerTickStasis, 3.5);
+        fluxCostPerTickRewind = sanitizeNonNeg(fluxCostPerTickRewind, 8.0);
+        fluxCostPerTickLoop = sanitizeNonNeg(fluxCostPerTickLoop, 4.0);
+        capacitorMaxFlux = Double.isFinite(capacitorMaxFlux) ? Math.max(100.0, capacitorMaxFlux) : 20000.0;
+        capacitorPassiveChargePerTick = sanitizeNonNeg(capacitorPassiveChargePerTick, 2.0);
+        capacitorRedstoneBonusPerPower = sanitizeNonNeg(capacitorRedstoneBonusPerPower, 0.5);
+        capacitorFluxPerXpPoint = Double.isFinite(capacitorFluxPerXpPoint) && capacitorFluxPerXpPoint > 0.0 ? capacitorFluxPerXpPoint : 25.0;
+        caliperEntityStasisTicks = Math.clamp(caliperEntityStasisTicks, 1, 1200);
+    }
+
+    private static double sanitizeNonNeg(double value, double fallback) {
+        return Double.isFinite(value) && value >= 0.0 ? value : fallback;
     }
 
     public static void load() {
@@ -82,6 +117,7 @@ public class ChronoFieldConfig {
                 ChronoFieldMod.LOGGER.warn("Failed to read chronofield.json config, using defaults", e);
             }
         }
+        INSTANCE.sanitize();
         save();
     }
 

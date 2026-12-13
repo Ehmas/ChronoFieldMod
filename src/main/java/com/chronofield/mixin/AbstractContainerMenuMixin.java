@@ -1,12 +1,13 @@
 package com.chronofield.mixin;
 
-import net.minecraft.world.CompoundContainer;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.CompoundContainer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -45,25 +46,28 @@ public abstract class AbstractContainerMenuMixin {
 
         Slot slot = this.slots.get(slotIndex);
         // Only storage that exists in the world matters: crafting grids, results, anvil inputs etc. do not
-        if (!(slot.container instanceof BlockEntity || slot.container instanceof CompoundContainer)) {
+        if (!(slot.container instanceof BlockEntity || slot.container instanceof CompoundContainer || slot.container instanceof Entity)) {
+            return;
+        }
+
+        ServerLevel serverLevel = serverPlayer.level();
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasAnyFields()) return;
+
+        if (TemporalTickScheduler.isContainerInEphemeralLoop(serverLevel, slot.container)) {
+            // Ephemeral Loop anti-dupe: block real item extraction/insertion with virtual chests during Loop playback
+            serverPlayer.containerMenu.sendAllDataToRemote();
+            ci.cancel();
             return;
         }
 
         ItemStack stack = slot.getItem();
         if (stack.isEmpty()) return;
 
-        BlockPos containerPos = (slot.container instanceof BlockEntity be)
-                ? be.getBlockPos()
-                : serverPlayer.blockPosition();
-
-        ServerLevel serverLevel = serverPlayer.level();
-        if (ChronoFieldManager.get(serverLevel).isInEphemeralLoopAt(
-                containerPos.getX() + 0.5, containerPos.getY() + 0.5, containerPos.getZ() + 0.5)) {
-            // Ephemeral Loop anti-dupe: block real item extraction from chests during Loop playback
-            ci.cancel();
-            return;
+        BlockPos containerPos = TemporalTickScheduler.resolveContainerSlotPos(slot.container, slot.getContainerSlot());
+        if (containerPos == null) {
+            containerPos = serverPlayer.blockPosition();
         }
-
         CHRONOFIELD$PENDING_EXTRACTION.set(new PendingExtraction(slot, containerPos.immutable(), stack.copy()));
     }
 

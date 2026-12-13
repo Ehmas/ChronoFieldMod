@@ -214,6 +214,9 @@ public final class LoopRecorder {
         tag.put("WorkerLayers", layers);
     }
 
+    private static final int MAX_PLAYERS_PER_LAYER = 16;
+    private static final int MAX_ACTIONS_PER_LAYER = 4096;
+
     public void loadWorkers(CompoundTag tag) {
         if (!workerMode) return;
         ListTag layers = tag.getListOrEmpty("WorkerLayers");
@@ -221,17 +224,21 @@ public final class LoopRecorder {
             CompoundTag saved = layers.getCompoundOrEmpty(i);
             EchoLayer layer = new EchoLayer(i + 1, durationTicks);
             ListTag players = saved.getListOrEmpty("Players");
-            for (int p = 0; p < players.size(); p++) {
+            for (int p = 0; p < players.size() && p < MAX_PLAYERS_PER_LAYER; p++) {
                 CompoundTag player = players.getCompoundOrEmpty(p);
                 UUID id = UUID.fromString(player.getStringOr("Id", ""));
                 layer.playerNames.put(id, player.getStringOr("Name", "Echo"));
                 layer.playerTracks.put(id, WorkerRecordingCodec.decodeFrames(player.getLongArray("Frames").orElse(new long[0])));
             }
             ListTag actions = saved.getListOrEmpty("Actions");
-            for (int a = 0; a < actions.size(); a++) {
+            int loadedActions = 0;
+            for (int a = 0; a < actions.size() && loadedActions < MAX_ACTIONS_PER_LAYER; a++) {
                 CompoundTag action = actions.getCompoundOrEmpty(a);
-                layer.workTimeline.computeIfAbsent(action.getIntOr("Tick", 0), k -> new ArrayList<>(1))
+                int tick = action.getIntOr("Tick", -1);
+                if (tick < 0 || tick >= durationTicks) continue;
+                layer.workTimeline.computeIfAbsent(tick, k -> new ArrayList<>(1))
                         .add(WorkerRecordingCodec.decodeAction(action));
+                loadedActions++;
             }
             recordedLayers.add(layer);
         }
@@ -669,6 +676,11 @@ public final class LoopRecorder {
                 }
             }
         }
+    }
+
+    /** Despawns active echo phantoms while paused without clearing the running worker state. */
+    public void pauseEchoes(ServerLevel level) {
+        cleanupAllEchoes(level);
     }
 
     private void cleanupAllEchoes(ServerLevel level) {

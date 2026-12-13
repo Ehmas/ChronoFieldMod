@@ -53,23 +53,20 @@ public abstract class LevelMixin {
             method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
             at = @At("HEAD")
     )
-    private void chronofield$captureForPocketWatch(BlockPos pos, BlockState newState, int flags, int recursionLeft, CallbackInfoReturnable<Boolean> cir) {
-        if ((Object) this instanceof ServerLevel serverLevel) {
-            BlockActionCapture.onSetBlock(serverLevel, pos);
-        }
-    }
-
-    @Inject(
-            method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
-            at = @At("HEAD")
-    )
     private void chronofield$onSetBlockHead(BlockPos pos, BlockState newState, int flags, int recursionLeft, CallbackInfoReturnable<Boolean> cir) {
         if (!((Object) this instanceof ServerLevel serverLevel)) return;
+
+        BlockActionCapture.onSetBlock(serverLevel, pos);
 
         Deque<PendingMutation> stack = CHRONOFIELD$MUTATION_STACK.get();
 
         // O(1) fast path: skip completely if no recording ChronoFields exist at this block!
-        List<ChronoField> candidates = ChronoFieldManager.get(serverLevel).getSpatialIndex().getFieldsAtChunkOf(pos);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasRecordingFields()) {
+            stack.push(CHRONOFIELD$NONE);
+            return;
+        }
+        List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
         if (candidates == null || candidates.isEmpty()) {
             stack.push(CHRONOFIELD$NONE);
             return;
@@ -79,9 +76,9 @@ public abstract class LevelMixin {
         for (int i = 0; i < candidates.size(); i++) {
             ChronoField f = candidates.get(i);
             if (!f.isOperational() || f.isTemporary() || !f.affectsBlocks() || !f.contains(pos)) continue;
-            if ((f.getMode() != com.chronofield.core.TimeMode.REWIND && !f.getCausalityRecorder().isApplyingRewind()
-                    && !f.getLoopRecorder().isApplyingReset())
-                    || (f.getMode() == com.chronofield.core.TimeMode.LOOP && !f.getLoopRecorder().isApplyingReset())) {
+            if (f.getMode() != com.chronofield.core.TimeMode.REWIND
+                    && !f.getCausalityRecorder().isApplyingRewind()
+                    && !f.getLoopRecorder().isApplyingReset()) {
                 needsRecord = true;
                 break;
             }

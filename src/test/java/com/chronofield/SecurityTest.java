@@ -30,5 +30,9 @@ class SecurityTest {
         assertTrue(limiter.allow(UUID.randomUUID(), 119));
         assertTrue(limiter.allow(player, 120));
         assertTrue(limiter.allow(player, 5), "a restarted server counts from zero again");
+        for (int i = 0; i < 2; i++) assertTrue(limiter.allow(player, 5));
+        assertFalse(limiter.allow(player, 5));
+        limiter.forget(player);
+        assertTrue(limiter.allow(player, 5), "forgetting a disconnected player resets their window");
     }
 }

@@ -250,10 +250,13 @@ public final class ChronoFieldCommand {
             scale = 1.0;
         }
 
-        AABB box = new AABB(
-                Math.min(from.x, to.x), Math.min(from.y, to.y), Math.min(from.z, to.z),
-                Math.max(from.x, to.x), Math.max(from.y, to.y), Math.max(from.z, to.z)
-        );
+        double minX = Math.min(from.x, to.x), maxX = Math.max(from.x, to.x);
+        double minY = Math.min(from.y, to.y), maxY = Math.max(from.y, to.y);
+        double minZ = Math.min(from.z, to.z), maxZ = Math.max(from.z, to.z);
+        if (maxX == minX) maxX += 1.0;
+        if (maxY == minY) maxY += 1.0;
+        if (maxZ == minZ) maxZ += 1.0;
+        AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = manager.createBoxField(id, box, mode, scale, true);
         if (ctx.getSource().getPlayer() != null) {
@@ -554,15 +557,24 @@ public final class ChronoFieldCommand {
     }
 
     public static int parseDurationTicks(String raw) throws CommandSyntaxException {
-        String s = raw.trim().toLowerCase();
+        String s = raw.trim().toLowerCase(Locale.ROOT);
         try {
+            int ticks;
             if (s.endsWith("t")) {
-                return Math.max(1, Integer.parseInt(s.substring(0, s.length() - 1)));
+                ticks = Integer.parseInt(s.substring(0, s.length() - 1));
             } else if (s.endsWith("s")) {
-                return Math.max(1, (int) Math.round(Double.parseDouble(s.substring(0, s.length() - 1)) * 20.0));
+                double seconds = Double.parseDouble(s.substring(0, s.length() - 1));
+                if (!Double.isFinite(seconds) || seconds <= 0.0 || seconds > 36000.0) {
+                    throw ERR_INVALID_DURATION.create();
+                }
+                ticks = Math.max(1, (int) Math.round(seconds * 20.0));
             } else {
-                return Math.max(1, Integer.parseInt(s));
+                ticks = Integer.parseInt(s);
             }
+            if (ticks <= 0) {
+                throw ERR_INVALID_DURATION.create();
+            }
+            return ticks;
         } catch (NumberFormatException e) {
             throw ERR_INVALID_DURATION.create();
         }

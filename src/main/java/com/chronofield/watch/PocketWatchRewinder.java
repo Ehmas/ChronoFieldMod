@@ -49,8 +49,10 @@ public final class PocketWatchRewinder {
         void reset() {
             timeline.clear();
             actions.clear();
+            drops.clear();
             rewindLength = 0;
             rewound = 0;
+            savingFromDeath = false;
         }
     }
 
@@ -200,6 +202,8 @@ public final class PocketWatchRewinder {
             // The rewound samples never happened; what came before them is still good history
             timeline.truncate(history.rewound);
             if (history.savingFromDeath) history.graceTicks = GRACE_TICKS;
+            history.drops.clear();
+            history.savingFromDeath = false;
             history.rewindLength = 0;
             history.rewound = 0;
         }

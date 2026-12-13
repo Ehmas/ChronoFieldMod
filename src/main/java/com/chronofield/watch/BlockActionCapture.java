@@ -23,6 +23,12 @@ public final class BlockActionCapture {
 
     private BlockActionCapture() {}
 
+    public static void clear() {
+        current = null;
+        actor = null;
+        depth = 0;
+    }
+
     public static void begin(ServerPlayer player, ItemStack refund) {
         if (depth++ > 0) return; // nested call: part of the outer action
         long sequence = PocketWatchRewinder.nextSequence(player);
@@ -55,11 +61,15 @@ public final class BlockActionCapture {
             action.drops.put(item.getUUID(), item.getItem().copy());
         } else if (entity instanceof ExperienceOrb orb) {
             action.experience.put(orb.getUUID(), orb.getValue());
+        } else {
+            // Ignited TNT, falling blocks, silverfish, etc. cannot be cleanly un-spawned by Pocket Watch
+            action.unsafe = true;
         }
     }
 
     /** Returns false for actions that changed nothing or that cannot be reversed safely. */
     private static boolean finish(BlockAction action) {
+        if (action.unsafe) return false;
         ChronoFieldManager manager = ChronoFieldManager.get(action.level);
         var iterator = action.before.entrySet().iterator();
         while (iterator.hasNext()) {

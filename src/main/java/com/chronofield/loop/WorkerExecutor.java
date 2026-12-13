@@ -101,7 +101,8 @@ public final class WorkerExecutor {
         BlockPos pos = action.pos();
         BlockState current = level.getBlockState(pos);
         Block block = current.getBlock();
-        if (block != action.before().getBlock() || !isWorkable(current) || current.getDestroySpeed(level, pos) < 0) {
+        float destroySpeed = current.getDestroySpeed(level, pos);
+        if (block != action.before().getBlock() || !isWorkable(current) || destroySpeed < 0) {
             return Outcome.FINE;
         }
         // Only harvest crops that have regrown
@@ -127,7 +128,7 @@ public final class WorkerExecutor {
         for (ItemStack drop : drops) {
             deposit(level, depot, pos, drop);
         }
-        if (tool.isDamageableItem() && action.before().getDestroySpeed(level, pos) > 0) {
+        if (tool.isDamageableItem() && destroySpeed > 0) {
             tool.hurtAndBreak(1, level, null, broken -> {});
         }
         depot.setChanged();
@@ -170,7 +171,9 @@ public final class WorkerExecutor {
     /** The recorded tool if the depot holds one, else any suitable tool when the block demands it, else bare hands. */
     private static ItemStack findTool(Container depot, BlockState state, Item recorded) {
         ItemStack same = find(depot, recorded);
-        if (!same.isEmpty()) return same;
+        if (!same.isEmpty() && (!state.requiresCorrectToolForDrops() || same.isCorrectToolForDrops(state))) {
+            return same;
+        }
         if (state.requiresCorrectToolForDrops()) {
             for (int i = 0; i < depot.getContainerSize(); i++) {
                 ItemStack stack = depot.getItem(i);
@@ -194,8 +197,8 @@ public final class WorkerExecutor {
         BlockPos pos = action.pos();
         BlockState current = level.getBlockState(pos);
         BlockState state = action.after();
-        // An edited save could otherwise turn dirt from the chest into any block at all
-        if (!isWorkable(state) || state.getBlock().asItem() != action.item()
+        // An edited save could otherwise turn dirt (or empty chest slots via AIR) into any block at all
+        if (action.item() == Items.AIR || !isWorkable(state) || state.getBlock().asItem() != action.item()
                 || !level.getWorldBorder().isWithinBounds(pos)) {
             return Outcome.FINE;
         }
@@ -215,7 +218,7 @@ public final class WorkerExecutor {
 
         for (int i = 0; i < depot.getContainerSize(); i++) {
             ItemStack stack = depot.getItem(i);
-            if (!stack.is(action.item())) continue;
+            if (stack.isEmpty() || !stack.is(action.item())) continue;
             if (!level.setBlock(pos, state, Block.UPDATE_ALL)) return Outcome.FINE;
             depot.removeItem(i, 1);
             playPlaceSound(level, pos, state);
@@ -230,7 +233,9 @@ public final class WorkerExecutor {
     private static Outcome attack(ServerLevel level, ChronoField field, @Nullable Container depot, WorkerAction action) {
         Vec3 origin = action.origin();
         EntityType<?> victim = action.victim();
-        if (origin == null || victim == null) return Outcome.FINE;
+        if (origin == null || victim == null || !Float.isFinite(action.damage()) || action.damage() <= 0.0f) {
+            return Outcome.FINE;
+        }
 
         boolean monster = victim.getCategory() == MobCategory.MONSTER;
         Vec3 aim = Vec3.atCenterOf(action.pos());
@@ -270,17 +275,17 @@ public final class WorkerExecutor {
     /** A player cannot hit through walls, so neither can their echo. */
     private static boolean inSight(ServerLevel level, Vec3 origin, LivingEntity target) {
         Vec3 eye = origin.add(0.0, 1.62, 0.0);
-        for (Vec3 point : new Vec3[]{target.getEyePosition(), target.getBoundingBox().getCenter()}) {
-            if (level.clip(new ClipContext(eye, point, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
-                    CollisionContext.empty())).getType() == HitResult.Type.MISS) {
-                return true;
-            }
-        }
-        return false;
+        return hasClearLine(level, eye, target.getEyePosition())
+                || hasClearLine(level, eye, target.getBoundingBox().getCenter());
+    }
+
+    private static boolean hasClearLine(ServerLevel level, Vec3 from, Vec3 to) {
+        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                CollisionContext.empty())).getType() == HitResult.Type.MISS;
     }
 
     /** Players, named creatures, armour stands and pets are never attacked. */
-    private static boolean isFairGame(LivingEntity entity) {
+    public static boolean isFairGame(LivingEntity entity) {
         return entity.isAlive()
                 && !(entity instanceof Player)
                 && !entity.hasCustomName()

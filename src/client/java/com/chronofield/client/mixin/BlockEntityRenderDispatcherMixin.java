@@ -18,7 +18,8 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 public abstract class BlockEntityRenderDispatcherMixin {
     @ModifyVariable(method = "tryExtractRenderState", at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private float chronofield$modifyBlockEntityPartialTick(float partialTick, BlockEntity blockEntity) {
-        if (blockEntity == null
+        if (!ClientFieldCache.hasAnyFields()
+                || blockEntity == null
                 || blockEntity instanceof ChronoAnchorBlockEntity
                 || blockEntity instanceof TemporalCapacitorBlockEntity) {
             return partialTick;

@@ -22,51 +22,52 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(BlockItem.class)
 public abstract class BlockItemPlaceMixin {
-    // Only ever written from the server thread (client-side calls return early)
     @Unique
-    private BlockState chronofield$stateBeforePlace;
+    private record PendingPlace(BlockState before, int virtualStackSize) {}
 
-    // Stack size to hand back after placing into a loop that is being overdubbed, or -1
     @Unique
-    private int chronofield$virtualStackSize = -1;
+    private static final ThreadLocal<PendingPlace> CHRONOFIELD$PENDING_PLACE = new ThreadLocal<>();
 
     @Inject(method = "place", at = @At("HEAD"), cancellable = true)
     private void chronofield$beforePlace(BlockPlaceContext context, CallbackInfoReturnable<InteractionResult> cir) {
         if (context.getLevel() instanceof ServerLevel level) {
-            chronofield$stateBeforePlace = level.getBlockState(context.getClickedPos());
+            BlockPos clicked = context.getClickedPos();
+            int virtualStackSize = -1;
             if (context.getPlayer() instanceof ServerPlayer player) {
-                ChronoFieldManager manager = ChronoFieldManager.get(level);
-                if (manager.isOverwrittenByLoop(context.getClickedPos())) {
-                    // The client already took the item out of its hand: tell it otherwise
-                    player.containerMenu.sendAllDataToRemote();
-                    cir.setReturnValue(InteractionResult.FAIL);
-                    return;
+                ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+                if (manager != null && manager.hasAnyFields()) {
+                    if (manager.isOverwrittenByLoop(clicked)) {
+                        // The client already took the item out of its hand: tell it otherwise
+                        player.containerMenu.sendAllDataToRemote();
+                        cir.setReturnValue(InteractionResult.FAIL);
+                        return;
+                    }
+                    if (!player.getAbilities().instabuild && manager.isOverdubbedAt(clicked)) {
+                        virtualStackSize = context.getItemInHand().getCount();
+                    }
                 }
-                chronofield$virtualStackSize = !player.getAbilities().instabuild && manager.isOverdubbedAt(context.getClickedPos())
-                        ? context.getItemInHand().getCount()
-                        : -1;
                 ItemStack refund = player.getAbilities().instabuild
                         ? ItemStack.EMPTY
                         : context.getItemInHand().copyWithCount(1);
                 BlockActionCapture.begin(player, refund);
             }
+            CHRONOFIELD$PENDING_PLACE.set(new PendingPlace(level.getBlockState(clicked), virtualStackSize));
         }
     }
 
     @Inject(method = "place", at = @At("RETURN"))
     private void chronofield$afterPlace(BlockPlaceContext context, CallbackInfoReturnable<InteractionResult> cir) {
         if (!(context.getLevel() instanceof ServerLevel level)) return;
+        PendingPlace pending = CHRONOFIELD$PENDING_PLACE.get();
+        CHRONOFIELD$PENDING_PLACE.remove();
         if (context.getPlayer() instanceof ServerPlayer player) {
             BlockActionCapture.end();
-            if (chronofield$virtualStackSize >= 0 && cir.getReturnValue().consumesAction()) {
-                context.getItemInHand().setCount(chronofield$virtualStackSize);
+            if (pending != null && pending.virtualStackSize() >= 0 && cir.getReturnValue().consumesAction()) {
+                context.getItemInHand().setCount(pending.virtualStackSize());
                 player.containerMenu.sendAllDataToRemote();
             }
-            chronofield$virtualStackSize = -1;
         }
-        BlockState before = chronofield$stateBeforePlace;
-        chronofield$stateBeforePlace = null;
-        if (before == null || !cir.getReturnValue().consumesAction()
+        if (pending == null || pending.before() == null || !cir.getReturnValue().consumesAction()
                 || !(context.getPlayer() instanceof ServerPlayer)) {
             return;
         }
@@ -75,7 +76,7 @@ public abstract class BlockItemPlaceMixin {
         BlockItem self = (BlockItem) (Object) this;
         // Wall torches, wall signs... are a different block that still belongs to the item
         if (after.is(self.getBlock()) || after.getBlock().asItem() == self) {
-            TemporalTickScheduler.onPlayerPlaceBlock(level, pos, before, after, self);
+            TemporalTickScheduler.onPlayerPlaceBlock(level, pos, pending.before(), after, self);
         }
     }
 }

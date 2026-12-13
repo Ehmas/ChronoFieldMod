@@ -4,7 +4,6 @@ import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -46,10 +45,12 @@ public class DeathInsuranceItem extends Item {
                     player.removeEffect(effect.getEffect());
                 }
             }
-            if (!player.isCreative()) {
-                player.getCooldowns().addCooldown(stack, COOLDOWN_TICKS);
+            if (result == PocketWatchRewinder.Result.STARTED) {
+                if (!player.isCreative()) {
+                    player.getCooldowns().addCooldown(stack, COOLDOWN_TICKS);
+                }
+                player.sendOverlayMessage(Component.translatable("message.chronofield.insurance_triggered"));
             }
-            player.sendOverlayMessage(Component.translatable("message.chronofield.insurance_triggered"));
             return true;
         }
         return false;

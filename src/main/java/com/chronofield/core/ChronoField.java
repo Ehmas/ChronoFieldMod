@@ -144,13 +144,6 @@ public final class ChronoField {
         return shape;
     }
 
-    public void setShape(FieldShape shape) {
-        this.shape = shape;
-        if (shape == FieldShape.SPHERE) {
-            recomputeSphereBox();
-        }
-    }
-
     public Vec3 getCenter() {
         return center;
     }
@@ -598,6 +591,31 @@ public final class ChronoField {
         return loopRecorder;
     }
 
+    private double computeDesiredDilationScale() {
+        double desired;
+        if (redstoneOverridePower >= 0) {
+            int power = Math.clamp(redstoneOverridePower, 0, 15);
+            // Analog redstone mapping: 0 -> 0.05x, 7 -> 1.0x, 15 -> 4.0x
+            if (power <= 7) {
+                desired = 0.05 + (power / 7.0) * 0.95;
+            } else {
+                desired = 1.0 + ((power - 7) / 8.0) * 3.0;
+            }
+        } else {
+            desired = configuredTimeScale;
+        }
+        // Volume safety cap for acceleration in survival mode
+        if (!creativeMode && desired > 1.0) {
+            double vol = getApproximateVolume();
+            double maxVol = ChronoFieldConfig.get().maxAcceleratedVolumeBlocks;
+            if (vol > maxVol) {
+                double ratio = Math.max(0.1, maxVol / vol);
+                desired = 1.0 + (desired - 1.0) * ratio;
+            }
+        }
+        return desired;
+    }
+
     /**
      * Called once per server tick by ChronoFieldManager to advance the Fractional Tick Accumulator
      * and apply TPS budget throttling, volume safety caps, and analog redstone speed scaling.
@@ -619,28 +637,8 @@ public final class ChronoField {
             case STASIS -> 0.0;
             case REWIND -> configuredTimeScale; // negative
             case LOOP -> 1.0;
-            case DILATION -> {
-                if (redstoneOverridePower >= 0) {
-                    // Analog redstone mapping: 0 -> 0.05x, 7 -> 1.0x, 15 -> 4.0x
-                    if (redstoneOverridePower <= 7) {
-                        yield 0.05 + (redstoneOverridePower / 7.0) * 0.95;
-                    } else {
-                        yield 1.0 + ((redstoneOverridePower - 7) / 8.0) * 3.0;
-                    }
-                }
-                yield configuredTimeScale;
-            }
+            case DILATION -> computeDesiredDilationScale();
         };
-
-        // Volume safety cap for acceleration in survival mode
-        if (!creativeMode && desired > 1.0) {
-            double vol = getApproximateVolume();
-            double maxVol = ChronoFieldConfig.get().maxAcceleratedVolumeBlocks;
-            if (vol > maxVol) {
-                double ratio = Math.max(0.1, maxVol / vol);
-                desired = 1.0 + (desired - 1.0) * ratio;
-            }
-        }
 
         // Dynamic TPS budget throttling: if previous tick exceeded maxMsPerTick, clamp acceleration
         if (wasOverloaded && desired > 1.0) {
@@ -682,7 +680,8 @@ public final class ChronoField {
             case REWIND -> cfg.fluxCostPerTickRewind * volumeFactor;
             case LOOP -> cfg.fluxCostPerTickLoop * volumeFactor;
             case DILATION -> {
-                double deviation = Math.abs(effectiveTimeScale - 1.0);
+                // Use desired scale rather than effectiveTimeScale so starvedOfFlux doesn't zero out the cost
+                double deviation = Math.abs(computeDesiredDilationScale() - 1.0);
                 if (deviation < 0.01) yield 0.0;
                 yield cfg.fluxCostPerTickDilation * (1.0 + deviation * 1.5) * volumeFactor;
             }
@@ -750,26 +749,30 @@ public final class ChronoField {
         return tag;
     }
 
+    private static double finiteOr(double value, double fallback) {
+        return Double.isFinite(value) ? value : fallback;
+    }
+
     public static ChronoField loadFromTag(CompoundTag tag) {
         String id = tag.getStringOr("Id", "field");
         long order = tag.getLongOr("CreatedOrder", 0L);
         FieldShape shape = FieldShape.byName(tag.getStringOr("Shape", "sphere"));
         Vec3 center = new Vec3(
-                tag.getDoubleOr("Cx", 0.0),
-                tag.getDoubleOr("Cy", 64.0),
-                tag.getDoubleOr("Cz", 0.0)
+                finiteOr(tag.getDoubleOr("Cx", 0.0), 0.0),
+                finiteOr(tag.getDoubleOr("Cy", 64.0), 64.0),
+                finiteOr(tag.getDoubleOr("Cz", 0.0), 0.0)
         );
-        double radius = tag.getDoubleOr("Radius", 6.0);
+        double radius = Math.clamp(finiteOr(tag.getDoubleOr("Radius", 6.0), 6.0), 1.0, 256.0);
         AABB box = new AABB(
-                tag.getDoubleOr("MinX", center.x - radius),
-                tag.getDoubleOr("MinY", center.y - radius),
-                tag.getDoubleOr("MinZ", center.z - radius),
-                tag.getDoubleOr("MaxX", center.x + radius),
-                tag.getDoubleOr("MaxY", center.y + radius),
-                tag.getDoubleOr("MaxZ", center.z + radius)
+                finiteOr(tag.getDoubleOr("MinX", center.x - radius), center.x - radius),
+                finiteOr(tag.getDoubleOr("MinY", center.y - radius), center.y - radius),
+                finiteOr(tag.getDoubleOr("MinZ", center.z - radius), center.z - radius),
+                finiteOr(tag.getDoubleOr("MaxX", center.x + radius), center.x + radius),
+                finiteOr(tag.getDoubleOr("MaxY", center.y + radius), center.y + radius),
+                finiteOr(tag.getDoubleOr("MaxZ", center.z + radius), center.z + radius)
         );
         TimeMode mode = TimeMode.byName(tag.getStringOr("Mode", "dilation"));
-        double scale = tag.getDoubleOr("TimeScale", 0.25);
+        double scale = finiteOr(tag.getDoubleOr("TimeScale", 0.25), 0.25);
 
         ChronoField field = new ChronoField(id, order, shape, center, radius, box, mode, scale);
         field.setActive(tag.getBooleanOr("Active", true));

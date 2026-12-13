@@ -48,6 +48,12 @@ public abstract class ClientLevelMixin {
     private void chronofield$onClientTickNonPassengerHead(Entity entity, CallbackInfo ci) {
         if (CHRONOFIELD$IN_EXTRA_CLIENT_TICK.get()) {
             CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS.set(0);
+            CHRONOFIELD$FLIGHT.remove();
+            return;
+        }
+        if (!ClientFieldCache.hasAnyActiveEffect()) {
+            CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS.set(0);
+            CHRONOFIELD$FLIGHT.remove();
             return;
         }
 
@@ -55,6 +61,7 @@ public abstract class ClientLevelMixin {
         ClientFieldCache.ClientTickDecision decision = ClientFieldCache.evaluateClientEntityTick(entity);
         if (decision.ticksToRun() <= 0) {
             CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS.set(0);
+            CHRONOFIELD$FLIGHT.remove();
 
             if (decision.stasis()) {
                 if (entity.getInterpolation().hasActiveInterpolation()) {
@@ -110,7 +117,7 @@ public abstract class ClientLevelMixin {
             return;
         }
 
-        CHRONOFIELD$FLIGHT.set(StasisEdge.watch(entity));
+        CHRONOFIELD$FLIGHT.set(ClientFieldCache.hasOperationalStasisField() ? StasisEdge.watch(entity) : null);
         int extra = decision.ticksToRun() - 1;
         if (extra > 0) {
             if (entity.getInterpolation() != InterpolationHandler.NO_OP) {
@@ -134,8 +141,10 @@ public abstract class ClientLevelMixin {
         int extra = CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS.get();
         StasisEdge.Flight flight = CHRONOFIELD$FLIGHT.get();
         CHRONOFIELD$FLIGHT.remove();
-        if (flight != null) {
-            ClientFieldCache.freezeAtStasisEdge(entity, flight);
+        if (flight != null && ClientFieldCache.freezeAtStasisEdge(entity, flight)) {
+            CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS.set(0);
+            CHRONOFIELD$BURST_START_POSE.remove();
+            return;
         }
         if (extra <= 0 || CHRONOFIELD$IN_EXTRA_CLIENT_TICK.get()) return;
 

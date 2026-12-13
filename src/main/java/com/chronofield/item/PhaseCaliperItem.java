@@ -5,7 +5,9 @@ import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.core.PhaseShiftPhysics;
 import com.chronofield.core.TimeMode;
+import com.chronofield.loop.EchoPhantomEntity;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -127,12 +129,15 @@ public class PhaseCaliperItem extends Item {
                     updateCustomData(stack, tag -> tag.remove(KEY_LINK_SOURCE_FIELD));
                     player.sendOverlayMessage(Component.translatable("message.chronofield.link_cleared", anchor.getFieldId()));
                 } else {
-                    if (clickedField != null) {
+                    ChronoField newSource = manager.getField(linkSource);
+                    if (newSource == null) {
+                        updateCustomData(stack, tag -> tag.remove(KEY_LINK_SOURCE_FIELD));
+                        player.sendOverlayMessage(Component.translatable("message.chronofield.selection_cleared"));
+                    } else if (clickedField != null) {
                         String oldSourceId = clickedField.getLinkedRedstoneFieldId();
                         clickedField.setLinkedRedstoneFieldId(linkSource);
                         manager.markDirtyAndSync(clickedField);
-                        ChronoField newSource = manager.getField(linkSource);
-                        if (newSource != null) manager.broadcastFieldSync(newSource);
+                        manager.broadcastFieldSync(newSource);
                         if (oldSourceId != null && !oldSourceId.equals(linkSource)) {
                             ChronoField oldSource = manager.getField(oldSourceId);
                             if (oldSource != null) manager.broadcastFieldSync(oldSource);
@@ -149,13 +154,14 @@ public class PhaseCaliperItem extends Item {
             BlockPos p1 = getPos1(stack);
             BlockPos p2 = getPos2(stack);
             if (p1 != null && p2 != null) {
-                anchor.applyCustomBoxBounds(serverLevel, p1, p2, serverPlayer);
-                updateCustomData(stack, tag -> {
-                    tag.remove(KEY_POS1);
-                    tag.remove(KEY_POS2);
-                });
-                serverLevel.playSound(null, clicked, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.8f, 1.4f);
-                player.sendOverlayMessage(Component.translatable("message.chronofield.bounds_applied", anchor.getFieldId()));
+                if (anchor.applyCustomBoxBounds(serverLevel, p1, p2, serverPlayer)) {
+                    updateCustomData(stack, tag -> {
+                        tag.remove(KEY_POS1);
+                        tag.remove(KEY_POS2);
+                    });
+                    serverLevel.playSound(null, clicked, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.8f, 1.4f);
+                    player.sendOverlayMessage(Component.translatable("message.chronofield.bounds_applied", anchor.getFieldId()));
+                }
                 return InteractionResult.CONSUME;
             }
 
@@ -248,7 +254,8 @@ public class PhaseCaliperItem extends Item {
         Vec3 end = eye.add(look.scale(6.0));
         AABB searchBox = player.getBoundingBox().expandTowards(look.scale(6.0)).inflate(1.5);
         List<Entity> candidates = serverLevel.getEntities(player, searchBox,
-                e -> !e.isSpectator() && !(e instanceof Player) && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES));
+                e -> !e.isSpectator() && !(e instanceof Player) && !(e instanceof EchoPhantomEntity)
+                        && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES));
 
         Entity bestTarget = null;
         double bestDist = Double.MAX_VALUE;
@@ -268,7 +275,7 @@ public class PhaseCaliperItem extends Item {
                     bestTarget.getX(), bestTarget.getY() + bestTarget.getBbHeight() * 0.5, bestTarget.getZ(), bestTarget);
             boolean frozen = resolved.effectiveMode() == TimeMode.STASIS || manager.isEntityInLocalStasis(bestTarget.getUUID());
 
-            if (frozen && (bestTarget instanceof Projectile || com.chronofield.core.PhaseShiftPhysics.isMomentumSubject(bestTarget))) {
+            if (frozen && (bestTarget instanceof Projectile || PhaseShiftPhysics.isMomentumSubject(bestTarget))) {
                 // Redirect the frozen projectile / TNT / falling block toward where the player is aiming!
                 manager.getPhaseShiftPhysics().redirectFrozenEntity(bestTarget, look, 2.2);
                 serverLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK, bestTarget.getX(), bestTarget.getY(), bestTarget.getZ(), 10, 0.2, 0.2, 0.2, 0.05);
@@ -282,6 +289,9 @@ public class PhaseCaliperItem extends Item {
                 serverLevel.sendParticles(ParticleTypes.SNOWFLAKE, bestTarget.getX(), bestTarget.getY(), bestTarget.getZ(), 12, 0.3, 0.3, 0.3, 0.02);
                 serverLevel.playSound(null, bestTarget.blockPosition(), SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.8f, 0.55f);
                 player.sendOverlayMessage(Component.translatable("message.chronofield.entity_stasis", bestTarget.getName(), ticks / 20.0f));
+                if (!player.isCreative()) {
+                    player.getCooldowns().addCooldown(stack, 40);
+                }
                 return InteractionResult.CONSUME;
             }
         }

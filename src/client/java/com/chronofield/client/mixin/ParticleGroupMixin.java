@@ -28,7 +28,7 @@ public abstract class ParticleGroupMixin {
 
     @Inject(method = "tickParticle", at = @At("HEAD"), cancellable = true)
     private void chronofield$onTickParticleHead(Particle particle, CallbackInfo ci) {
-        if (CHRONOFIELD$IN_EXTRA_PARTICLE_TICK.get()) {
+        if (CHRONOFIELD$IN_EXTRA_PARTICLE_TICK.get() || !ClientFieldCache.hasAnyFields()) {
             CHRONOFIELD$PENDING_EXTRA_PARTICLE_TICKS.set(0);
             return;
         }

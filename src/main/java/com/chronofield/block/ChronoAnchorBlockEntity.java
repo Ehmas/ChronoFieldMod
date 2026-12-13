@@ -1,9 +1,7 @@
 package com.chronofield.block;
 
-import java.util.UUID;
-import net.minecraft.server.permissions.Permissions;
-import com.chronofield.core.AnchorAccess;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.AnchorAccess;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
@@ -23,6 +21,7 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,8 +31,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Chrono Anchor BlockEntity:
@@ -53,6 +52,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     private boolean creativeOwner = false;
     @Nullable
     private UUID owner;
+    private final TemporalCapacitorBlockEntity[] capacitorScratch = new TemporalCapacitorBlockEntity[6];
 
     public ChronoAnchorBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.CHRONO_ANCHOR_BE, pos, state);
@@ -102,12 +102,6 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         setChanged();
     }
 
-    public void onAnchorRemoved(ServerLevel level) {
-        if (fieldId != null && !fieldId.isEmpty()) {
-            ChronoFieldManager.get(level).removeField(fieldId);
-        }
-    }
-
     @Nullable
     public ChronoField getOrCreateField(ServerLevel level) {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
@@ -130,9 +124,9 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return allowed;
     }
 
-    public void applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
+    public boolean applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return;
+        if (field == null || !mayConfigure(player)) return false;
         double minX = Math.min(p1.getX(), p2.getX());
         double minY = Math.min(p1.getY(), p2.getY());
         double minZ = Math.min(p1.getZ(), p2.getZ());
@@ -155,12 +149,13 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         if (!player.isCreative() && !field.isCreativeMode()
                 && bounds.distanceToSqr(Vec3.atCenterOf(worldPosition)) > reach * reach) {
             player.sendOverlayMessage(Component.translatable("message.chronofield.bounds_too_far"));
-            return;
+            return false;
         }
 
         field.setBoxBounds(bounds);
         ChronoFieldManager.get(level).reindexField(field);
         setChanged();
+        return true;
     }
 
     public void openScreenFor(ServerPlayer player) {
@@ -248,7 +243,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 if (field.getMode() == TimeMode.REWIND && payload.mode() != TimeMode.REWIND) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);
                 }
-                if (payload.mode() == TimeMode.REWIND && field.getMode() != TimeMode.REWIND) {
+                if (payload.active() && payload.mode() == TimeMode.REWIND && field.getMode() != TimeMode.REWIND) {
                     int recorded = field.getCausalityRecorder().recordedTickCount();
                     if (recorded > 0) {
                         double speed = field.getRewindSpeed();
@@ -259,9 +254,11 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     } else {
                         player.sendOverlayMessage(Component.translatable("message.chronofield.rewind_empty"));
                     }
-                } else {
+                } else if (payload.mode() != TimeMode.REWIND) {
                     field.setMode(payload.mode());
                     if (Double.isFinite(payload.timeScale())) field.setConfiguredTimeScale(payload.timeScale());
+                    manager.propagateChainModeAndStatus(field);
+                } else {
                     manager.propagateChainModeAndStatus(field);
                 }
             }
@@ -345,6 +342,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     if (field.isActive() != powered) {
                         if (!powered && field.getMode() == TimeMode.REWIND) {
                             field.getCausalityRecorder().releaseRewoundEntities(serverLevel);
+                            field.finishRewind();
                         }
                         field.setActive(powered);
                         manager.markDirtyAndSync(field);
@@ -356,6 +354,9 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     field.setRedstoneOverridePower(-1);
                     int rec = field.getCausalityRecorder().recordedTickCount();
                     if (powered && !be.lastRedstonePowered && rec > 5) {
+                        if (field.getMode() == TimeMode.LOOP) {
+                            field.getLoopRecorder().stop(serverLevel);
+                        }
                         double speed = field.getRewindSpeed();
                         int rewindTicks = Math.max(1, (int) Math.ceil(rec / Math.abs(speed)));
                         field.setActive(true);
@@ -368,14 +369,20 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         }
         be.lastRedstonePowered = powered;
 
-        // 2. Survival Temporal Flux consumption from adjacent/below Temporal Capacitors
+        // 2. Survival Temporal Flux consumption from adjacent Temporal Capacitors (zero-allocation scan)
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
-        List<TemporalCapacitorBlockEntity> capacitors = findConnectedCapacitors(serverLevel, pos);
         double totalFlux = 0.0;
         double maxFlux = 0.0;
-        for (TemporalCapacitorBlockEntity cap : capacitors) {
-            totalFlux += cap.getStoredFlux();
-            maxFlux += cap.getMaxFlux();
+        int capCount = 0;
+        for (Direction dir : Direction.values()) {
+            BlockPos neighbor = pos.relative(dir);
+            if (!serverLevel.isLoaded(neighbor)) continue;
+            BlockEntity neighborBe = serverLevel.getBlockEntity(neighbor);
+            if (neighborBe instanceof TemporalCapacitorBlockEntity cap) {
+                be.capacitorScratch[capCount++] = cap;
+                totalFlux += cap.getStoredFlux();
+                maxFlux += cap.getMaxFlux();
+            }
         }
         field.setFluxTelemetry(totalFlux, maxFlux);
 
@@ -384,9 +391,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             if (cost > 0.0) {
                 if (totalFlux >= cost) {
                     double remaining = cost;
-                    for (TemporalCapacitorBlockEntity cap : capacitors) {
-                        if (remaining <= 0.0) break;
-                        remaining -= cap.drainFlux(remaining);
+                    for (int i = 0; i < capCount && remaining > 0.0; i++) {
+                        remaining -= be.capacitorScratch[i].drainFlux(remaining);
                     }
                     field.setStarvedOfFlux(false);
                 } else {
@@ -398,25 +404,15 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         } else {
             field.setStarvedOfFlux(false);
         }
+        for (int i = 0; i < capCount; i++) {
+            be.capacitorScratch[i] = null;
+        }
 
         // 3. Sync blockstate ACTIVE property for lighting/visuals
         boolean visuallyActive = field.isOperational();
         if (state.hasProperty(ChronoAnchorBlock.ACTIVE) && state.getValue(ChronoAnchorBlock.ACTIVE) != visuallyActive) {
             serverLevel.setBlock(pos, state.setValue(ChronoAnchorBlock.ACTIVE, visuallyActive), 3);
         }
-    }
-
-    private static List<TemporalCapacitorBlockEntity> findConnectedCapacitors(ServerLevel level, BlockPos anchorPos) {
-        List<TemporalCapacitorBlockEntity> result = new ArrayList<>(2);
-        for (Direction dir : Direction.values()) {
-            BlockPos neighbor = anchorPos.relative(dir);
-            if (!level.isLoaded(neighbor)) continue;
-            BlockEntity neighborBe = level.getBlockEntity(neighbor);
-            if (neighborBe instanceof TemporalCapacitorBlockEntity cap) {
-                result.add(cap);
-            }
-        }
-        return result;
     }
 
     public int getComparatorOutput(ServerLevel level) {

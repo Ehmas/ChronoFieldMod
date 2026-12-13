@@ -19,6 +19,14 @@ import net.minecraft.world.phys.Vec3;
  * with head, torso, animated limbs, and name label.
  */
 public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoPhantomRenderer.EchoRenderState> {
+    private static final Vec3 NAME_TAG_OFFSET = new Vec3(0.0, 2.05, 0.0);
+    private static final int[][] LAYER_RGB = {
+            {64, 235, 195},  // Emerald-Cyan Echo #1
+            {80, 195, 255},  // Sky-Blue Echo #2
+            {195, 125, 255}, // Violet Echo #3
+            {255, 205, 85}   // Gold Echo #4
+    };
+
     public static class EchoRenderState extends EntityRenderState {
         public float yRot;
         public float xRot;
@@ -56,7 +64,7 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         state.nameTag = status.getString().isEmpty()
                 ? label
                 : label.copy().append(Component.literal(" [").append(status).append("]").withStyle(ChatFormatting.YELLOW));
-        state.nameTagAttachment = new Vec3(0.0, 2.05, 0.0);
+        state.nameTagAttachment = NAME_TAG_OFFSET;
     }
 
     @Override
@@ -71,12 +79,7 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
 
         float pulse = 0.78f + 0.22f * (float) Math.sin(state.ageInTicks * 0.25f);
         int bodyAlpha = (int) (135 * pulse);
-        int[] rgb = switch (state.layerIndex) {
-            case 2 -> new int[]{80, 195, 255};   // Sky-Blue Echo #2
-            case 3 -> new int[]{195, 125, 255};  // Violet Echo #3
-            case 4 -> new int[]{255, 205, 85};   // Gold Echo #4
-            default -> new int[]{64, 235, 195};  // Emerald-Cyan Echo #1
-        };
+        int[] rgb = LAYER_RGB[Math.clamp(state.layerIndex - 1, 0, LAYER_RGB.length - 1)];
         int r = rgb[0], g = rgb[1], b = rgb[2];
         int hr = Math.min(255, r + 45), hg = Math.min(255, g + 35), hb = Math.min(255, b + 35);
         float stride = (float) Math.sin(state.ageInTicks * 0.65f) * 0.16f * state.walkSpeed;

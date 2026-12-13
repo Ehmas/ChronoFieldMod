@@ -181,16 +181,18 @@ public final class EntityFrame {
                 && this.alive == other.alive;
     }
 
+    public boolean hasRespawnNbt() {
+        return respawnNbt != null;
+    }
+
+    @Nullable
+    CompoundTag rawRespawnNbt() {
+        return respawnNbt;
+    }
+
     @Nullable
     public CompoundTag respawnNbt() {
         return respawnNbt != null ? respawnNbt.copy() : null;
-    }
-
-    public EntityFrame withRespawnNbt(@Nullable CompoundTag updatedNbt) {
-        return new EntityFrame(
-                entityId, entityTypeId, fx, fy, fz, fYaw, fPitch, fHeadYaw,
-                fvx, fvy, fvz, health, specialState, alive, updatedNbt != null ? updatedNbt.copy() : null
-        );
     }
 
     public int estimatedBytes() {

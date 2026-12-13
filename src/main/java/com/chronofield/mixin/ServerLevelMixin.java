@@ -17,6 +17,7 @@ import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,6 +38,8 @@ public abstract class ServerLevelMixin {
 
     @Unique
     private static final ThreadLocal<StasisEdge.Flight> CHRONOFIELD$FLIGHT = new ThreadLocal<>();
+    @Unique
+    private boolean chronofield$currentChunkHasFields = false;
 
     @Inject(method = "tickNonPassenger", at = @At("HEAD"), cancellable = true)
     private void chronofield$onTickNonPassengerHead(Entity entity, CallbackInfo ci) {
@@ -44,11 +47,12 @@ public abstract class ServerLevelMixin {
         int ticks = TemporalTickScheduler.evaluateEntityTick(self, entity);
         if (ticks <= 0) {
             CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(0);
+            CHRONOFIELD$FLIGHT.remove();
             ci.cancel();
             return;
         }
         CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS.set(ticks - 1);
-        CHRONOFIELD$FLIGHT.set(StasisEdge.watch(entity));
+        CHRONOFIELD$FLIGHT.set(TemporalTickScheduler.hasOperationalStasis(self) ? StasisEdge.watch(entity) : null);
     }
 
     @Inject(method = "tickNonPassenger", at = @At("RETURN"))
@@ -122,6 +126,11 @@ public abstract class ServerLevelMixin {
         }
     }
 
+    @Inject(method = "tickChunk", at = @At("HEAD"))
+    private void chronofield$onTickChunkHead(LevelChunk chunk, int randomTickSpeed, CallbackInfo ci) {
+        this.chronofield$currentChunkHasFields = TemporalTickScheduler.chunkHasFields((ServerLevel) (Object) this, chunk);
+    }
+
     @Redirect(
             method = "tickChunk",
             at = @At(
@@ -130,6 +139,10 @@ public abstract class ServerLevelMixin {
             )
     )
     private void chronofield$redirectBlockRandomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (!this.chronofield$currentChunkHasFields) {
+            state.randomTick(level, pos, random);
+            return;
+        }
         int ticks = TemporalTickScheduler.evaluateRandomTick(level, pos, state);
         if (ticks <= 0) return;
         for (int i = 0; i < ticks; i++) {
@@ -147,10 +160,16 @@ public abstract class ServerLevelMixin {
             )
     )
     private void chronofield$redirectFluidRandomTick(FluidState fluidState, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (!this.chronofield$currentChunkHasFields) {
+            fluidState.randomTick(level, pos, random);
+            return;
+        }
         int ticks = TemporalTickScheduler.evaluateRandomTick(level, pos, level.getBlockState(pos));
         if (ticks <= 0) return;
         for (int i = 0; i < ticks; i++) {
-            fluidState.randomTick(level, pos, random);
+            FluidState current = i == 0 ? fluidState : level.getFluidState(pos);
+            if (!current.isRandomlyTicking()) break;
+            current.randomTick(level, pos, random);
         }
     }
 

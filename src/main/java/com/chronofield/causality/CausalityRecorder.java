@@ -9,6 +9,7 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.mixin.LivingEntityAccessor;
+import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -68,6 +69,7 @@ public final class CausalityRecorder {
     // Maps entity UUID -> the gameTime when it was born inside the field AFTER history started
     // (Long.MIN_VALUE means the entity already existed before entering/recording -> never despawn it)
     private final Map<UUID, Long> entityFirstRecordedTick = new HashMap<>();
+    private final Map<UUID, Long> entityLastSeenTick = new HashMap<>();
     private final Map<UUID, Vec3> pendingReleaseVelocities = new HashMap<>();
     private final Map<UUID, Boolean> savedNoGravityBeforeRewind = new HashMap<>();
     private final CausalityLedger ledger = new CausalityLedger();
@@ -163,19 +165,19 @@ public final class CausalityRecorder {
                     id,
                     (hasPriorHistory && shouldUncreateBeforeFirstSeen) ? snapTime : Long.MIN_VALUE
             );
+            entityLastSeenTick.put(id, snapTime);
 
             boolean isAliveTemplate = !(entity instanceof LivingEntity living)
                     || (living.isAlive() && !living.isDeadOrDying());
             boolean needNbt = !(entity instanceof Player) && isAliveTemplate && !seenEntitiesWithNbt.contains(id);
 
             EntityFrame frame = EntityFrame.capture(entity, needNbt);
-            if (needNbt && frame.respawnNbt() != null) {
+            if (needNbt && frame.hasRespawnNbt()) {
                 // Never bake a temporary Stasis NoGravity=true lock into the respawn NBT template!
                 boolean origNoGrav = ChronoFieldManager.get(level).getPhaseShiftPhysics().getOriginalNoGravity(entity);
-                if (!origNoGrav && frame.respawnNbt().getBooleanOr("NoGravity", false)) {
-                    CompoundTag cleaned = frame.respawnNbt();
-                    cleaned.remove("NoGravity");
-                    frame = frame.withRespawnNbt(cleaned);
+                CompoundTag rawNbt = frame.rawRespawnNbt();
+                if (!origNoGrav && rawNbt != null && rawNbt.getBooleanOr("NoGravity", false)) {
+                    rawNbt.remove("NoGravity");
                 }
                 seenEntitiesWithNbt.add(id);
                 lastKnownEntitySnapshots.put(id, frame);
@@ -306,16 +308,35 @@ public final class CausalityRecorder {
         long scaleMultiplier = Math.max(1L, (maxTicks + defaultMaxTicks - 1L) / defaultMaxTicks);
         int maxBytes = (int) Math.min(32L * 1024L * 1024L, baseBytes * scaleMultiplier);
 
+        boolean evictedAny = false;
         while (ringBuffer.size() > maxTicks || (totalEstimatedBytes > maxBytes && ringBuffer.size() > 20)) {
             TickSnapshot evicted = ringBuffer.pollFirst();
             if (evicted != null) {
                 totalEstimatedBytes = Math.max(0, totalEstimatedBytes - evicted.estimatedBytes());
+                evictedAny = true;
             }
         }
 
         TickSnapshot oldest = ringBuffer.peekFirst();
         if (oldest != null) {
-            ledger.pruneBefore(oldest.gameTime());
+            long minTime = oldest.gameTime();
+            ledger.pruneBefore(minTime);
+            // Prune cached entity metadata that no longer appears in any retained snapshot
+            if (evictedAny && !entityLastSeenTick.isEmpty()) {
+                var it = entityLastSeenTick.entrySet().iterator();
+                while (it.hasNext()) {
+                    var entry = it.next();
+                    if (entry.getValue() < minTime) {
+                        UUID id = entry.getKey();
+                        if (!pendingReleaseVelocities.containsKey(id) && !savedNoGravityBeforeRewind.containsKey(id)) {
+                            it.remove();
+                            lastKnownEntitySnapshots.remove(id);
+                            seenEntitiesWithNbt.remove(id);
+                            entityFirstRecordedTick.remove(id);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -369,7 +390,8 @@ public final class CausalityRecorder {
                             var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), oldBeNbt);
                             be.loadWithComponents(input);
                             if (be instanceof Container container) {
-                                ledger.reconcileRestoredContainer(level, pos, container, targetTime);
+                                boolean wasBroken = !delta.newState().hasBlockEntity();
+                                ledger.reconcileRestoredContainer(level, pos, container, targetTime, wasBroken);
                             }
                             be.setChanged();
                             level.sendBlockUpdated(pos, delta.oldState(), delta.oldState(), Block.UPDATE_CLIENTS);
@@ -419,6 +441,7 @@ public final class CausalityRecorder {
                         it.remove();
                         savedNoGravityBeforeRewind.remove(id);
                         entityFirstRecordedTick.remove(id);
+                        entityLastSeenTick.remove(id);
                         seenEntitiesWithNbt.remove(id);
                         lastKnownEntitySnapshots.remove(id);
                         if (e != null && !e.isRemoved()) {
@@ -429,10 +452,15 @@ public final class CausalityRecorder {
             }
 
             // 3. Restore entity trajectories, velocities, health, fuse, and destroyed entities
+            Set<UUID> respawnedThisStep = snapshot.itemMerges().isEmpty() ? null : new HashSet<>();
             for (EntityFrame frame : snapshot.entityFrames()) {
-                restoreEntityFrame(level, field, frame, broadcastSync);
+                if (restoreEntityFrame(level, field, frame, broadcastSync) && respawnedThisStep != null) {
+                    respawnedThisStep.add(frame.entityId());
+                }
             }
-            unmergeItems(level, snapshot.itemMerges());
+            if (!snapshot.itemMerges().isEmpty()) {
+                unmergeItems(level, snapshot.itemMerges(), respawnedThisStep);
+            }
 
             return snapshot;
         } finally {
@@ -444,6 +472,7 @@ public final class CausalityRecorder {
         pendingReleaseVelocities.remove(id);
         savedNoGravityBeforeRewind.remove(id);
         entityFirstRecordedTick.remove(id);
+        entityLastSeenTick.remove(id);
         seenEntitiesWithNbt.remove(id);
         lastKnownEntitySnapshots.remove(id);
         existing.discard();
@@ -463,16 +492,26 @@ public final class CausalityRecorder {
     }
 
     /** Splits stacks that merged during the rewound tick, without ever adding to the total. */
-    private static void unmergeItems(ServerLevel level, List<ItemMerge> merges) {
+    private static void unmergeItems(ServerLevel level, List<ItemMerge> merges, @Nullable Set<UUID> respawnedThisStep) {
         for (int i = merges.size() - 1; i >= 0; i--) {
             ItemMerge merge = merges.get(i);
             if (!(level.getEntity(merge.from()) instanceof ItemEntity from) || from.isRemoved()) continue;
-            if (level.getEntity(merge.into()) instanceof ItemEntity into && !into.isRemoved()
-                    && into.getItem().getCount() == merge.intoAfter()
-                    && (merge.fromAfter() == 0 || from.getItem().getCount() == merge.fromAfter())) {
-                setCount(into, merge.intoBefore());
-                setCount(from, merge.fromBefore());
-            } else if (merge.fromAfter() == 0) {
+            if (level.getEntity(merge.into()) instanceof ItemEntity into && !into.isRemoved()) {
+                int intoCount = into.getItem().getCount();
+                if (intoCount == merge.intoAfter()
+                        && (merge.fromAfter() == 0 || from.getItem().getCount() == merge.fromAfter())) {
+                    setCount(into, merge.intoBefore());
+                    setCount(from, merge.fromBefore());
+                    continue;
+                }
+                // If into was also destroyed in the same tick and freshly respawned at its pre-merge count, keep both
+                if (respawnedThisStep != null && respawnedThisStep.contains(merge.into())
+                        && intoCount == merge.intoBefore() && merge.fromAfter() == 0) {
+                    setCount(from, merge.fromBefore());
+                    continue;
+                }
+            }
+            if (merge.fromAfter() == 0) {
                 // Its items are still counted elsewhere (or were taken): it must not come back as well
                 from.discard();
             }
@@ -512,7 +551,8 @@ public final class CausalityRecorder {
         clear();
     }
 
-    private void restoreEntityFrame(
+    /** @return true if the entity was freshly respawned from NBT in this step */
+    private boolean restoreEntityFrame(
             ServerLevel level, ChronoField field, EntityFrame frame, boolean broadcastSync
     ) {
         Entity existing = level.getEntity(frame.entityId());
@@ -520,32 +560,33 @@ public final class CausalityRecorder {
         if (existing == null) {
             // Do not respawn a dead/dying mob on frames where it was already in its death animation;
             // wait until Rewind reaches a frame where it was alive!
-            if (!frame.alive()) return;
+            if (!frame.alive()) return false;
 
-            EntityFrame nbtCarrier = frame.respawnNbt() != null ? frame : lastKnownEntitySnapshots.get(frame.entityId());
-            if (nbtCarrier == null || nbtCarrier.respawnNbt() == null) return;
+            EntityFrame nbtCarrier = frame.hasRespawnNbt() ? frame : lastKnownEntitySnapshots.get(frame.entityId());
+            CompoundTag respawnTag = nbtCarrier != null ? nbtCarrier.rawRespawnNbt() : null;
+            if (respawnTag == null) return false;
 
             EntityType<?> entityType = BuiltInRegistries.ENTITY_TYPE.getValue(frame.entityTypeId());
             if (entityType == null || entityType == EntityTypes.PLAYER
                     || BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(entityType).is(ChronoFieldTags.IMMUNE_ENTITIES)) {
-                return;
+                return false;
             }
 
             // Experience and arrows somebody collected are theirs; respawning them would duplicate them
             if (entityType == EntityTypes.EXPERIENCE_ORB || ledger.wasConsumed(frame.entityId())) {
-                return;
+                return false;
             }
             if (entityType == EntityTypes.ITEM && ledger.wasEntityPickedUp(frame.entityId())) {
-                ItemStack reconstructed = extractItemStackFromNbt(level, nbtCarrier.respawnNbt());
-                if (reconstructed.isEmpty()) return;
+                ItemStack reconstructed = extractItemStackFromNbt(level, respawnTag);
+                if (reconstructed.isEmpty()) return false;
                 reconstructed.setCount(Math.max(1, frame.specialState()));
                 if (!ledger.allowItemEntityRespawn(level, frame.entityId(), reconstructed)) {
-                    return;
+                    return false;
                 }
             }
 
             try {
-                var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), nbtCarrier.respawnNbt());
+                var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), respawnTag);
                 Optional<Entity> recreated = EntityType.create(entityType, input, level, EntitySpawnReason.LOAD);
                 if (recreated.isPresent()) {
                     Entity spawned = recreated.get();
@@ -559,26 +600,28 @@ public final class CausalityRecorder {
                     }
                     applyFrameToEntity(level, spawned, frame, false);
                     level.addFreshEntity(spawned);
+                    return true;
                 }
             } catch (Exception ignored) {
             }
-            return;
+            return false;
         }
 
         if (existing instanceof Player p) {
             if (field.isPlayerExempt(p)) {
-                return;
+                return false;
             }
             if (p instanceof ServerPlayer serverPlayer) {
                 applyFrameToPlayer(serverPlayer, frame);
             }
-            return;
+            return false;
         }
         applyFrameToEntity(level, existing, frame, broadcastSync);
+        return false;
     }
 
     private void applyFrameToPlayer(ServerPlayer player, EntityFrame frame) {
-        if (player.isDeadOrDying()) return;
+        if (player.isDeadOrDying() || PocketWatchRewinder.isRewinding(player.getUUID())) return;
         player.fallDistance = 0.0;
         if (frame.health() > 0.0f) {
             player.setHealth(Math.min(player.getMaxHealth(), frame.health()));
@@ -670,6 +713,7 @@ public final class CausalityRecorder {
         lastKnownEntitySnapshots.clear();
         seenEntitiesWithNbt.clear();
         entityFirstRecordedTick.clear();
+        entityLastSeenTick.clear();
         pendingReleaseVelocities.clear();
         savedNoGravityBeforeRewind.clear();
         ledger.clear();

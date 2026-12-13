@@ -3,9 +3,11 @@ package com.chronofield.gametest;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.OverlapRule;
 import com.chronofield.core.TimeMode;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
@@ -24,6 +26,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -39,8 +42,10 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CocoaBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -112,6 +117,16 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("the caliper cannot move a field far from its anchor", this::farBounds);
             scenario("a forged recording cannot turn one block into another", this::forgedRecording);
             scenario("a fast arrow stops at the edge of a stasis field", this::fastArrowStopsAtEdge);
+            scenario("rewind does not duplicate a broken chest whose drops were stashed", this::chestBreakStashDupe);
+            scenario("double chest inside a loop cannot be looted from outside", this::doubleChestLoopAntiDupe);
+            scenario("hopper cannot loot a virtual chest during loop playback", this::hopperVirtualChestLoopDupe);
+            scenario("rewind does not duplicate an item merged across the field boundary", this::boundaryMergeDupe);
+            scenario("watch does not restore TNT ignited by placing redstone", this::watchRedstoneTntExploit);
+            scenario("watch does not refund an altered stacked slab", this::watchStackedSlabDupe);
+            scenario("a forged air worker recording cannot place blocks from empty slots", this::workerForgedAirPlacement);
+            scenario("capacitor only takes the XP needed to top off", this::capacitorDoesNotWasteXp);
+            scenario("starved survival dilation anchor stays starved without flickering", this::survivalFluxStarvationStaysStarved);
+            scenario("overlap rules resolve speed and ticks accurately", this::overlapRulesResolveCorrectly);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
@@ -1143,6 +1158,293 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             });
         } finally {
             removeAnchor(anchorPos);
+        }
+    }
+
+    // ---- Audit regression scenarios ----
+
+    private void chestBreakStashDupe(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.CHEST.defaultBlockState(), 3);
+            ((Container) level.getBlockEntity(c)).setItem(0, new ItemStack(Items.DIAMOND, 10));
+        });
+        context.waitTicks(3);
+        try {
+            server((level, player) -> recording(level, "bt_chest_stash", c));
+            context.waitTicks(10);
+            server((level, player) -> player.gameMode.destroyBlock(c));
+            context.waitTicks(20);
+            server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6.0))
+                    .forEach(e -> {
+                        e.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+                        e.setDeltaMovement(Vec3.ZERO);
+                    }));
+            standAt(Vec3.atBottomCenterOf(c));
+            context.waitTicks(15);
+            server((level, player) -> {
+                check(player.getInventory().countItem(Items.DIAMOND) == 10, "precondition: diamonds collected");
+                // Player stashes/spends the diamonds elsewhere before rewinding
+                player.getInventory().clearContent();
+            });
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -8));
+            rewind("bt_chest_stash", 70);
+            server((level, player) -> {
+                check(level.getBlockState(c).is(Blocks.CHEST), "the chest should be restored");
+                Container chest = (Container) level.getBlockEntity(c);
+                int inChest = 0;
+                for (int i = 0; i < chest.getContainerSize(); i++) {
+                    if (chest.getItem(i).is(Items.DIAMOND)) inChest += chest.getItem(i).getCount();
+                }
+                check(inChest == 0, "stashed diamonds were duplicated back into the chest: " + inChest);
+            });
+        } finally {
+            removeField("bt_chest_stash");
+        }
+    }
+
+    private void doubleChestLoopAntiDupe(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos leftPos = c;
+        BlockPos rightPos = c.east();
+        server((level, player) -> {
+            level.setBlock(leftPos, Blocks.CHEST.defaultBlockState()
+                    .setValue(ChestBlock.FACING, Direction.NORTH).setValue(ChestBlock.TYPE, ChestType.RIGHT), 3);
+            level.setBlock(rightPos, Blocks.CHEST.defaultBlockState()
+                    .setValue(ChestBlock.FACING, Direction.NORTH).setValue(ChestBlock.TYPE, ChestType.LEFT), 3);
+            ((Container) level.getBlockEntity(leftPos)).setItem(0, new ItemStack(Items.DIAMOND, 10));
+            startLoop(level, "bt_dchest_loop", c);
+        });
+        context.waitTicks(45);
+        try {
+            // Stand outside the 5-block sphere while opening the double chest inside it
+            standAt(Vec3.atBottomCenterOf(c).add(0, 0, -6.5));
+            context.waitTicks(3);
+            server((level, player) -> {
+                MenuProvider provider = level.getBlockState(leftPos).getMenuProvider(level, leftPos);
+                check(provider != null, "precondition: double chest menu provider");
+                player.openMenu(provider);
+                player.containerMenu.clicked(0, 0, ContainerInput.QUICK_MOVE, player);
+                player.closeContainer();
+                check(player.getInventory().countItem(Items.DIAMOND) == 0,
+                        "extracted diamonds from a double chest inside an ephemeral loop while standing outside");
+            });
+        } finally {
+            removeField("bt_dchest_loop");
+        }
+    }
+
+    private void hopperVirtualChestLoopDupe(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos chestPos = c.above();
+        BlockPos hopperPos = c;
+        server((level, player) -> {
+            level.setBlock(hopperPos, Blocks.HOPPER.defaultBlockState(), 3);
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            ((Container) level.getBlockEntity(chestPos)).setItem(0, new ItemStack(Items.DIAMOND, 10));
+            // Sphere covers the chest (dist 3.0) while leaving the hopper outside (dist 4.0)
+            ChronoField field = ChronoFieldManager.get(level)
+                    .createSphereField("bt_hopper_loop", Vec3.atCenterOf(chestPos.above(3)), 3.5, TimeMode.LOOP, 1.0, true);
+            field.getLoopRecorder().startRecording(level, field, 30);
+        });
+        context.waitTicks(24);
+        try {
+            server((level, player) -> {
+                player.gameMode.destroyBlock(chestPos);
+                // Remove the real drops from breaking during recording so only playback pulls are measured
+                level.getEntitiesOfClass(ItemEntity.class, new AABB(chestPos).inflate(4.0)).forEach(Entity::discard);
+                ((Container) level.getBlockEntity(hopperPos)).clearContent();
+            });
+            // Wait until playback starts (tick 30): virtual chest now sits above the hopper for 24 ticks per cycle
+            context.waitTicks(10);
+            server((level, player) -> {
+                check(level.getBlockState(chestPos).is(Blocks.CHEST), "precondition: virtual chest restored in playback");
+                ((Container) level.getBlockEntity(hopperPos)).clearContent();
+            });
+            // Give the outside hopper plenty of ticks to try pulling from the virtual chest
+            context.waitTicks(45);
+            server((level, player) -> {
+                Container hopper = (Container) level.getBlockEntity(hopperPos);
+                int pulled = 0;
+                for (int i = 0; i < hopper.getContainerSize(); i++) {
+                    if (hopper.getItem(i).is(Items.DIAMOND)) pulled += hopper.getItem(i).getCount();
+                }
+                check(pulled == 0, "hopper looted " + pulled + " diamonds from a virtual loop chest");
+            });
+        } finally {
+            removeField("bt_hopper_loop");
+        }
+    }
+
+    private void boundaryMergeDupe(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<ItemEntity> inside = new AtomicReference<>();
+        server((level, player) -> {
+            // Sphere radius 6.0 centered at c; outside item sits at x + 6.3, inside item at x + 3.0
+            spawnItem(level, Vec3.atBottomCenterOf(c).add(6.3, 0, 0), new ItemStack(Items.COBBLESTONE, 1));
+            inside.set(spawnItem(level, Vec3.atBottomCenterOf(c).add(3.0, 0, 0), new ItemStack(Items.COBBLESTONE, 1)));
+        });
+        context.waitTicks(5);
+        try {
+            server((level, player) -> recording(level, "bt_bmerge", c));
+            context.waitTicks(15);
+            // Move inside item to boundary so it merges into the outside stack
+            server((level, player) -> inside.get().setPos(c.getX() + 0.5 + 6.2, c.getY(), c.getZ() + 0.5));
+            context.waitTicks(45);
+            server((level, player) -> {
+                List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(10.0),
+                        e -> e.getItem().is(Items.COBBLESTONE));
+                check(items.size() == 1 && items.getFirst().getItem().getCount() == 2,
+                        "precondition: stacks should have merged across boundary");
+            });
+            rewind("bt_bmerge", 55);
+            server((level, player) -> {
+                int total = onGround(level, c, Items.COBBLESTONE);
+                check(total == 2, "boundary merge rewind duplicated cobblestone: total=" + total);
+            });
+        } finally {
+            removeField("bt_bmerge");
+        }
+    }
+
+    private void watchRedstoneTntExploit(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos tntPos = c;
+        BlockPos redstonePos = c.east();
+        server((level, player) -> level.setBlock(tntPos, Blocks.TNT.defaultBlockState(), 3));
+        context.waitTicks(40);
+        server((level, player) -> {
+            placeAgainst(player, Items.REDSTONE_BLOCK, redstonePos.below(), Direction.UP);
+            check(level.getBlockState(tntPos).isAir(), "precondition: TNT ignited synchronously");
+        });
+        context.waitTicks(3);
+        server((level, player) -> PocketWatchRewinder.start(player));
+        context.waitTicks(70);
+        server((level, player) -> check(!level.getBlockState(tntPos).is(Blocks.TNT),
+                "Pocket Watch restored TNT after PrimedTnt was already spawned"));
+    }
+
+    private void watchStackedSlabDupe(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> level.setBlock(c, Blocks.OAK_SLAB.defaultBlockState(), 3));
+        context.waitTicks(125);
+        server((level, player) -> {
+            placeAgainst(player, Items.OAK_SLAB, c, Direction.UP);
+            check(level.getBlockState(c).getValue(SlabBlock.TYPE) == SlabType.DOUBLE,
+                    "precondition: double slab created");
+            // External change reverts double slab back to bottom slab
+            level.setBlock(c, Blocks.OAK_SLAB.defaultBlockState(), 3);
+            player.getInventory().clearContent();
+        });
+        context.waitTicks(3);
+        server((level, player) -> PocketWatchRewinder.start(player));
+        context.waitTicks(70);
+        server((level, player) -> check(player.getInventory().countItem(Items.OAK_SLAB) == 0,
+                "Pocket Watch refunded a free oak slab for an already-changed double slab"));
+    }
+
+    private void workerForgedAirPlacement(BlockPos unused) {
+        BlockPos anchorPos = workerArena();
+        BlockPos spot = anchorPos.offset(0, 0, 3);
+        try {
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                chest(level, anchorPos).clearContent();
+                WorkerExecutor.perform(level, field, WorkerAction.placing(
+                        spot, Blocks.AIR.defaultBlockState(), Blocks.FIRE.defaultBlockState(), Items.AIR));
+                check(level.getBlockState(spot).isAir(), "forged AIR item placed " + level.getBlockState(spot));
+            });
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void capacitorDoesNotWasteXp(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+            TemporalCapacitorBlockEntity cap = (TemporalCapacitorBlockEntity) level.getBlockEntity(c);
+            cap.addFlux(cap.getMaxFlux() - cap.getStoredFlux() - 10.0);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.experienceLevel = 0;
+            player.experienceProgress = 0.0f;
+            player.totalExperience = 0;
+            player.giveExperiencePoints(100);
+            player.setShiftKeyDown(true);
+            level.getBlockState(c).useWithoutItem(level, player,
+                    new BlockHitResult(Vec3.atCenterOf(c), Direction.UP, c, false));
+            player.setShiftKeyDown(false);
+            // Needed at most 1 XP (25 flux/XP for 10 room), so player must still have >= 95 XP (not 50 XP)
+            int remainingXp = (int) (player.experienceLevel * player.experienceLevel + 6.0 * player.experienceLevel)
+                    + Math.round(player.experienceProgress * player.getXpNeededForNextLevel());
+            check(remainingXp >= 95, "capacitor wasted XP when nearly full; remaining XP=" + remainingXp);
+        });
+    }
+
+    private void survivalFluxStarvationStaysStarved(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos anchorPos = c;
+        server((level, player) -> {
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            anchor.initializeField(level, player);
+            ChronoField field = anchor.getOrCreateField(level);
+            field.setCreativeMode(false);
+            field.setMode(TimeMode.DILATION);
+            field.setConfiguredTimeScale(4.0);
+        });
+        context.waitTicks(4);
+        try {
+            // Check across 6 consecutive ticks that it never oscillates back to operational without flux
+            for (int t = 0; t < 6; t++) {
+                context.waitTicks(1);
+                int tickNum = t;
+                server((level, player) -> {
+                    ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                    check(field.isStarvedOfFlux(), "anchor flickered off flux starvation on tick " + tickNum);
+                    check(!field.isOperational(), "starved anchor must not be operational on tick " + tickNum);
+                });
+            }
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void overlapRulesResolveCorrectly(BlockPos unused) {
+        BlockPos c = arena();
+        OverlapRule originalRule = ChronoFieldConfig.get().getOverlapRule();
+        server((level, player) -> {
+            ChronoFieldManager mgr = ChronoFieldManager.get(level);
+            ChronoField fast = mgr.createSphereField("bt_ov_fast", Vec3.atCenterOf(c), 5.0, TimeMode.DILATION, 2.0, true);
+            fast.setPriority(5);
+            ChronoField slow = mgr.createSphereField("bt_ov_slow", Vec3.atCenterOf(c), 5.0, TimeMode.DILATION, 0.5, true);
+            slow.setPriority(1);
+        });
+        context.waitTicks(2);
+        try {
+            server((level, player) -> {
+                ChronoFieldManager mgr = ChronoFieldManager.get(level);
+                ChronoFieldConfig.get().setOverlapRule(OverlapRule.MIN_SPEED);
+                var minRes = mgr.resolveAtBlock(c);
+                check(Math.abs(minRes.effectiveScale() - 0.5) < 1e-6, "MIN_SPEED scale expected 0.5, got " + minRes.effectiveScale());
+                check("bt_ov_slow".equals(minRes.primaryField().getId()), "MIN_SPEED must choose slow field");
+                check(minRes.ticksToRun() <= 1, "MIN_SPEED must not run 2 ticks from fast field: " + minRes.ticksToRun());
+
+                ChronoFieldConfig.get().setOverlapRule(OverlapRule.MAX_SPEED);
+                var maxRes = mgr.resolveAtBlock(c);
+                check(Math.abs(maxRes.effectiveScale() - 2.0) < 1e-6, "MAX_SPEED scale expected 2.0, got " + maxRes.effectiveScale());
+                check("bt_ov_fast".equals(maxRes.primaryField().getId()), "MAX_SPEED must choose fast field");
+                check(maxRes.ticksToRun() == 2, "MAX_SPEED must run 2 ticks: " + maxRes.ticksToRun());
+
+                ChronoFieldConfig.get().setOverlapRule(OverlapRule.PRIORITY_MULTIPLICATIVE);
+                var mulRes = mgr.resolveAtBlock(c);
+                check(Math.abs(mulRes.effectiveScale() - 1.0) < 1e-6, "2.0 * 0.5 expected 1.0, got " + mulRes.effectiveScale());
+                check(mulRes.ticksToRun() == 1, "Combined 1.0x must run 1 tick, got " + mulRes.ticksToRun());
+            });
+        } finally {
+            ChronoFieldConfig.get().setOverlapRule(originalRule);
+            removeField("bt_ov_fast");
+            removeField("bt_ov_slow");
         }
     }
 

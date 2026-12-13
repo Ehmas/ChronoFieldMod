@@ -26,4 +26,12 @@ public final class RateLimiter {
         windows.put(player, new Window(window.start(), window.used() + 1));
         return true;
     }
+
+    public void forget(UUID player) {
+        windows.remove(player);
+    }
+
+    public void clear() {
+        windows.clear();
+    }
 }

@@ -58,14 +58,17 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
         if (be instanceof TemporalCapacitorBlockEntity cap && level instanceof ServerLevel serverLevel) {
             // Infuse XP into Temporal Flux if player has XP and capacitor isn't full
             int owned = experiencePoints(player);
-            if (cap.getStoredFlux() < cap.getMaxFlux() && (player.isCreative() || owned > 0)) {
+            double room = cap.getMaxFlux() - cap.getStoredFlux();
+            double fluxPerXp = ChronoFieldConfig.get().capacitorFluxPerXpPoint;
+            if (room > 0.0 && fluxPerXp > 0.0 && (player.isCreative() || owned > 0)) {
                 int xpToTake = player.isShiftKeyDown() ? 50 : 10;
+                int neededXp = Math.max(1, (int) Math.ceil(room / fluxPerXp));
+                xpToTake = Math.min(xpToTake, neededXp);
                 if (!player.isCreative()) {
                     xpToTake = Math.min(xpToTake, owned);
                 }
                 if (xpToTake > 0) {
-                    double fluxGain = xpToTake * ChronoFieldConfig.get().capacitorFluxPerXpPoint;
-                    double added = cap.addFlux(fluxGain);
+                    double added = cap.addFlux(xpToTake * fluxPerXp);
                     if (added > 0.0) {
                         if (!player.isCreative()) {
                             player.giveExperiencePoints(-xpToTake);

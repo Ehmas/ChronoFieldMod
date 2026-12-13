@@ -67,6 +67,12 @@ final class BlockActionUndo {
             if (!action.level.isLoaded(pos)) return false;
             BlockState current = action.level.getBlockState(pos);
             BlockState expected = entry.getValue();
+            BlockState before = action.before.get(pos);
+            // Stacked/counted states (double slabs, candles, snow layers, pickles) must still match exact state
+            if (before != null && before.is(expected.getBlock())) {
+                if (!current.equals(expected)) return false;
+                continue;
+            }
             boolean floodedHole = expected.isAir() && current.getBlock() instanceof LiquidBlock;
             if (!current.is(expected.getBlock()) && !floodedHole) return false;
         }
@@ -131,13 +137,18 @@ final class BlockActionUndo {
             }
         }
         Inventory inventory = player.getInventory();
+        boolean changedInventory = false;
         for (int i = 0; i < inventory.getContainerSize() && remaining > 0; i++) {
             ItemStack stack = inventory.getItem(i);
             if (ItemStack.isSameItemSameComponents(stack, wanted)) {
                 int taken = Math.min(remaining, stack.getCount());
                 remaining -= taken;
                 stack.shrink(taken);
+                changedInventory = true;
             }
+        }
+        if (changedInventory) {
+            inventory.setChanged();
         }
     }
 

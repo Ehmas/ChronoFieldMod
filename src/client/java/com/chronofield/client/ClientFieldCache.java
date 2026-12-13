@@ -1,16 +1,19 @@
 package com.chronofield.client;
 
+import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
+import com.chronofield.core.StasisEdge;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
-import com.chronofield.core.StasisEdge;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -24,12 +27,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,6 +48,18 @@ public final class ClientFieldCache {
         public static final ClientTickDecision STASIS = new ClientTickDecision(0, true, false);
         public static final ClientTickDecision REWIND = new ClientTickDecision(0, false, true);
         public static final ClientTickDecision SKIP = new ClientTickDecision(0, false, false);
+        private static final ClientTickDecision TICKS_2 = new ClientTickDecision(2, false, false);
+        private static final ClientTickDecision TICKS_3 = new ClientTickDecision(3, false, false);
+        private static final ClientTickDecision TICKS_4 = new ClientTickDecision(4, false, false);
+
+        static ClientTickDecision accelerated(int ticks) {
+            return switch (ticks) {
+                case 2 -> TICKS_2;
+                case 3 -> TICKS_3;
+                case 4 -> TICKS_4;
+                default -> new ClientTickDecision(ticks, false, false);
+            };
+        }
     }
 
     public static final class ClientField {
@@ -233,8 +246,31 @@ public final class ClientFieldCache {
     private static final java.util.Set<Integer> REWIND_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
     @Nullable
     private static ResourceKey<Level> currentDimension;
+    private static volatile boolean hasOperationalStasis = false;
 
     private ClientFieldCache() {}
+
+    public static boolean hasAnyFields() {
+        return !FIELDS.isEmpty();
+    }
+
+    public static boolean hasAnyActiveEffect() {
+        return !FIELDS.isEmpty() || !LOCAL_STASIS_ENTITIES.isEmpty();
+    }
+
+    public static boolean hasOperationalStasisField() {
+        return hasOperationalStasis;
+    }
+
+    private static void refreshOperationalStasis() {
+        for (ClientField f : FIELDS.values()) {
+            if (f.isOperational() && f.mode == TimeMode.STASIS) {
+                hasOperationalStasis = true;
+                return;
+            }
+        }
+        hasOperationalStasis = false;
+    }
 
     public static void markEntityRewindSyncedThisTick(int entityId) {
         REWIND_SYNCED_THIS_TICK.add(entityId);
@@ -248,6 +284,7 @@ public final class ClientFieldCache {
         if (currentDimension != null && !currentDimension.equals(payload.dimension())) {
             FIELDS.clear();
             LOCAL_STASIS_ENTITIES.clear();
+            REWIND_SYNCED_THIS_TICK.clear();
         }
         currentDimension = payload.dimension();
         FIELDS.compute(payload.fieldId(), (id, existing) -> {
@@ -257,10 +294,13 @@ public final class ClientFieldCache {
             existing.update(payload);
             return existing;
         });
+        refreshOperationalStasis();
     }
 
     public static void handleRemove(FieldRemovePayload payload) {
+        if (currentDimension != null && !currentDimension.equals(payload.dimension())) return;
         FIELDS.remove(payload.fieldId());
+        refreshOperationalStasis();
     }
 
     public static void handleEntityStasisSync(EntityStasisSyncPayload payload) {
@@ -280,6 +320,7 @@ public final class ClientFieldCache {
         LOCAL_STASIS_ENTITIES.clear();
         REWIND_SYNCED_THIS_TICK.clear();
         currentDimension = null;
+        hasOperationalStasis = false;
     }
 
     public static Collection<ClientField> getFields() {
@@ -300,12 +341,19 @@ public final class ClientFieldCache {
         if (currentDimension != null && !currentDimension.equals(dim)) {
             FIELDS.clear();
             LOCAL_STASIS_ENTITIES.clear();
+            REWIND_SYNCED_THIS_TICK.clear();
             currentDimension = dim;
+            hasOperationalStasis = false;
             return;
         }
+        boolean stasis = false;
         for (ClientField f : FIELDS.values()) {
             f.clientTick();
+            if (f.isOperational() && f.mode == TimeMode.STASIS) {
+                stasis = true;
+            }
         }
+        hasOperationalStasis = stasis;
         if (!LOCAL_STASIS_ENTITIES.isEmpty()) {
             Iterator<Map.Entry<Integer, Integer>> it = LOCAL_STASIS_ENTITIES.entrySet().iterator();
             while (it.hasNext()) {
@@ -322,25 +370,33 @@ public final class ClientFieldCache {
 
     @Nullable
     public static ClientField findPrimaryAt(double x, double y, double z) {
-        return findPrimaryMatching(x, y, z, null, false);
+        return findPrimaryMatching(x, y, z, null, false, false);
+    }
+
+    @Nullable
+    public static ClientField findPrimaryAtForPlayer(double x, double y, double z) {
+        return findPrimaryMatching(x, y, z, null, false, true);
     }
 
     @Nullable
     public static ClientField findPrimaryAtForEntity(double x, double y, double z, Entity entity) {
-        return findPrimaryMatching(x, y, z, entity, false);
+        return findPrimaryMatching(x, y, z, entity, false, false);
     }
 
     @Nullable
     public static ClientField findPrimaryAtForBlock(double x, double y, double z) {
-        return findPrimaryMatching(x, y, z, null, true);
+        return findPrimaryMatching(x, y, z, null, true, false);
     }
 
     @Nullable
-    private static ClientField findPrimaryMatching(double x, double y, double z, @Nullable Entity entity, boolean blockQuery) {
+    private static ClientField findPrimaryMatching(
+            double x, double y, double z, @Nullable Entity entity, boolean blockQuery, boolean skipLocalPlayerExempt
+    ) {
         if (FIELDS.isEmpty()) return null;
         ClientField chosen = null;
         for (ClientField f : FIELDS.values()) {
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
+            if (skipLocalPlayerExempt && f.localPlayerExempt) continue;
             if (entity != null && !(entity instanceof Player) && !f.affectsEntity(entity)) continue;
             if (blockQuery && !f.affectsBlocks()) continue;
             if (chosen == null) {
@@ -349,39 +405,45 @@ public final class ClientFieldCache {
                 chosen = f;
             } else if (f.mode == TimeMode.STASIS && chosen.mode != TimeMode.REWIND && chosen.mode != TimeMode.STASIS) {
                 chosen = f;
-            } else if (chosen.mode == TimeMode.DILATION && f.mode == TimeMode.DILATION && f.effectiveScale < chosen.effectiveScale) {
+            } else if (f.mode == chosen.mode && f.priority > chosen.priority) {
+                chosen = f;
+            } else if (chosen.mode == TimeMode.DILATION && f.mode == TimeMode.DILATION
+                    && f.priority == chosen.priority && f.effectiveScale < chosen.effectiveScale) {
                 chosen = f;
             }
         }
         return chosen;
     }
 
-    public static List<ClientField> findAllAt(double x, double y, double z) {
-        if (FIELDS.isEmpty()) return Collections.emptyList();
-        List<ClientField> hits = null;
-        for (ClientField f : FIELDS.values()) {
-            if (f.contains(x, y, z)) {
-                if (hits == null) hits = new ArrayList<>(2);
-                hits.add(f);
-            }
-        }
-        return hits == null ? Collections.emptyList() : hits;
-    }
-
     /** Client copy of the server's edge stop, so a fast arrow is not drawn deeper than it really is. */
-    public static void freezeAtStasisEdge(Entity entity, StasisEdge.Flight flight) {
-        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
-        boolean stopped = StasisEdge.stop(entity, flight, (e, from, move) -> {
+    public static boolean freezeAtStasisEdge(Entity entity, StasisEdge.Flight flight) {
+        if (!hasOperationalStasis) return false;
+        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        Vec3 stopPos = StasisEdge.stopPosition(entity, flight, (e, from, move) -> {
+            double toX = from.x + move.x;
+            double toY = from.y + move.y;
+            double toZ = from.z + move.z;
+            double minX = Math.min(from.x, toX), maxX = Math.max(from.x, toX);
+            double minY = Math.min(from.y, toY), maxY = Math.max(from.y, toY);
+            double minZ = Math.min(from.z, toZ), maxZ = Math.max(from.z, toZ);
             double first = 1.0;
             for (ClientField f : FIELDS.values()) {
-                if (!f.isOperational() || f.mode != TimeMode.STASIS || !f.affectsEntity(e)) continue;
-                first = Math.min(first, StasisEdge.stopFraction(f.shape, f.center, f.radius, f.box, from, move));
+                if (!f.isOperational() || f.mode != TimeMode.STASIS) continue;
+                AABB box = f.box;
+                if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
+                    continue;
+                }
+                if (!f.affectsEntity(e)) continue;
+                first = Math.min(first, StasisEdge.stopFraction(f.shape, f.center, f.radius, box, from, move));
             }
             return first;
         });
-        if (stopped) {
-            entity.setDeltaMovement(Vec3.ZERO);
-        }
+        if (stopPos == null) return false;
+        ClientField there = findPrimaryAtForEntity(stopPos.x, stopPos.y + entity.getBbHeight() * 0.5, stopPos.z, entity);
+        if (there == null || there.mode != TimeMode.STASIS) return false;
+        entity.setPos(stopPos);
+        entity.setDeltaMovement(Vec3.ZERO);
+        return true;
     }
 
     /**
@@ -389,7 +451,7 @@ public final class ClientFieldCache {
      * or run multiple times in Acceleration. Eliminates arrow/item/TNT/falling-block rubber-banding!
      */
     public static ClientTickDecision evaluateClientEntityTick(Entity entity) {
-        if (entity == null || entity instanceof Player || entity instanceof EchoPhantomEntity) {
+        if (!hasAnyActiveEffect() || entity == null || entity instanceof Player || entity instanceof EchoPhantomEntity) {
             return ClientTickDecision.NORMAL;
         }
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
@@ -415,15 +477,21 @@ public final class ClientFieldCache {
         if (ticks == 1) {
             return ClientTickDecision.NORMAL;
         }
-        return new ClientTickDecision(ticks, false, false);
+        return ClientTickDecision.accelerated(ticks);
     }
 
     /**
-     * Evaluates tick count for client-side BlockEntities at (x, y, z).
+     * Evaluates tick count for client-side BlockEntities at {@code pos}, skipping immune blocks and anchors.
      */
-    public static int evaluateClientBlockEntityTicks(double x, double y, double z) {
-        ClientField field = findPrimaryAtForBlock(x, y, z);
+    public static int evaluateClientBlockEntityTicks(Level level, BlockPos pos) {
+        if (FIELDS.isEmpty()) return 1;
+        ClientField field = findPrimaryAtForBlock(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
         if (field == null) return 1;
+        var be = level.getBlockEntity(pos);
+        if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity
+                || level.getBlockState(pos).is(ChronoFieldTags.IMMUNE_BLOCKS)) {
+            return 1;
+        }
         return field.clientTicksToRun;
     }
 
@@ -435,12 +503,6 @@ public final class ClientFieldCache {
         ClientField field = findPrimaryAt(x, y, z);
         if (field == null || field.mode == TimeMode.REWIND) return 1;
         return field.clientTicksToRun;
-    }
-
-    public static float computeSubTickPartialTick(double x, double y, double z, float vanillaPartialTick) {
-        ClientField field = findPrimaryAt(x, y, z);
-        if (field == null) return vanillaPartialTick;
-        return field.computeLocalPartialTick(vanillaPartialTick);
     }
 
     public static float computeSubTickPartialTickForEntity(Entity entity, float vanillaPartialTick) {
