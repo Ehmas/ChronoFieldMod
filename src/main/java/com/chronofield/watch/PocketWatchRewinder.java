@@ -27,9 +27,9 @@ import java.util.UUID;
  * Mobs, projectiles and items the player threw are left alone.
  */
 public final class PocketWatchRewinder {
-    /** Recorded ticks replayed per server tick: the watch takes 2.5 s for 5 s, insurance 2.5 s for 10 s. */
+    /** Recorded ticks replayed per server tick: the watch takes 2.5 s for 5 s, insurance 5 s for 10 s. */
     private static final int WATCH_SPEED = 2;
-    private static final int INSURANCE_SPEED = 4;
+    private static final int INSURANCE_SPEED = 2;
     /** Damage immunity after Death Insurance pulled a player back. */
     private static final int GRACE_TICKS = 40;
 

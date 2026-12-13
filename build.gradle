@@ -28,6 +28,15 @@ fabricApi {
     }
 }
 
+afterEvaluate {
+    def filterProp = findProperty("testFilter") ?: System.getProperty("chronofield.testFilter")
+    if (filterProp != null && !filterProp.toString().isEmpty()) {
+        tasks.matching { it.name == "runClientGameTest" }.configureEach {
+            jvmArgs "-Dchronofield.testFilter=${filterProp}"
+        }
+    }
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"

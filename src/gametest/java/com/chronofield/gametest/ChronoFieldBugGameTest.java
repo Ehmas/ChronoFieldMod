@@ -68,6 +68,7 @@ import java.util.function.BiConsumer;
 @SuppressWarnings("UnstableApiUsage")
 public class ChronoFieldBugGameTest implements FabricClientGameTest {
     private final List<String> failures = new ArrayList<>();
+    private final String testFilter = System.getProperty("chronofield.testFilter", "").trim().toLowerCase(java.util.Locale.ROOT);
     private ClientGameTestContext context;
     private TestSingleplayerContext sp;
     private BlockPos origin;
@@ -138,18 +139,26 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("capacitor accepts amethyst fuel and resonance bonus", this::capacitorItemFeedingAndResonance);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
-            scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
+            boolean runReloadFrozen = matchesFilter("a frozen item falls again after a restart");
+            boolean runReloadLoop = matchesFilter("a loop left in unloaded chunks does not stay virtual");
+            if (runReloadFrozen) {
+                scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
+            }
             frozenAt = frozen.get();
 
             AtomicReference<BlockPos> away = new AtomicReference<>(origin);
-            scenario("set up a loop and walk away", c -> away.set(setUpLoopThenWalkAway()));
+            if (runReloadLoop) {
+                scenario("set up a loop and walk away", c -> away.set(setUpLoopThenWalkAway()));
+            }
             loopBlock = away.get();
-            save = world.getWorldSave();
+            save = (runReloadFrozen || runReloadLoop) ? world.getWorldSave() : null;
         }
-        try (TestSingleplayerContext world = save.open()) {
-            this.sp = world;
-            scenario("a frozen item falls again after a restart", c -> frozenAfterReload(frozenAt));
-            scenario("a loop left in unloaded chunks does not stay virtual", c -> loopAfterReload(loopBlock));
+        if (save != null) {
+            try (TestSingleplayerContext world = save.open()) {
+                this.sp = world;
+                scenario("a frozen item falls again after a restart", c -> frozenAfterReload(frozenAt));
+                scenario("a loop left in unloaded chunks does not stay virtual", c -> loopAfterReload(loopBlock));
+            }
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldBugGameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -159,7 +168,12 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
 
     // ---- Framework ----
 
+    private boolean matchesFilter(String name) {
+        return testFilter.isEmpty() || name.toLowerCase(java.util.Locale.ROOT).contains(testFilter);
+    }
+
     private void scenario(String name, Scenario body) {
+        if (!matchesFilter(name)) return;
         try {
             body.run(origin);
             ChronoFieldMod.LOGGER.info("[BugTest] PASS {}", name);
@@ -184,7 +198,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             player.setGameMode(GameType.CREATIVE);
             player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 8.5);
         });
-        context.waitTicks(10);
+        context.waitTicks(3);
         server((level, player) -> {
             for (int dx = -9; dx <= 9; dx++) {
                 for (int dz = -10; dz <= 9; dz++) {
@@ -200,7 +214,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             player.getInventory().clearContent();
             player.setHealth(20.0f);
         });
-        context.waitTicks(3);
+        context.waitTicks(1);
         return c;
     }
 
@@ -633,7 +647,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             player.hurtServer(level, player.damageSources().fellOutOfWorld(), 1000.0f);
             check(player.isAlive(), "the player died in the void with insurance in hand");
         });
-        context.waitTicks(70);
+        context.waitTicks(115);
         server((level, player) -> {
             check(player.isAlive() && player.getY() > c.getY() - 2, "not brought back out of the void, y=" + player.getY());
             player.getInventory().clearContent();
@@ -1015,7 +1029,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             server((level, player) -> saved.set(PocketWatchRewinder.isRewinding(player.getUUID())));
         }
         check(saved.get(), "the fall should have triggered the insurance");
-        context.waitTicks(100);
+        context.waitTicks(115);
         server((level, player) -> {
             check(player.isAlive(), "died after all");
             check(player.getY() < c.getY() + 2 && player.getHealth() > 15.0f,

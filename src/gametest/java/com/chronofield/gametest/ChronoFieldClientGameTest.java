@@ -68,6 +68,11 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        String filter = System.getProperty("chronofield.testFilter", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!filter.isEmpty() && !"client".contains(filter)) {
+            ChronoFieldMod.LOGGER.info("[ClientGameTest] Skipped by chronofield.testFilter={}", filter);
+            return;
+        }
         TestWorldSave save;
         BlockPos persistAnchor;
         try (TestSingleplayerContext sp = context.worldBuilder().create()) {
@@ -1218,7 +1223,7 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
             assertTrue(PocketWatchRewinder.isRewinding(player.getUUID()), "Insurance must start a rewind");
             assertTrue(player.getCooldowns().isOnCooldown(insurance), "Insurance must go on cooldown");
         });
-        context.waitTicks(70);
+        context.waitTicks(115);
         sp.getServer().runOnServer(server -> {
             ServerLevel level = server.overworld();
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
