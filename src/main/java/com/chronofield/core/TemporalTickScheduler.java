@@ -55,6 +55,7 @@ public final class TemporalTickScheduler {
     private static final ThreadLocal<Boolean> IN_EXTRA_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> IN_EXTRA_BLOCK_TICK = ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> IN_EXTRA_FLUID_TICK = ThreadLocal.withInitial(() -> false);
+    private static final ThreadLocal<Boolean> IN_TICK_DEFERRAL = ThreadLocal.withInitial(() -> false);
 
     /**
      * Optional client-side hook registered by ChronoFieldClient to evaluate BlockEntity ticks on ClientLevel
@@ -221,7 +222,12 @@ public final class TemporalTickScheduler {
             // In Stasis / Dilation < 1x, defer by 1 tick so signals & fluids pause cleanly.
             // In Rewind, cancel without rescheduling so future events don't leak into the restored past!
             if (resolved.effectiveMode() != TimeMode.REWIND) {
-                level.scheduleTick(pos, block, 1);
+                IN_TICK_DEFERRAL.set(true);
+                try {
+                    level.scheduleTick(pos, block, 1);
+                } finally {
+                    IN_TICK_DEFERRAL.set(false);
+                }
             }
             return 0;
         }
@@ -262,7 +268,12 @@ public final class TemporalTickScheduler {
         int ticks = resolved.ticksToRun();
         if (ticks == 0) {
             if (resolved.effectiveMode() != TimeMode.REWIND) {
-                level.scheduleTick(pos, fluid, 1);
+                IN_TICK_DEFERRAL.set(true);
+                try {
+                    level.scheduleTick(pos, fluid, 1);
+                } finally {
+                    IN_TICK_DEFERRAL.set(false);
+                }
             }
             return 0;
         }
@@ -270,6 +281,42 @@ public final class TemporalTickScheduler {
             return 1;
         }
         return ticks;
+    }
+
+    /**
+     * Scales newly scheduled block/fluid tick delays (repeaters, comparators, torches, observers,
+     * pistons, buttons, pressure plate release, redstone lamps, fluids) by 1 / effectiveScale so
+     * redstone circuits genuinely slow down in Dilation < 1.0x and speed up in Dilation > 1.0x!
+     */
+    public static int scaleScheduledTickDelay(ServerLevel level, BlockPos pos, int delay) {
+        if (delay <= 0 || IN_TICK_DEFERRAL.get()) return delay;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+            return delay;
+        }
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) return delay;
+        double scale = resolved.effectiveScale();
+        if (scale <= 0.0 || resolved.effectiveMode() == TimeMode.REWIND) {
+            return delay; // Stasis & Rewind are handled by evaluateScheduledBlockTick deferral
+        }
+        if (Math.abs(scale - 1.0) < 0.02) return delay;
+        if (scale > 1.0 && resolved.primaryField().isOverBudgetRightNow()) return delay;
+        return (int) Math.clamp(Math.round(delay / scale), 1L, 1200L);
+    }
+
+    /**
+     * Returns true when an instant redstone trigger (such as a pressure plate entityInside check)
+     * should be skipped on this tick because the block is inside Stasis, Rewind, or a skipped Slow Dilation tick.
+     */
+    public static boolean shouldDelayInstantRedstone(ServerLevel level, BlockPos pos) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+            return false;
+        }
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) return false;
+        return resolved.ticksToRun() <= 0;
     }
 
     public static void runExtraFluidTicks(ServerLevel level, BlockPos pos, Fluid fluid, int extraTicks, ChronoField field) {

@@ -14,8 +14,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
+import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
@@ -592,6 +594,10 @@ public final class CausalityRecorder {
                     Entity spawned = recreated.get();
                     spawned.setUUID(frame.entityId());
                     spawned.absSnapTo(frame.x(), frame.y(), frame.z(), frame.yRot(), frame.xRot());
+                    spawned.setYHeadRot(frame.yHeadRot());
+                    if (spawned instanceof LivingEntity living) {
+                        living.setYBodyRot(frame.yRot());
+                    }
                     if (spawned instanceof FallingBlockEntity falling && falling.time <= 0) {
                         falling.time = 1;
                     }
@@ -600,6 +606,11 @@ public final class CausalityRecorder {
                     }
                     applyFrameToEntity(level, spawned, frame, false);
                     level.addFreshEntity(spawned);
+                    if (spawned instanceof LivingEntity) {
+                        level.getChunkSource().sendToTrackingPlayers(
+                                spawned, new ClientboundRotateHeadPacket(spawned, Mth.packDegrees(frame.yHeadRot()))
+                        );
+                    }
                     return true;
                 }
             } catch (Exception ignored) {
@@ -645,6 +656,8 @@ public final class CausalityRecorder {
         entity.setNoGravity(true);
         entity.setDeltaMovement(Vec3.ZERO);
         entity.fallDistance = 0.0;
+        entity.setRemainingFireTicks(frame.fireTicks());
+        entity.setSharedFlagOnFire(frame.fireTicks() > 0);
 
         if (entity instanceof AbstractArrow arrow) {
             double speedSq = frame.vx() * frame.vx() + frame.vy() * frame.vy() + frame.vz() * frame.vz();
@@ -670,6 +683,11 @@ public final class CausalityRecorder {
 
         if (broadcastSync) {
             level.getChunkSource().sendToTrackingPlayers(entity, ClientboundEntityPositionSyncPacket.of(entity));
+            if (entity instanceof LivingEntity) {
+                level.getChunkSource().sendToTrackingPlayers(
+                        entity, new ClientboundRotateHeadPacket(entity, Mth.packDegrees(frame.yHeadRot()))
+                );
+            }
         }
     }
 

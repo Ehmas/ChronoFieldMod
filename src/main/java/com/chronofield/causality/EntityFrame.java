@@ -33,6 +33,7 @@ public final class EntityFrame {
     private final int fvx, fvy, fvz;
     private final float health;
     private final int specialState; // e.g., TNT fuse ticks
+    private final short fireTicks;
     private final boolean alive;
     @Nullable
     private final CompoundTag respawnNbt;
@@ -46,6 +47,7 @@ public final class EntityFrame {
             int fvx, int fvy, int fvz,
             float health,
             int specialState,
+            short fireTicks,
             boolean alive,
             @Nullable CompoundTag respawnNbt
     ) {
@@ -62,6 +64,7 @@ public final class EntityFrame {
         this.fvz = fvz;
         this.health = health;
         this.specialState = specialState;
+        this.fireTicks = fireTicks;
         this.alive = alive;
         this.respawnNbt = respawnNbt;
         this.estimatedBytes = 104 + (respawnNbt != null ? Math.max(64, respawnNbt.sizeInBytes()) : 0);
@@ -74,6 +77,7 @@ public final class EntityFrame {
         // TNT: remaining fuse. Dropped items: stack size.
         int special = entity instanceof PrimedTnt tnt ? tnt.getFuse()
                 : entity instanceof ItemEntity item ? item.getItem().getCount() : 0;
+        short fireTicks = (short) Math.clamp(entity.getRemainingFireTicks(), 0, Short.MAX_VALUE);
         boolean alive = entity.isAlive() && !entity.isRemoved()
                 && (!(entity instanceof LivingEntity living) || !living.isDeadOrDying());
 
@@ -108,6 +112,7 @@ public final class EntityFrame {
                 (int) Math.round(vel.z * VEL_SCALE),
                 health,
                 special,
+                fireTicks,
                 alive,
                 nbt
         );
@@ -165,6 +170,10 @@ public final class EntityFrame {
         return specialState;
     }
 
+    public int fireTicks() {
+        return fireTicks;
+    }
+
     public boolean alive() {
         return alive;
     }
@@ -178,6 +187,7 @@ public final class EntityFrame {
                 && this.fHeadYaw == other.fHeadYaw
                 && Float.compare(this.health, other.health) == 0
                 && this.specialState == other.specialState
+                && this.fireTicks == other.fireTicks
                 && this.alive == other.alive;
     }
 

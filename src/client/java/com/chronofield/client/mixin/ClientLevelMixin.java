@@ -98,15 +98,27 @@ public abstract class ClientLevelMixin {
 
                 // Drive mob leg walking animation, body/head rotation, and ambient wing/tail age smoothly!
                 if (entity instanceof LivingEntity living) {
+                    LivingEntityAccessor accessor = (LivingEntityAccessor) living;
                     float targetWalkSpeed = (float) Math.min(dist * 4.0, 1.0);
                     living.walkAnimation.update(targetWalkSpeed, 0.4f, 1.0f);
                     living.yBodyRotO = living.yBodyRot;
                     living.yHeadRotO = living.yHeadRot;
-                    // Smoothly turn body yaw toward target yaw while preserving synced head yaw
+                    int headSteps = accessor.chronofield$getLerpHeadSteps();
+                    if (headSteps > 0) {
+                        accessor.chronofield$lerpHeadRotationStep(headSteps, accessor.chronofield$getLerpYHeadRot());
+                        accessor.chronofield$setLerpHeadSteps(headSteps - 1);
+                    }
+                    // Smoothly turn body yaw toward target yaw and keep head within natural angle of torso
                     float yawDiff = wrapDegrees(entity.getYRot() - living.yBodyRot);
                     living.yBodyRot += yawDiff * 0.35f;
+                    float headBodyDiff = wrapDegrees(living.yHeadRot - living.yBodyRot);
+                    if (headBodyDiff > 75.0f) {
+                        living.yBodyRot = living.yHeadRot - 75.0f;
+                    } else if (headBodyDiff < -75.0f) {
+                        living.yBodyRot = living.yHeadRot + 75.0f;
+                    }
                     if (living.getHealth() > 0.0f) {
-                        ((LivingEntityAccessor) living).chronofield$setDead(false);
+                        accessor.chronofield$setDead(false);
                         living.hurtTime = 0;
                         living.deathTime = 0;
                     }

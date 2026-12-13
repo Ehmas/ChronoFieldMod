@@ -46,6 +46,7 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.CocoaBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -137,6 +138,8 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("workers till farmland and harvest sweet berries", this::workerInteractions);
             scenario("chrono orb accelerate mode creates fast temporary field", this::chronoOrbAccelerateMode);
             scenario("capacitor accepts amethyst fuel and resonance bonus", this::capacitorItemFeedingAndResonance);
+            scenario("bugfix_verify: rewind restores mob head rotation and fire state", this::rewindMobHeadAndFire);
+            scenario("bugfix_verify: slow dilation slows redstone repeaters", this::slowDilationRedstone);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             boolean runReloadFrozen = matchesFilter("a frozen item falls again after a restart");
@@ -1689,6 +1692,87 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             level.setBlock(c.east(), Blocks.AIR.defaultBlockState(), 3);
             level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
         });
+    }
+
+    private void rewindMobHeadAndFire(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<java.util.UUID> pigId = new AtomicReference<>();
+        server((level, player) -> {
+            recording(level, "bt_pig_fire", c);
+            var pig = EntityTypes.PIG.create(level, EntitySpawnReason.COMMAND);
+            pig.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            pig.setNoAi(true);
+            pig.setYRot(-90.0f);
+            pig.setYHeadRot(-90.0f);
+            level.addFreshEntity(pig);
+            pigId.set(pig.getUUID());
+        });
+        context.waitTicks(5);
+        server((level, player) -> {
+            LivingEntity pig = (LivingEntity) level.getEntity(pigId.get());
+            pig.setRemainingFireTicks(120);
+            pig.setSharedFlagOnFire(true);
+            pig.setYRot(90.0f);
+            pig.setYHeadRot(90.0f);
+        });
+        context.waitTicks(6);
+        server((level, player) -> {
+            LivingEntity pig = (LivingEntity) level.getEntity(pigId.get());
+            pig.hurtServer(level, level.damageSources().onFire(), 1000.0f);
+        });
+        context.waitTicks(25);
+        // Rewind back into the burning frame (around 30 ticks ago)
+        server((level, player) -> {
+            ChronoField field = ChronoFieldManager.get(level).getField("bt_pig_fire");
+            field.startRewind(28, -1.0);
+            ChronoFieldManager.get(level).markDirtyAndSync(field);
+        });
+        context.waitTicks(32);
+        try {
+            server((level, player) -> {
+                Entity entity = level.getEntity(pigId.get());
+                check(entity instanceof LivingEntity living && living.isAlive(), "Rewound burned pig must be alive");
+                if (entity instanceof LivingEntity living) {
+                    check(living.isOnFire() && living.getRemainingFireTicks() > 0,
+                            "Rewound burned pig must show fire animation (isOnFire=" + living.isOnFire()
+                                    + ", fireTicks=" + living.getRemainingFireTicks() + ")");
+                    float diff = Math.abs(net.minecraft.util.Mth.wrapDegrees(living.getYHeadRot() - 90.0f));
+                    check(diff < 5.0f, "Rewound pig head yaw must match recorded 90 deg, got=" + living.getYHeadRot());
+                    living.discard();
+                }
+            });
+        } finally {
+            removeField("bt_pig_fire");
+        }
+    }
+
+    private void slowDilationRedstone(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos repPos = c.offset(1, 0, 0);
+        BlockPos srcPos = c.offset(0, 0, 0);
+        server((level, player) -> {
+            ChronoFieldManager.get(level).createSphereField("bt_slow_rs", Vec3.atCenterOf(c), 6.0, TimeMode.DILATION, 0.1, true);
+            // DELAY=2 is 4 game ticks in vanilla -> 40 game ticks at 0.1x speed!
+            level.setBlock(repPos, Blocks.REPEATER.defaultBlockState()
+                    .setValue(RepeaterBlock.FACING, Direction.WEST)
+                    .setValue(RepeaterBlock.DELAY, 2), 3);
+        });
+        context.waitTicks(2);
+        server((level, player) -> level.setBlock(srcPos, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3));
+        context.waitTicks(15);
+        try {
+            server((level, player) -> check(!level.getBlockState(repPos).getValue(RepeaterBlock.POWERED),
+                    "2-redstone-tick (4gt) repeater inside 0.1x field must NOT power in 15 ticks!"));
+            context.waitTicks(45);
+            server((level, player) -> check(level.getBlockState(repPos).getValue(RepeaterBlock.POWERED),
+                    "2-redstone-tick (4gt) repeater inside 0.1x field must power after ~40-60 ticks!"));
+        } finally {
+            removeField("bt_slow_rs");
+            server((level, player) -> {
+                level.setBlock(srcPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(repPos, Blocks.AIR.defaultBlockState(), 3);
+            });
+        }
     }
 
     // ---- A frozen item across a restart ----
