@@ -6,6 +6,8 @@ import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
@@ -47,9 +49,24 @@ public final class LoopRecorder {
     private static final class EchoLayer {
         final int layerIndex; // 1-based
         final List<List<BlockDelta>> blockTimeline;
+        final Map<Integer, List<WorkerAction>> workTimeline = new HashMap<>();
         final Map<UUID, List<EchoFrame>> playerTracks = new HashMap<>();
         final Map<UUID, String> playerNames = new HashMap<>();
         final Map<UUID, UUID> activeEchoEntityIds = new HashMap<>();
+        // Why the worker of this layer is idle: during this cycle and during the previous one
+        @Nullable WorkerExecutor.Outcome cycleProblem;
+        @Nullable WorkerExecutor.Outcome lastProblem;
+
+        void report(WorkerExecutor.Outcome outcome) {
+            if (outcome.problem() != null && (cycleProblem == null || cycleProblem.waiting())) {
+                cycleProblem = outcome;
+            }
+        }
+
+        Component status() {
+            WorkerExecutor.Outcome shown = cycleProblem != null ? cycleProblem : lastProblem;
+            return shown != null ? shown.problem() : Component.empty();
+        }
 
         EchoLayer(int layerIndex, int durationTicks) {
             this.layerIndex = layerIndex;
@@ -65,6 +82,14 @@ public final class LoopRecorder {
     private int maxLayers = 1;       // configurable 1..4
     private int cursorTick = 0;
     private boolean applyingReset = false;
+    private boolean workerMode = false;
+
+    // The world as it really is at positions the loop overwrites; put back when playback stops
+    private final Map<BlockPos, BlockState> realBlockStates = new LinkedHashMap<>();
+    private final Map<BlockPos, CompoundTag> realBlockEntityNbt = new HashMap<>();
+    private boolean worldIsVirtual = false;
+    private boolean unsaved = false;          // the persisted recording is out of date
+    private boolean resumeAfterLoad = false;  // workers were running when the world was last saved
 
     // Initial block states captured lazily on first mutation across all layers
     private final Map<BlockPos, BlockState> initialBlockStates = new LinkedHashMap<>();
@@ -120,7 +145,118 @@ public final class LoopRecorder {
 
     public boolean isEphemeralActive() {
         // Ephemeral during playback AND during overdub recording (when prior layers are replaying)
+        // Ghost Workers act on the real world, so their loop is never ephemeral
+        if (workerMode) return false;
         return state == State.PLAYING || (state == State.RECORDING && !recordedLayers.isEmpty());
+    }
+
+    /**
+     * Whether drops at this position would be duplicates because the loop is going to restore the block.
+     */
+    public boolean isVirtualAt(BlockPos pos) {
+        if (!isEphemeralActive()) return false;
+        // While overdubbing a block becomes managed only after it changed, so treat the whole field as virtual
+        return state == State.RECORDING || initialBlockStates.containsKey(pos);
+    }
+
+    public boolean isWorkerMode() {
+        return workerMode;
+    }
+
+    /** Switching modes discards the recording: the two kinds of loop are not interchangeable. */
+    public void setWorkerMode(boolean workerMode, @Nullable ServerLevel level) {
+        if (this.workerMode == workerMode) return;
+        stop(level);
+        this.recordedLayers.clear();
+        this.initialBlockStates.clear();
+        this.initialBlockEntityNbt.clear();
+        this.workerMode = workerMode;
+        this.unsaved = true;
+    }
+
+    /** Whether the saved recording needs writing again; clears the flag. */
+    public boolean consumeUnsaved() {
+        boolean result = unsaved;
+        unsaved = false;
+        return result;
+    }
+
+    /** Restarts workers that were running when the world was saved. */
+    public void resumeIfNeeded(ServerLevel level, ChronoField field) {
+        if (resumeAfterLoad) startPlayback(level, field);
+    }
+
+    public void saveWorkers(CompoundTag tag) {
+        if (!workerMode || recordedLayers.isEmpty()) return;
+        boolean running = resumeAfterLoad || state == State.PLAYING || state == State.RECORDING;
+        tag.putBoolean("WorkersRunning", running);
+        ListTag layers = new ListTag();
+        for (EchoLayer layer : recordedLayers) {
+            ListTag players = new ListTag();
+            layer.playerTracks.forEach((id, frames) -> {
+                CompoundTag player = new CompoundTag();
+                player.putString("Id", id.toString());
+                player.putString("Name", layer.playerNames.getOrDefault(id, "Echo"));
+                player.putLongArray("Frames", WorkerRecordingCodec.encodeFrames(frames));
+                players.add(player);
+            });
+            ListTag actions = new ListTag();
+            layer.workTimeline.forEach((tick, list) -> {
+                for (WorkerAction action : list) {
+                    actions.add(WorkerRecordingCodec.encodeAction(tick, action));
+                }
+            });
+            CompoundTag saved = new CompoundTag();
+            saved.put("Players", players);
+            saved.put("Actions", actions);
+            layers.add(saved);
+        }
+        tag.put("WorkerLayers", layers);
+    }
+
+    public void loadWorkers(CompoundTag tag) {
+        if (!workerMode) return;
+        ListTag layers = tag.getListOrEmpty("WorkerLayers");
+        for (int i = 0; i < layers.size() && i < maxLayers; i++) {
+            CompoundTag saved = layers.getCompoundOrEmpty(i);
+            EchoLayer layer = new EchoLayer(i + 1, durationTicks);
+            ListTag players = saved.getListOrEmpty("Players");
+            for (int p = 0; p < players.size(); p++) {
+                CompoundTag player = players.getCompoundOrEmpty(p);
+                UUID id = UUID.fromString(player.getStringOr("Id", ""));
+                layer.playerNames.put(id, player.getStringOr("Name", "Echo"));
+                layer.playerTracks.put(id, WorkerRecordingCodec.decodeFrames(player.getLongArray("Frames").orElse(new long[0])));
+            }
+            ListTag actions = saved.getListOrEmpty("Actions");
+            for (int a = 0; a < actions.size(); a++) {
+                CompoundTag action = actions.getCompoundOrEmpty(a);
+                layer.workTimeline.computeIfAbsent(action.getIntOr("Tick", 0), k -> new ArrayList<>(1))
+                        .add(WorkerRecordingCodec.decodeAction(action));
+            }
+            recordedLayers.add(layer);
+        }
+        resumeAfterLoad = !recordedLayers.isEmpty() && tag.getBooleanOr("WorkersRunning", false);
+    }
+
+    public void recordWorkerAction(WorkerAction action) {
+        if (!workerMode || state != State.RECORDING || recordingLayer == null) return;
+        recordingLayer.workTimeline.computeIfAbsent(cursorTick, k -> new ArrayList<>(1)).add(action);
+    }
+
+    /** The player took a block action back (Pocket Watch): the workers must not imitate it. */
+    public void retractWorkerAction(BlockPos pos) {
+        if (!workerMode || state != State.RECORDING || recordingLayer == null) return;
+        for (int tick = cursorTick; tick >= 0; tick--) {
+            List<WorkerAction> actions = recordingLayer.workTimeline.get(tick);
+            if (actions == null) continue;
+            for (int i = actions.size() - 1; i >= 0; i--) {
+                WorkerAction action = actions.get(i);
+                if (action.kind() != WorkerAction.Kind.ATTACK && action.pos().equals(pos)) {
+                    actions.remove(i);
+                    return;
+                }
+            }
+        }
     }
 
     public float getProgress() {
@@ -162,6 +298,7 @@ public final class LoopRecorder {
         this.pendingInteractions.clear();
         this.recordingLayer = new EchoLayer(1, this.durationTicks);
         this.state = State.RECORDING;
+        this.unsaved = true;
     }
 
     public void startRecording(ServerLevel level, int durationTicks) {
@@ -177,6 +314,13 @@ public final class LoopRecorder {
         this.recordingLayer = null;
         this.cursorTick = 0;
         this.state = State.PLAYING;
+        this.resumeAfterLoad = false;
+        this.unsaved = true;
+        for (EchoLayer layer : recordedLayers) {
+            layer.cycleProblem = null;
+            layer.lastProblem = null;
+        }
+        captureRealWorld(level);
         restoreInitialState(level);
         spawnEchoesForAllLayers(level, field);
     }
@@ -184,7 +328,12 @@ public final class LoopRecorder {
     public void stop(@Nullable ServerLevel level) {
         if (level != null) {
             cleanupAllEchoes(level);
+            restoreRealWorld(level);
         }
+        // Whatever could not be put back (unloaded chunks) stays in realBlockStates until it can
+        this.worldIsVirtual = false;
+        this.unsaved |= this.state != State.IDLE || this.resumeAfterLoad;
+        this.resumeAfterLoad = false;
         this.state = State.IDLE;
         this.recordingLayer = null;
         this.cursorTick = 0;
@@ -204,7 +353,7 @@ public final class LoopRecorder {
             @Nullable CompoundTag oldBeNbt,
             @Nullable CompoundTag newBeNbt
     ) {
-        if (applyingReset || state != State.RECORDING || recordingLayer == null) return;
+        if (workerMode || applyingReset || state != State.RECORDING || recordingLayer == null) return;
         if (oldState.is(ChronoFieldTags.IMMUNE_BLOCKS) || newState.is(ChronoFieldTags.IMMUNE_BLOCKS)) return;
 
         BlockPos immutablePos = pos.immutable();
@@ -212,6 +361,13 @@ public final class LoopRecorder {
             initialBlockStates.put(immutablePos, oldState);
             if (oldBeNbt != null) {
                 initialBlockEntityNbt.put(immutablePos, oldBeNbt.copy());
+            }
+            if (worldIsVirtual && !realBlockStates.containsKey(immutablePos)) {
+                realBlockStates.put(immutablePos, oldState);
+                unsaved = true;
+                if (oldBeNbt != null) {
+                    realBlockEntityNbt.put(immutablePos, oldBeNbt.copy());
+                }
             }
         }
         if (cursorTick >= 0 && cursorTick < recordingLayer.blockTimeline.size()) {
@@ -296,6 +452,10 @@ public final class LoopRecorder {
             cursorTick = 0;
             restoreInitialState(level);
             cleanupAllEchoes(level);
+            for (EchoLayer layer : recordedLayers) {
+                layer.lastProblem = layer.cycleProblem;
+                layer.cycleProblem = null;
+            }
             spawnEchoesForAllLayers(level, field);
         }
 
@@ -345,6 +505,13 @@ public final class LoopRecorder {
             }
         }
 
+        List<WorkerAction> actions = layer.workTimeline.get(tick);
+        if (actions != null) {
+            for (WorkerAction action : actions) {
+                layer.report(WorkerExecutor.perform(level, field, action));
+            }
+        }
+
         // 2. Drive EchoPhantom entities for this layer along their recorded frames
         for (Map.Entry<UUID, List<EchoFrame>> entry : layer.playerTracks.entrySet()) {
             UUID playerId = entry.getKey();
@@ -372,14 +539,85 @@ public final class LoopRecorder {
             }
             if (echo != null) {
                 echo.applyEchoFrame(level, frame, progress);
+                echo.setStatus(layer.status());
+            }
+        }
+    }
+
+    private void captureRealWorld(ServerLevel level) {
+        if (workerMode || worldIsVirtual) return;
+        worldIsVirtual = true;
+        for (BlockPos pos : initialBlockStates.keySet()) {
+            // Still waiting to be restored: what stands there now is not the real block
+            if (!level.isLoaded(pos) || realBlockStates.containsKey(pos)) continue;
+            realBlockStates.put(pos, level.getBlockState(pos));
+            BlockEntity be = level.getBlockEntity(pos);
+            if (be != null) {
+                realBlockEntityNbt.put(pos, be.saveWithFullMetadata(level.registryAccess()));
             }
         }
     }
 
     private void restoreInitialState(ServerLevel level) {
+        applyStates(level, initialBlockStates, initialBlockEntityNbt);
+    }
+
+    private void restoreRealWorld(ServerLevel level) {
+        applyStates(level, realBlockStates, realBlockEntityNbt);
+        var iterator = realBlockStates.keySet().iterator();
+        while (iterator.hasNext()) {
+            BlockPos pos = iterator.next();
+            if (!level.isLoaded(pos)) continue;
+            realBlockEntityNbt.remove(pos);
+            iterator.remove();
+            unsaved = true;
+        }
+    }
+
+    /** Puts back blocks that were in unloaded chunks when the loop stopped. */
+    public void restorePending(ServerLevel level) {
+        if (state == State.IDLE && !realBlockStates.isEmpty()) restoreRealWorld(level);
+    }
+
+    /** Saved so that a quit or crash during playback cannot leave the loop's past in the world. */
+    public void saveRealWorld(CompoundTag tag) {
+        if (realBlockStates.isEmpty()) return;
+        ListTag blocks = new ListTag();
+        realBlockStates.forEach((pos, blockState) -> {
+            CompoundTag block = new CompoundTag();
+            block.putLong("Pos", pos.asLong());
+            block.put("State", WorkerRecordingCodec.encodeState(blockState));
+            CompoundTag blockEntity = realBlockEntityNbt.get(pos);
+            if (blockEntity != null) block.put("Nbt", blockEntity.copy());
+            blocks.add(block);
+        });
+        tag.put("LoopRealWorld", blocks);
+    }
+
+    public void loadRealWorld(CompoundTag tag) {
+        ListTag blocks = tag.getListOrEmpty("LoopRealWorld");
+        for (int i = 0; i < blocks.size(); i++) {
+            CompoundTag block = blocks.getCompoundOrEmpty(i);
+            BlockPos pos = BlockPos.of(block.getLongOr("Pos", 0L));
+            realBlockStates.put(pos, WorkerRecordingCodec.decodeState(block.get("State")));
+            block.getCompound("Nbt").ifPresent(nbt -> realBlockEntityNbt.put(pos, nbt));
+        }
+    }
+
+    /** During playback these blocks are overwritten and finally restored, so nothing may be built there. */
+    public boolean isOverwrittenByPlayback(BlockPos pos) {
+        return !workerMode && state == State.PLAYING && initialBlockStates.containsKey(pos);
+    }
+
+    /** While overdubbing, what players place is part of the recording and does not stay in the world. */
+    public boolean isOverdubbing() {
+        return !workerMode && state == State.RECORDING && !recordedLayers.isEmpty();
+    }
+
+    private void applyStates(ServerLevel level, Map<BlockPos, BlockState> states, Map<BlockPos, CompoundTag> blockEntityNbt) {
         applyingReset = true;
         try {
-            for (Map.Entry<BlockPos, BlockState> entry : initialBlockStates.entrySet()) {
+            for (Map.Entry<BlockPos, BlockState> entry : states.entrySet()) {
                 BlockPos pos = entry.getKey();
                 if (!level.isLoaded(pos)) continue;
                 level.setBlock(
@@ -391,7 +629,7 @@ public final class LoopRecorder {
                                 | Block.UPDATE_SKIP_ON_PLACE
                                 | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
                 );
-                CompoundTag beTag = initialBlockEntityNbt.get(pos);
+                CompoundTag beTag = blockEntityNbt.get(pos);
                 if (beTag != null) {
                     BlockEntity be = level.getBlockEntity(pos);
                     if (be != null) {

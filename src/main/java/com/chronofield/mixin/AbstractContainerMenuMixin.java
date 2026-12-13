@@ -1,12 +1,12 @@
 package com.chronofield.mixin;
 
+import net.minecraft.world.CompoundContainer;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -44,7 +44,10 @@ public abstract class AbstractContainerMenuMixin {
         if (slotIndex < 0 || slotIndex >= this.slots.size()) return;
 
         Slot slot = this.slots.get(slotIndex);
-        if (slot.container instanceof Inventory) return; // Player's own inventory
+        // Only storage that exists in the world matters: crafting grids, results, anvil inputs etc. do not
+        if (!(slot.container instanceof BlockEntity || slot.container instanceof CompoundContainer)) {
+            return;
+        }
 
         ItemStack stack = slot.getItem();
         if (stack.isEmpty()) return;

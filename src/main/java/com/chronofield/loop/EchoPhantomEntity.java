@@ -2,6 +2,7 @@ package com.chronofield.loop;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -38,6 +39,9 @@ public class EchoPhantomEntity extends Entity {
     private static final EntityDataAccessor<Integer> DATA_LAYER_INDEX =
             SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.INT);
 
+    private static final EntityDataAccessor<Component> DATA_STATUS =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.COMPONENT);
+
     private int lifetimeWithoutController = 0;
 
     public EchoPhantomEntity(EntityType<?> type, Level level) {
@@ -53,6 +57,7 @@ public class EchoPhantomEntity extends Entity {
         builder.define(DATA_SWINGING, false);
         builder.define(DATA_LOOP_PROGRESS, 0.0f);
         builder.define(DATA_LAYER_INDEX, 1);
+        builder.define(DATA_STATUS, Component.empty());
     }
 
     public String getFieldId() {
@@ -73,6 +78,15 @@ public class EchoPhantomEntity extends Entity {
 
     public boolean isEchoSwinging() {
         return this.entityData.get(DATA_SWINGING);
+    }
+
+    /** Why this Ghost Worker is idle; empty while all is well. */
+    public Component getStatus() {
+        return this.entityData.get(DATA_STATUS);
+    }
+
+    public void setStatus(Component status) {
+        this.entityData.set(DATA_STATUS, status);
     }
 
     public float getLoopProgress() {

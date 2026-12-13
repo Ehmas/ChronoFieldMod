@@ -269,6 +269,13 @@ public final class PhaseShiftPhysics {
         return state != null ? state.storedVelocity : Vec3.ZERO;
     }
 
+    /** The motion a frozen entity will get back, or null if it is not frozen. */
+    @Nullable
+    public HeldMotion heldMotion(UUID entityId) {
+        MomentumState state = tracked.get(entityId);
+        return state != null && state.frozenInStasis ? new HeldMotion(state.storedVelocity, state.originalNoGravity) : null;
+    }
+
     public boolean isLockedInStasis(UUID entityId) {
         MomentumState state = tracked.get(entityId);
         return state != null && state.frozenInStasis;

@@ -1,9 +1,11 @@
 package com.chronofield.core;
 
+import java.util.function.Predicate;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.causality.TickSnapshot;
 import com.chronofield.causality.WorldEventDelta;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.loop.LoopRecorder;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
@@ -64,6 +66,37 @@ public final class ChronoFieldManager {
         return MANAGERS.computeIfAbsent(level, ChronoFieldManager::new);
     }
 
+    @Nullable
+    public static ChronoFieldManager getIfPresent(ServerLevel level) {
+        return MANAGERS.get(level);
+    }
+
+    /** The real motion of an entity a field is holding still, or null. */
+    @Nullable
+    public HeldMotion heldMotion(UUID entityId) {
+        for (ChronoField field : savedData.getFieldsMap().values()) {
+            HeldMotion held = field.getCausalityRecorder().heldMotion(entityId);
+            if (held != null) return held;
+        }
+        return phaseShiftPhysics.heldMotion(entityId);
+    }
+
+    /**
+     * Something changed the block in a way a rewind must not reach back across (it would duplicate
+     * items), so every field covering it starts its history afresh.
+     */
+    public void forgetHistoryAt(BlockPos pos) {
+        for (ChronoField field : savedData.getFieldsMap().values()) {
+            if (field.contains(pos)) field.getCausalityRecorder().forget(level);
+        }
+    }
+
+    public void retractWorkerActionsAt(BlockPos pos) {
+        for (ChronoField field : savedData.getFieldsMap().values()) {
+            if (field.contains(pos)) field.getLoopRecorder().retractWorkerAction(pos);
+        }
+    }
+
     public static void clearLevel(ServerLevel level) {
         ChronoFieldManager mgr = MANAGERS.remove(level);
         if (mgr != null) {
@@ -72,6 +105,20 @@ public final class ChronoFieldManager {
             }
             mgr.phaseShiftPhysics.clear();
             mgr.spatialIndex.clear();
+        }
+    }
+
+    /**
+     * Ends every ephemeral loop so that the world is saved as it really is, not mid-playback.
+     * Worker loops act on the real world: they keep their state and resume on the next load.
+     */
+    public static void stopAllLoops() {
+        for (ChronoFieldManager mgr : MANAGERS.values()) {
+            for (ChronoField field : mgr.savedData.getFieldsMap().values()) {
+                LoopRecorder loop = field.getLoopRecorder();
+                if (!loop.isWorkerMode()) loop.stop(mgr.level);
+                if (loop.consumeUnsaved()) mgr.savedData.setDirty();
+            }
         }
     }
 
@@ -467,6 +514,42 @@ public final class ChronoFieldManager {
         return resolveAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, null);
     }
 
+    public boolean isLoopVirtualAt(BlockPos pos) {
+        List<ChronoField> candidates = spatialIndex.getFieldsAtChunkOf(pos);
+        if (candidates == null || candidates.isEmpty()) return false;
+        for (int i = 0; i < candidates.size(); i++) {
+            ChronoField f = candidates.get(i);
+            if (f.isOperational()
+                    && f.getMode() == TimeMode.LOOP
+                    && f.getLoopRecorder().isVirtualAt(pos)
+                    && f.contains(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a block placed here would be lost: a playing loop is going to overwrite it. */
+    public boolean isOverwrittenByLoop(BlockPos pos) {
+        return anyLoopAt(pos, loop -> loop.isOverwrittenByPlayback(pos));
+    }
+
+    public boolean isOverdubbedAt(BlockPos pos) {
+        return anyLoopAt(pos, LoopRecorder::isOverdubbing);
+    }
+
+    private boolean anyLoopAt(BlockPos pos, Predicate<LoopRecorder> test) {
+        List<ChronoField> candidates = spatialIndex.getFieldsAtChunkOf(pos);
+        if (candidates == null || candidates.isEmpty()) return false;
+        for (int i = 0; i < candidates.size(); i++) {
+            ChronoField f = candidates.get(i);
+            if (f.isOperational() && f.getMode() == TimeMode.LOOP && f.contains(pos) && test.test(f.getLoopRecorder())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean isInEphemeralLoopAt(double x, double y, double z) {
         List<ChronoField> candidates = spatialIndex.getFieldsAtChunkOf(x, z);
         if (candidates == null || candidates.isEmpty()) return false;
@@ -538,6 +621,18 @@ public final class ChronoFieldManager {
                 expiredTemporaryIds.add(field.getId());
                 continue;
             }
+            // A loop that can no longer run must give the real world back before the player can harvest the fake one
+            LoopRecorder loop = field.getLoopRecorder();
+            if (loop.getState() != LoopRecorder.State.IDLE && !field.isPausedUnloadedChunk()
+                    && (field.getMode() != TimeMode.LOOP || (!field.isOperational() && loop.isEphemeralActive()))) {
+                loop.stop(level);
+                broadcastFieldSync(field);
+            }
+            if (field.getMode() == TimeMode.LOOP && field.isOperational()) {
+                loop.resumeIfNeeded(level, field);
+            }
+            loop.restorePending(level);
+            if (loop.consumeUnsaved()) savedData.setDirty();
             if (!field.isOperational()) {
                 if (field.getCausalityRecorder().hasHeldRewoundEntities()) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);

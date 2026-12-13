@@ -1,6 +1,7 @@
 package com.chronofield.client.mixin;
 
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.core.StasisEdge;
 import com.chronofield.mixin.LivingEntityAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.Entity;
@@ -39,6 +40,9 @@ public abstract class ClientLevelMixin {
     private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS = ThreadLocal.withInitial(() -> 0);
     @Unique
     private static final ThreadLocal<BurstStartPose> CHRONOFIELD$BURST_START_POSE = new ThreadLocal<>();
+
+    @Unique
+    private static final ThreadLocal<StasisEdge.Flight> CHRONOFIELD$FLIGHT = new ThreadLocal<>();
 
     @Inject(method = "tickNonPassenger", at = @At("HEAD"), cancellable = true)
     private void chronofield$onClientTickNonPassengerHead(Entity entity, CallbackInfo ci) {
@@ -106,6 +110,7 @@ public abstract class ClientLevelMixin {
             return;
         }
 
+        CHRONOFIELD$FLIGHT.set(StasisEdge.watch(entity));
         int extra = decision.ticksToRun() - 1;
         if (extra > 0) {
             if (entity.getInterpolation() != InterpolationHandler.NO_OP) {
@@ -127,6 +132,11 @@ public abstract class ClientLevelMixin {
     @Inject(method = "tickNonPassenger", at = @At("RETURN"))
     private void chronofield$onClientTickNonPassengerReturn(Entity entity, CallbackInfo ci) {
         int extra = CHRONOFIELD$PENDING_EXTRA_CLIENT_TICKS.get();
+        StasisEdge.Flight flight = CHRONOFIELD$FLIGHT.get();
+        CHRONOFIELD$FLIGHT.remove();
+        if (flight != null) {
+            ClientFieldCache.freezeAtStasisEdge(entity, flight);
+        }
         if (extra <= 0 || CHRONOFIELD$IN_EXTRA_CLIENT_TICK.get()) return;
 
         BurstStartPose startPose = CHRONOFIELD$BURST_START_POSE.get();

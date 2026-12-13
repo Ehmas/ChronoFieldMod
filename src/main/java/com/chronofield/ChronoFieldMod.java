@@ -1,11 +1,18 @@
 package com.chronofield;
 
+import net.minecraft.world.damagesource.DamageTypes;
 import com.chronofield.command.ChronoFieldCommand;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.BlockActionCapture;
+import com.chronofield.watch.PocketWatchRewinder;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
@@ -46,6 +53,36 @@ public class ChronoFieldMod implements ModInitializer {
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
                 ChronoFieldManager.get(level).onChunkStatusChanged(chunk.getPos()));
 
+        // Pocket Watch history, one sample per player per tick
+        ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                PocketWatchRewinder.forget(handler.getPlayer().getUUID()));
+
+        ServerEntityEvents.ENTITY_LOAD.register(BlockActionCapture::onEntityAdded);
+        // Nothing can hurt a player while they are being played backwards
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer && PocketWatchRewinder.isProtected(entity.getUUID()))
+                        || source.is(DamageTypes.GENERIC_KILL));
+        // Death Insurance held in a hand turns a fatal blow into a 10 second rewind
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer player && DeathInsuranceItem.trySave(player, source)));
+        // Ghost Workers record melee hits on creatures
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
+            if (amount > 0 && !(victim instanceof ServerPlayer)
+                    && source.getDirectEntity() instanceof ServerPlayer player
+                    && victim.level() instanceof ServerLevel serverLevel) {
+                TemporalTickScheduler.onPlayerAttack(serverLevel, player, victim, amount);
+            }
+            return true;
+        });
+
+        // Ghost Workers record the blocks players break (placements come from BlockItemPlaceMixin)
+        PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
+            if (world instanceof ServerLevel serverLevel) {
+                TemporalTickScheduler.onPlayerBreakBlock(serverLevel, pos, state, player.getMainHandItem());
+            }
+        });
+
         // Record player block interactions (buttons, levers, doors) during Loop recording
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
             if (!world.isClientSide() && world instanceof ServerLevel serverLevel && player instanceof ServerPlayer sp) {
@@ -77,7 +114,11 @@ public class ChronoFieldMod implements ModInitializer {
 
         // Clean up managers on world unload / server stop
         ServerLevelEvents.UNLOAD.register((server, level) -> ChronoFieldManager.clearLevel(level));
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> ChronoFieldManager.clearAll());
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            ChronoFieldManager.clearAll();
+            PocketWatchRewinder.clearAll();
+        });
 
         LOGGER.info("ChronoField initialized for Minecraft 26.4 (Fabric).");
     }

@@ -1,5 +1,11 @@
 package com.chronofield.causality;
 
+import org.jetbrains.annotations.Nullable;
+import java.util.Set;
+import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.CausalityMode;
 import net.minecraft.core.BlockPos;
@@ -33,8 +39,15 @@ public final class CausalityLedger {
             long recordedGameTime
     ) {}
 
+    /** Who took an item off the ground: a player, or else the container at {@code sourcePos}. */
+    private record Pickup(@Nullable UUID holderPlayerId, BlockPos sourcePos, long recordedGameTime) {}
+
+    private static final int MAX_ENTRIES = 512;
+
     private final List<LedgerEntry> entries = new ArrayList<>();
-    private final List<UUID> extractedItemEntityIds = new ArrayList<>();
+    private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
+    // Gone for good: whoever took them cannot be made to give them back
+    private final Set<UUID> consumed = new LinkedHashSet<>();
 
     public void recordExtraction(UUID playerId, ItemStack stack, BlockPos sourcePos, long gameTime) {
         if (stack.isEmpty()) return;
@@ -46,21 +59,30 @@ public final class CausalityLedger {
         }
     }
 
-    public void recordPickedUpEntity(UUID itemEntityId, UUID playerId, ItemStack stack, BlockPos pos, long gameTime) {
-        extractedItemEntityIds.add(itemEntityId);
-        while (extractedItemEntityIds.size() > 512) {
-            extractedItemEntityIds.removeFirst();
+    public void recordPickedUpEntity(UUID itemEntityId, @Nullable UUID playerId, ItemStack stack, BlockPos pos, long gameTime) {
+        if (stack.isEmpty()) return;
+        pickups.put(itemEntityId, new Pickup(playerId, pos.immutable(), gameTime));
+        if (pickups.size() > MAX_ENTRIES) {
+            pickups.remove(pickups.keySet().iterator().next());
         }
-        recordExtraction(playerId, stack, pos, gameTime);
     }
 
     public boolean wasEntityPickedUp(UUID entityId) {
-        return extractedItemEntityIds.contains(entityId);
+        return pickups.containsKey(entityId);
     }
 
-    /**
-     * Reconciles a restored container against the causality ledger during Rewind.
-     */
+    /** An entity taken by something that keeps it: it must never be respawned. */
+    public void recordConsumed(UUID entityId) {
+        consumed.add(entityId);
+        if (consumed.size() > MAX_ENTRIES) {
+            consumed.remove(consumed.iterator().next());
+        }
+    }
+
+    public boolean wasConsumed(UUID entityId) {
+        return consumed.contains(entityId);
+    }
+
     public void reconcileRestoredContainer(ServerLevel level, BlockPos pos, Container container, long restoredTick) {
         CausalityMode mode = ChronoFieldConfig.get().getCausalityMode();
         Iterator<LedgerEntry> it = entries.iterator();
@@ -99,36 +121,42 @@ public final class CausalityLedger {
      * Reconciles a dropped ItemEntity about to be respawned by Rewind.
      * Returns true if the item is permitted to respawn (and in STRICT mode reclaims it from player).
      */
-    public boolean allowItemEntityRespawn(ServerLevel level, UUID entityId, Item item, int count, long restoredTick) {
-        if (!extractedItemEntityIds.contains(entityId)) {
-            return true;
-        }
-        CausalityMode mode = ChronoFieldConfig.get().getCausalityMode();
-        Iterator<LedgerEntry> it = entries.iterator();
-        while (it.hasNext()) {
-            LedgerEntry entry = it.next();
-            if (entry.recordedGameTime() < restoredTick) continue;
-            Identifier expectedId = BuiltInRegistries.ITEM.getKey(item);
-            if (!entry.itemId().equals(expectedId)) continue;
+    /**
+     * An item that was taken off the ground only goes back there if it can be taken back from
+     * whoever got it, so that it never exists twice.
+     */
+    public boolean allowItemEntityRespawn(ServerLevel level, UUID entityId, ItemStack wanted) {
+        Pickup pickup = pickups.get(entityId);
+        if (pickup == null) return true;
 
-            if (mode == CausalityMode.STRICT) {
-                ServerPlayer player = level.getServer().getPlayerList().getPlayer(entry.holderPlayerId());
-                if (player != null) {
-                    int reclaimed = removeFromPlayerInventory(player.getInventory(), item, count);
-                    if (reclaimed >= count) {
-                        it.remove();
-                        extractedItemEntityIds.remove(entityId);
-                        return true;
-                    }
-                }
-                // Could not reclaim -> deny respawn to prevent duplication
-                return false;
-            } else {
-                // SOFT causality: player keeps item, do not respawn duplicate dropped item
-                return false;
+        Container source = null;
+        if (pickup.holderPlayerId() != null) {
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(pickup.holderPlayerId());
+            if (player != null) source = player.getInventory();
+        } else if (level.isLoaded(pickup.sourcePos())) {
+            source = HopperBlockEntity.getContainerAt(level, pickup.sourcePos());
+        }
+        if (source == null || wanted.isEmpty()) return false;
+
+        int available = 0;
+        for (int i = 0; i < source.getContainerSize(); i++) {
+            ItemStack stack = source.getItem(i);
+            if (ItemStack.isSameItemSameComponents(stack, wanted)) available += stack.getCount();
+        }
+        if (available < wanted.getCount()) return false;
+
+        int remaining = wanted.getCount();
+        for (int i = 0; i < source.getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = source.getItem(i);
+            if (ItemStack.isSameItemSameComponents(stack, wanted)) {
+                int take = Math.min(stack.getCount(), remaining);
+                stack.shrink(take);
+                remaining -= take;
             }
         }
-        return false;
+        source.setChanged();
+        pickups.remove(entityId);
+        return true;
     }
 
     private static int removeFromPlayerInventory(Inventory inv, Item item, int maxToRemove) {
@@ -165,11 +193,13 @@ public final class CausalityLedger {
 
     public void pruneBefore(long minGameTime) {
         entries.removeIf(e -> e.recordedGameTime() < minGameTime);
+        pickups.values().removeIf(p -> p.recordedGameTime() < minGameTime);
     }
 
     public void clear() {
         entries.clear();
-        extractedItemEntityIds.clear();
+        pickups.clear();
+        consumed.clear();
     }
 
     public int entryCount() {

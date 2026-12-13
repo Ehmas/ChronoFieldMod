@@ -30,5 +30,21 @@
   "message.chronofield.auto_rewind_triggered": "Explosion detected! Auto-rewinding field '%s'...",
   "message.chronofield.chain_rewind_triggered": "Triggered synchronized Rewind across %s linked fields",
   "message.chronofield.kinetic_charge": "Kinetic Charge: %s/%s (%s)",
-  "message.chronofield.area_redirect": "Redirected %s frozen projectiles toward target!"
+  "message.chronofield.area_redirect": "Redirected %s frozen projectiles toward target!",
+  "item.chronofield.pocket_watch": "Pocket Watch",
+  "tooltip.chronofield.pocket_watch.desc1": "Plays your last 5 seconds backwards.",
+  "tooltip.chronofield.pocket_watch.desc2": "Right-Click: retrace your steps and undo blocks you broke or placed (30s cooldown)",
+  "message.chronofield.watch_no_history": "Not enough history to rewind yet",
+  "item.chronofield.death_insurance": "Death Insurance",
+  "tooltip.chronofield.death_insurance.desc1": "Held in a hand, a fatal blow rewinds you 10 seconds instead.",
+  "tooltip.chronofield.death_insurance.desc2": "5 minute cooldown. Does not work against /kill.",
+  "message.chronofield.insurance_triggered": "Death Insurance: rewinding!",
+  "status.chronofield.no_depot": "no chest next to the Anchor",
+  "status.chronofield.no_item": "out of %s",
+  "status.chronofield.no_tool": "no suitable tool",
+  "status.chronofield.no_weapon": "no %s in chest",
+  "status.chronofield.depot_full": "chest is full",
+  "status.chronofield.growing": "waiting for crops",
+  "message.chronofield.anchor_locked": "This anchor belongs to someone else",
+  "message.chronofield.bounds_too_far": "That area is too far from the anchor"
 }

@@ -1,6 +1,7 @@
 package com.chronofield.mixin;
 
-import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.causality.ItemMerge;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -17,17 +18,49 @@ public abstract class ItemEntityMixin {
     @Unique
     private ItemStack chronofield$prePickupStack = ItemStack.EMPTY;
 
-    @Inject(method = "playerTouch", at = @At("HEAD"), cancellable = true)
+    // Stack sizes before the merge in progress (server thread only; merging never nests)
+    @Unique
+    private static int chronofield$intoBefore;
+    @Unique
+    private static int chronofield$fromBefore;
+
+    /** A player's dropped items must not mix with others: only the others are rewound. */
+    @Inject(method = "tryToMerge", at = @At("HEAD"), cancellable = true)
+    private void chronofield$keepPlayerDropsApart(ItemEntity other, CallbackInfo ci) {
+        ItemEntity self = (ItemEntity) (Object) this;
+        if (self.entityTags().contains(ChronoFieldTags.PLAYER_DROP)
+                != other.entityTags().contains(ChronoFieldTags.PLAYER_DROP)) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(
+            method = "merge(Lnet/minecraft/world/entity/item/ItemEntity;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/item/ItemEntity;Lnet/minecraft/world/item/ItemStack;)V",
+            at = @At("HEAD")
+    )
+    private static void chronofield$beforeMerge(ItemEntity into, ItemStack intoStack, ItemEntity from, ItemStack fromStack, CallbackInfo ci) {
+        chronofield$intoBefore = intoStack.getCount();
+        chronofield$fromBefore = fromStack.getCount();
+    }
+
+    @Inject(
+            method = "merge(Lnet/minecraft/world/entity/item/ItemEntity;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/item/ItemEntity;Lnet/minecraft/world/item/ItemStack;)V",
+            at = @At("RETURN")
+    )
+    private static void chronofield$afterMerge(ItemEntity into, ItemStack intoStack, ItemEntity from, ItemStack fromStack, CallbackInfo ci) {
+        if (!(into.level() instanceof ServerLevel level)) return;
+        int intoAfter = into.getItem().getCount();
+        int fromAfter = from.isRemoved() || from.getItem().isEmpty() ? 0 : from.getItem().getCount();
+        if (intoAfter == chronofield$intoBefore) return;
+        TemporalTickScheduler.onItemEntitiesMerged(level, into, from, new ItemMerge(
+                into.getUUID(), from.getUUID(), chronofield$intoBefore, chronofield$fromBefore, intoAfter, fromAfter));
+    }
+
+    @Inject(method = "playerTouch", at = @At("HEAD"))
     private void chronofield$onPlayerTouchHead(Player player, CallbackInfo ci) {
         ItemEntity self = (ItemEntity) (Object) this;
         if (!(self.level() instanceof ServerLevel serverLevel)) return;
 
-        if (ChronoFieldManager.get(serverLevel).isInEphemeralLoopAt(self.getX(), self.getY(), self.getZ())) {
-            // Ephemeral Loop anti-dupe: discard virtual dropped item instead of giving real items
-            self.discard();
-            ci.cancel();
-            return;
-        }
         chronofield$prePickupStack = self.getItem().copy();
     }
 
@@ -47,7 +80,7 @@ public abstract class ItemEntityMixin {
         int pickedUp = chronofield$prePickupStack.getCount() - remaining;
         if (pickedUp > 0) {
             ItemStack actual = chronofield$prePickupStack.copyWithCount(pickedUp);
-            TemporalTickScheduler.onItemEntityPickedUp(serverLevel, self, player, actual);
+            TemporalTickScheduler.onItemEntityPickedUp(serverLevel, self, player.getUUID(), self.blockPosition(), actual);
         }
         chronofield$prePickupStack = ItemStack.EMPTY;
     }

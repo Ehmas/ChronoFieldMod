@@ -1,8 +1,17 @@
 package com.chronofield.core;
 
+import org.jetbrains.annotations.Nullable;
+import java.util.function.Consumer;
+import java.util.UUID;
+import com.chronofield.causality.ItemMerge;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.loop.WorkerAction;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -104,6 +113,32 @@ public final class TemporalTickScheduler {
         return resolved.ticksToRun();
     }
 
+    /**
+     * After a tick: if the entity flew past the edge of a Stasis field, freezes it on that edge.
+     *
+     * @return true if it is now frozen
+     */
+    public static boolean freezeAtStasisEdge(ServerLevel level, Entity entity, StasisEdge.Flight flight) {
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        boolean stopped = StasisEdge.stop(entity, flight, (e, from, move) -> {
+            double first = 1.0;
+            for (ChronoField field : manager.getAllFields()) {
+                if (!field.isOperational() || field.getMode() != TimeMode.STASIS || !field.affectsEntity(e)) continue;
+                first = Math.min(first, StasisEdge.stopFraction(
+                        field.getShape(), field.getCenter(), field.getRadius(), field.getBoundingBox(), from, move));
+            }
+            return first;
+        });
+        if (!stopped) return false;
+        ChronoFieldManager.ResolvedFieldState there = manager.resolveAt(
+                entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
+        if (there.effectiveScale() != 0.0 || there.effectiveMode() == TimeMode.REWIND) return false;
+        entity.setDeltaMovement(flight.velocity());
+        manager.getPhaseShiftPhysics().updateBoundaryState(entity, 0.0, true);
+        return true;
+    }
+
     private static void applyNonExemptPlayerTimeScale(Player player, double scale) {
         if (scale <= 0.0) {
             // Stasis: freeze velocity cleanly while keeping connection alive
@@ -124,6 +159,7 @@ public final class TemporalTickScheduler {
             for (int i = 0; i < extraTicks; i++) {
                 if (entity.isRemoved() || !entity.isAlive()) break;
                 if (primaryField.isOverBudgetRightNow()) break;
+                if (ChronoFieldManager.get(level).getPhaseShiftPhysics().isLockedInStasis(entity.getUUID())) break;
                 level.tickNonPassenger(entity);
             }
             // Record a per-real-tick waypoint in SteppedInterpolationTracker for accelerated mobs so
@@ -365,21 +401,35 @@ public final class TemporalTickScheduler {
     }
 
     /**
-     * Records an actual item pickup inside a ChronoField for CausalityLedger anti-dupe.
+     * Records that items left an item entity, for CausalityLedger anti-dupe.
+     *
+     * @param playerId who got them, or null for the container at {@code holderPos}
      */
-    public static void onItemEntityPickedUp(ServerLevel level, ItemEntity itemEntity, Player player, ItemStack pickedUpStack) {
+    public static void onItemEntityPickedUp(
+            ServerLevel level, ItemEntity itemEntity, @Nullable UUID playerId, BlockPos holderPos, ItemStack pickedUpStack
+    ) {
         if (pickedUpStack.isEmpty()) return;
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
-        double x = itemEntity.getX(), y = itemEntity.getY(), z = itemEntity.getZ();
+        long time = level.getGameTime();
+        forFieldsWithHistoryOf(level, itemEntity, field -> field.getCausalityRecorder().ledger()
+                .recordPickedUpEntity(itemEntity.getUUID(), playerId, pickedUpStack, holderPos, time));
+    }
 
-        List<ChronoField> hits = manager.getSpatialIndex().queryPoint(x, y, z);
-        if (!hits.isEmpty()) {
-            long time = level.getGameTime();
-            BlockPos pos = itemEntity.blockPosition();
-            for (ChronoField f : hits) {
-                f.getCausalityRecorder().ledger().recordPickedUpEntity(
-                        itemEntity.getUUID(), player.getUUID(), pickedUpStack, pos, time
-                );
+    /** Something took the entity for good (a mob picked it up, an arrow was collected). */
+    public static void onEntityConsumed(ServerLevel level, Entity entity) {
+        forFieldsWithHistoryOf(level, entity,
+                field -> field.getCausalityRecorder().ledger().recordConsumed(entity.getUUID()));
+    }
+
+    public static void onItemEntitiesMerged(ServerLevel level, ItemEntity into, ItemEntity from, ItemMerge merge) {
+        forFieldsWithHistoryOf(level, into, field -> field.getCausalityRecorder().recordItemMerge(merge));
+    }
+
+    /** Fields whose history holds the entity, plus those it is in right now. */
+    private static void forFieldsWithHistoryOf(ServerLevel level, Entity entity, Consumer<ChronoField> action) {
+        for (ChronoField field : ChronoFieldManager.get(level).getAllFields()) {
+            if (!field.isTemporary() && (field.getCausalityRecorder().tracks(entity.getUUID())
+                    || field.contains(entity.getX(), entity.getY(), entity.getZ()))) {
+                action.accept(field);
             }
         }
     }
@@ -394,6 +444,34 @@ public final class TemporalTickScheduler {
             f.getCausalityRecorder().ledger().recordExtraction(
                     player.getUUID(), extracted, containerPos, level.getGameTime()
             );
+        }
+    }
+
+    public static void onPlayerBreakBlock(ServerLevel level, BlockPos pos, BlockState before, ItemStack mainHand) {
+        Item tool = mainHand.isDamageableItem() ? mainHand.getItem() : Items.AIR;
+        recordWorkerAction(level, WorkerAction.breaking(pos.immutable(), before, tool));
+    }
+
+    public static void onPlayerPlaceBlock(ServerLevel level, BlockPos pos, BlockState before, BlockState after, Item item) {
+        recordWorkerAction(level, WorkerAction.placing(pos.immutable(), before, after, item));
+    }
+
+    public static void onPlayerAttack(ServerLevel level, ServerPlayer player, LivingEntity victim, float damage) {
+        ItemStack held = player.getMainHandItem();
+        Item weapon = held.isDamageableItem() ? held.getItem() : Items.AIR;
+        BlockPos pos = victim.blockPosition();
+        recordWorkerAction(level, WorkerAction.attacking(
+                pos, Blocks.AIR.defaultBlockState(), weapon, player.position(), damage, victim.getType()));
+    }
+
+    private static void recordWorkerAction(ServerLevel level, WorkerAction action) {
+        BlockPos pos = action.pos();
+        List<ChronoField> hits = ChronoFieldManager.get(level).getSpatialIndex()
+                .queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+        for (ChronoField f : hits) {
+            if (f.getMode() == TimeMode.LOOP && f.isOperational()) {
+                f.getLoopRecorder().recordWorkerAction(action);
+            }
         }
     }
 

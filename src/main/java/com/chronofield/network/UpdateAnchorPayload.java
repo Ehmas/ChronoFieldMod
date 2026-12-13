@@ -47,7 +47,8 @@ public record UpdateAnchorPayload(
         LOOP_RECORD,
         LOOP_PLAY,
         LOOP_STOP,
-        TOGGLE_SELF_EXEMPT
+        TOGGLE_SELF_EXEMPT,
+        TOGGLE_GHOST_WORKERS
     }
 
     public static final Type<UpdateAnchorPayload> TYPE = new Type<>(

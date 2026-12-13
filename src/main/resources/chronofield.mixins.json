@@ -7,10 +7,16 @@
     "LevelMixin",
     "ItemEntityMixin",
     "BlockDropMixin",
+    "BlockItemPlaceMixin",
+    "ContainersMixin",
+    "ServerPlayerGameModeMixin",
     "AbstractContainerMenuMixin",
     "AbstractArrowAccessor",
     "LivingEntityAccessor",
-    "ServerGamePacketListenerImplMixin"
+    "ServerGamePacketListenerImplMixin",
+    "EntitySaveMixin",
+    "LivingEntityMixin",
+    "HopperBlockEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1

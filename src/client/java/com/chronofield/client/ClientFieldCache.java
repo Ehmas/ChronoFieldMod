@@ -7,6 +7,7 @@ import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.core.StasisEdge;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
@@ -365,6 +366,22 @@ public final class ClientFieldCache {
             }
         }
         return hits == null ? Collections.emptyList() : hits;
+    }
+
+    /** Client copy of the server's edge stop, so a fast arrow is not drawn deeper than it really is. */
+    public static void freezeAtStasisEdge(Entity entity, StasisEdge.Flight flight) {
+        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
+        boolean stopped = StasisEdge.stop(entity, flight, (e, from, move) -> {
+            double first = 1.0;
+            for (ClientField f : FIELDS.values()) {
+                if (!f.isOperational() || f.mode != TimeMode.STASIS || !f.affectsEntity(e)) continue;
+                first = Math.min(first, StasisEdge.stopFraction(f.shape, f.center, f.radius, f.box, from, move));
+            }
+            return first;
+        });
+        if (stopped) {
+            entity.setDeltaMovement(Vec3.ZERO);
+        }
     }
 
     /**

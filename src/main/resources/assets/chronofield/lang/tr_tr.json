@@ -30,5 +30,21 @@
   "message.chronofield.auto_rewind_triggered": "Patlama algılandı! '%s' alanı otomatik geri sarılıyor...",
   "message.chronofield.chain_rewind_triggered": "%s bağlı alanda senkronize Rewind başlatıldı",
   "message.chronofield.kinetic_charge": "Kinetik Şarj: %s/%s (%s)",
-  "message.chronofield.area_redirect": "%s donmuş mermi hedefe yönlendirildi!"
+  "message.chronofield.area_redirect": "%s donmuş mermi hedefe yönlendirildi!",
+  "item.chronofield.pocket_watch": "Cep Saati",
+  "tooltip.chronofield.pocket_watch.desc1": "Son 5 saniyeni geriye oynatır.",
+  "tooltip.chronofield.pocket_watch.desc2": "Sağ Tık: adımlarını geri al, kırıp koyduğun bloklar eski hâline dönsün (30 sn bekleme)",
+  "message.chronofield.watch_no_history": "Geri saracak kadar geçmiş henüz yok",
+  "item.chronofield.death_insurance": "Ölüm Sigortası",
+  "tooltip.chronofield.death_insurance.desc1": "Elindeyken ölümcül darbe seni 10 saniye geri sarar.",
+  "tooltip.chronofield.death_insurance.desc2": "5 dk bekleme süresi. /kill komutuna karşı işlemez.",
+  "message.chronofield.insurance_triggered": "Ölüm Sigortası: geri sarılıyor!",
+  "status.chronofield.no_depot": "çapanın yanında sandık yok",
+  "status.chronofield.no_item": "%s bitti",
+  "status.chronofield.no_tool": "uygun alet yok",
+  "status.chronofield.no_weapon": "sandıkta %s yok",
+  "status.chronofield.depot_full": "sandık dolu",
+  "status.chronofield.growing": "ekin büyümesini bekliyor",
+  "message.chronofield.anchor_locked": "Bu çapa başkasına ait",
+  "message.chronofield.bounds_too_far": "Bu alan çapadan çok uzak"
 }

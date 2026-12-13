@@ -24,7 +24,7 @@ public abstract class BlockDropMixin {
     )
     private static void chronofield$onPopResource(Level level, BlockPos pos, ItemStack stack, CallbackInfo ci) {
         if (level instanceof ServerLevel serverLevel
-                && ChronoFieldManager.get(serverLevel).isInEphemeralLoopAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
+                && ChronoFieldManager.get(serverLevel).isLoopVirtualAt(pos)) {
             ci.cancel();
         }
     }
@@ -36,7 +36,7 @@ public abstract class BlockDropMixin {
     )
     private static void chronofield$onPopResourceFromFace(Level level, BlockPos pos, Direction direction, ItemStack stack, CallbackInfo ci) {
         if (level instanceof ServerLevel serverLevel
-                && ChronoFieldManager.get(serverLevel).isInEphemeralLoopAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
+                && ChronoFieldManager.get(serverLevel).isLoopVirtualAt(pos)) {
             ci.cancel();
         }
     }

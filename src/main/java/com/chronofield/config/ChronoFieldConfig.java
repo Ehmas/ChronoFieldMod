@@ -30,6 +30,8 @@ public class ChronoFieldConfig {
     public double minTimeScale = 0.05;
     public double maxTimeScale = 4.0;
     public int maxSurvivalRadius = 16;
+    // Only whoever placed an anchor (or an operator) may change its settings
+    public boolean anchorOwnerOnly = true;
     public int maxCreativeRadius = 64;
 
     // Survival Temporal Flux economy

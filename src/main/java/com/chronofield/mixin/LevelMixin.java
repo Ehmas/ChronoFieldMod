@@ -3,6 +3,7 @@ package com.chronofield.mixin;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
+import com.chronofield.watch.BlockActionCapture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -46,6 +47,16 @@ public abstract class LevelMixin {
     )
     private void chronofield$redirectBlockEntityTick(TickingBlockEntity ticker) {
         TemporalTickScheduler.tickBlockEntityWithTemporalControl((Level) (Object) this, ticker);
+    }
+
+    @Inject(
+            method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+            at = @At("HEAD")
+    )
+    private void chronofield$captureForPocketWatch(BlockPos pos, BlockState newState, int flags, int recursionLeft, CallbackInfoReturnable<Boolean> cir) {
+        if ((Object) this instanceof ServerLevel serverLevel) {
+            BlockActionCapture.onSetBlock(serverLevel, pos);
+        }
     }
 
     @Inject(

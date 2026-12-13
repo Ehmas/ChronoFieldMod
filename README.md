@@ -41,6 +41,7 @@
 - **Anchor Hedef Filtresi:** Varsayılan olarak her şeyi etkiler (`All`); istersen arama destekli mob listesinden belirli mobları ekleyip çıkarabilir (`Only` / `Excl`) veya yalnızca düşman/mermi hedefleyebilirsin (`Host`).
 - **Senkronize Anchor Zinciri:** Birden fazla Zaman Çapasını birbirine bağlayıp tek merkezden kontrol et (Mod, Aktif/Pasif, Stasis, Rewind, Geçmiş Temizleme ve Analog Redstone senkronizasyonu).
 - **Patlamaya Tam Dayanıklı Çapa:** Zaman Çapası TNT, Creeper, Wither, Ender Dragon ve pistonlardan etkilenmez; yalnızca oyuncu tarafından kırılabilir.
+- **Loop sonrası gerçek dünya:** Normal Loop oynatımı durdurulduğunda (veya alan kapandığında) dünya, oynatımdan önceki gerçek hâline döner; böylece eşya kopyalanamaz.
 - **Akıllı Menü Deneyimi:** Anchor menüsündeyken tek oyunculuda oyun durur; yaptığın değişiklikler **`Done`** tuşuna basana kadar uygulanmaz (`Cancel` veya `ESC` ile iptal edilir).
 - **Sınır Görünürlüğü:** Her alan için sınırı `Full` (tam efekt), `Line` (sadece çerçeve) veya `Off` (tamamen görünmez) olarak ayarlayabilirsin.
 - **Düşük Yük Mimarisi:** Chunk bazlı uzamsal indeksleme (`ChunkFieldIndex`) sayesinde alan olmayan chunk'larda O(1) hızlı çıkış yapar; alan başına TPS bütçesi koruması içerir.
@@ -129,6 +130,70 @@ Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılı
 | **Toplu Mermi Yönlendirme** | Yakında donmuş mermiler varken havaya **Eğil + Sağ Tık** | 12 blok içindeki tüm donmuş mermileri nişan aldığın noktaya veya moba (48 blok menzil) çevirir. |
 | **Seçim / Bağlantı Temizleme** | Yakında donmuş mermi yokken havaya **Eğil + Sağ Tık** | Hafızadaki Köşe 1 / Köşe 2 ve Chrono-Link seçimini temizler. |
 | **Anchor Menüsü Açma** | Köşe seçimi yokken Anchor'a **Sağ Tık** | Doğrudan Zaman Çapası menüsünü açar. |
+
+---
+
+## Cep Saati (`Pocket Watch`)
+
+**Sağ Tık:** son 5 saniyeni 2 kat hızla geriye oynatır: geçtiğin yoldan geri gidersin; can, açlık, hava ve yanma da geri döner. Bu sırada hasar almazsın. Survival'da 30 sn bekleme süresi vardır.
+
+Bu sürede kırdığın bloklar geri gelir, koyduğun bloklar kaldırılıp eşyası sana iade edilir.
+
+- Geri gelen bloğun düşürdüğü eşya yerden veya envanterinden geri alınır. Onu attıysan, harcadıysan ya da sandığa koyduysan ve envanterinde aynısından başka yoksa blok kırık kalır.
+- Kırdığın yere bu arada kum, çakıl gibi bir şey düştüyse o blok geri gelmez.
+- Sandık, fırın gibi içi dolu bloklar geri alınmaz. Kova, çapa ve kemik tozu işlemleri de geri alınmaz.
+- Moblar, mermiler ve attığın eşyalar etkilenmez.
+
+Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın Külçesi.
+
+---
+
+## Güvenlik
+
+- Bir Zaman Çapasının ayarlarını (menü ve Faz Kumpası) yalnızca onu koyan oyuncu veya operatör değiştirebilir; doğuş koruması da geçerlidir. Kapatmak için `config/chronofield.json` içinde `anchorOwnerOnly: false`. Bu sürümden önce koyulan çapaların sahibi yoktur.
+- Hayatta kalma modunda Faz Kumpası ile alan çapadan uzağa taşınamaz.
+- Çapa ayar paketlerine hız sınırı vardır.
+- İşçiler yalnızca sandıktan aldıkları eşyanın bloğunu koyabilir (oynanmış kayıt dosyasına karşı).
+
+---
+
+## Geri sarma ve döngü kuralları
+
+- Senin yere attığın veya ölünce düşen eşyalar geri sarılmaz; yerinde kalır.
+- Geri sarılan bir bloktan veya mobdan topladığın eşya envanterinden geri alınır. Harcadıysan (ör. işlediysen) geri alınamaz; blok yine de geri gelir.
+- Loop oynarken, döngünün üzerine yazacağı noktaya blok koyulamaz (yoksa kaybolurdu). Üst katman kaydederken koyduğun bloklar harcanmaz.
+- Geri sarılan alanda kırktığın koyunun yünü geri alınır ama koyun kırkılmış kalır.
+
+---
+
+## Ölüm Sigortası (`Death Insurance`)
+
+Ana veya sol elde tutarken ölümcül darbe alırsan ölmek yerine **10 saniye** geriye oynatılırsın (Cep Saati gibi, blokların da geri alınır). Envanterde durması yetmez.
+
+- 5 dakika bekleme süresi vardır. Zararlı efektler (zehir, wither vb.) temizlenir, geri sarmadan sonra 2 sn hasar almazsın.
+- `/kill` komutuna karşı işlemez. Dünyaya yeni girdiysen veya boyut değiştirdiysen geçmiş kısa olur.
+
+Tarif: üstte Yankı Parçası, ortada Cep Saati ve iki yanında Elmas, altta Altın Elma.
+
+---
+
+## Hayalet İşçiler
+
+1. Zaman Çapasının **bitişiğine bir sandık** koy (depo).
+2. Çapa menüsünde `Mode: LOOP` ve `Workers: ON` seç, sonra `Rec` tuşuna bas.
+3. Kayıt süresince alanın içinde blok kır, koy veya yaratıklara yakın dövüşle vur. Kayıt bitince hayaletler bunları **gerçekten** tekrarlar.
+
+**Savaş yankısı:** hayalet, kayıtta vurduğun yerin yakınındaki aynı türden yaratığa (canavar vurduysan herhangi bir canavara) aynı hasarı verir.
+Silahla vurduysan aynı silah sandıkta olmalıdır (aşınır). Oyunculara, isim verilmiş yaratıklara ve evcil hayvanlara asla vurmaz. Ölen yaratığın düşürdükleri sandığa girer.
+
+**Durum yazısı:** işçi bir şey yapamıyorsa adının yanında nedeni yazar (sandık yok, malzeme bitti, alet/silah yok, sandık dolu, ekin büyüyor).
+
+- Koydukları bloklar sandıktan harcanır, kırdıklarından düşenler sandığa girer.
+- Ekinleri yalnızca yeniden olgunlaştığında toplarlar.
+- Kazma gerektiren bloklar için sandıkta uygun alet olmalıdır (aşınır).
+- Sandık, fırın gibi içi dolu bloklar ile kapı ve yatak gibi iki parçalı bloklara dokunmazlar.
+- Bir işçi iş yaptığında o alanın Rewind geçmişi temizlenir (eşya kopyalanmasını önlemek için).
+- İşçi kayıtları dünyayla birlikte kaydedilir; dünyaya yeniden girince çalışmaya devam eder. (Workers kapalı, normal Loop kayıtları kaydedilmez.)
 
 ---
 
