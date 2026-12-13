@@ -138,6 +138,8 @@ Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılı
 
 **Sağ Tık:** son 5 saniyeni 2 kat hızla geriye oynatır: geçtiğin yoldan geri gidersin; can, açlık, hava ve yanma da geri döner. Bu sırada hasar almazsın. Survival'da 30 sn bekleme süresi vardır.
 
+**Eğil + Sağ Tık (Temporal Bookmark):** o anki konumunu 15 saniyeliğine işaretler; süre dolmadan tekrar Eğil + Sağ Tık yaparsan işaretlenen noktaya geri atlarsın. Süre `temporalBookmarkTicks` ayarından değiştirilir.
+
 Bu sürede kırdığın bloklar geri gelir, koyduğun bloklar kaldırılıp eşyası sana iade edilir.
 
 - Geri gelen bloğun düşürdüğü eşya yerden veya envanterinden geri alınır. Onu attıysan, harcadıysan ya da sandığa koyduysan ve envanterinde aynısından başka yoksa blok kırık kalır.
@@ -235,11 +237,12 @@ Birden fazla odayı veya bölgeyi tek bir ana Anchor'dan kontrol etmek için:
 
 - **Zaman Küresi (`Chrono Orb`):**
   - **Sağ Tık:** Fırlatır; çarptığı yerde geçici bir cep alanı açar.
-  - **Eğil + Sağ Tık:** Modu değiştirir — **STASIS** (`0.0x`, 6 sn) veya **SLOW-MO** (`0.15x`, 8 sn).
+  - **Eğil + Sağ Tık:** Modu değiştirir — **STASIS** (`0.0x`, 6 sn), **SLOW-MO** (`0.15x`, 8 sn) veya **ACCELERATE** (hızlandırma).
   - Kendini atan oyuncu o cep alanından otomatik muaf tutulur. Süresi dolunca alan kendiliğinden kaybolur.
 - **Zamansal Kapasitör (`Temporal Capacitor`):**
   - Creative modda yerleştirilen veya `/chronofield` komutuyla açılan alanlar sınırsız Flux kullanır.
   - Survival modda Anchor'ın bitişiğine (6 yönden herhangi birine) bir veya daha fazla **Zamansal Kapasitör** koyarak Flux sağlayabilirsin. Kapasitöre sağ tıklayarak anlık doluluğunu görebilir veya XP aktarabilirsin; Redstone sinyali pasif şarj hızını artırır.
+  - Sağ tıkla verilen yakıtlar anında Flux ekler: Redstone (150), Ametist Parçası (250), Ender İncisi (500), Ametist Bloğu (1000), Redstone Bloğu (1350), Saat (1500), Yankı Parçası (2500), Nether Yıldızı (10000).
 
 ---
 
@@ -306,7 +309,7 @@ Bu depo doğrudan derlenebilir kaynak kodu ve Gradle Wrapper'ı içerir; ayrıca
 
 ### 1. Depoyu İndir
 ```bash
-git clone https://github.com/PavahGit/ChronoFieldMod.git
+git clone https://github.com/Ehmas/ChronoFieldMod.git
 cd ChronoFieldMod
 ```
 
