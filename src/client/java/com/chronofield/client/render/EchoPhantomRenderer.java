@@ -9,9 +9,14 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.item.ItemModelResolver;
+import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -36,10 +41,14 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         public float walkSpeed;
         public int layerIndex = 1;
         public String sourceName = "Echo";
+        public final ItemStackRenderState heldItemState = new ItemStackRenderState();
     }
+
+    private final ItemModelResolver itemModelResolver;
 
     public EchoPhantomRenderer(EntityRendererProvider.Context context) {
         super(context);
+        this.itemModelResolver = context.getItemModelResolver();
     }
 
     @Override
@@ -59,12 +68,19 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         state.walkSpeed = (float) Math.min(1.0, horiz * 4.5);
         state.layerIndex = entity.getLayerIndex();
         state.sourceName = entity.getSourcePlayerName();
-        Component label = Component.literal("Echo #" + state.layerIndex + ": " + state.sourceName);
+        Component label = Component.translatable("entity.chronofield.echo_label", state.layerIndex, state.sourceName);
         Component status = entity.getStatus();
         state.nameTag = status.getString().isEmpty()
                 ? label
                 : label.copy().append(Component.literal(" [").append(status).append("]").withStyle(ChatFormatting.YELLOW));
         state.nameTagAttachment = NAME_TAG_OFFSET;
+
+        ItemStack held = entity.getHeldItem();
+        if (!held.isEmpty()) {
+            this.itemModelResolver.updateForNonLiving(state.heldItemState, held, ItemDisplayContext.THIRD_PERSON_RIGHT_HAND, entity);
+        } else {
+            state.heldItemState.clear();
+        }
     }
 
     @Override
@@ -83,6 +99,7 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         int r = rgb[0], g = rgb[1], b = rgb[2];
         int hr = Math.min(255, r + 45), hg = Math.min(255, g + 35), hb = Math.min(255, b + 35);
         float stride = (float) Math.sin(state.ageInTicks * 0.65f) * 0.16f * state.walkSpeed;
+        float armLift = state.swinging ? 0.25f : 0.0f;
 
         collector.submitCustomGeometry(poseStack, RenderTypes.debugQuads(), (pose, consumer) -> {
             // Animated walking legs
@@ -90,13 +107,23 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
             drawBox(pose, consumer, 0.02f, 0.0f, -0.11f - stride, 0.22f, 0.72f, 0.11f - stride, r, g, b, bodyAlpha);
             // Torso
             drawBox(pose, consumer, -0.24f, 0.72f, -0.12f, 0.24f, 1.38f, 0.12f, r, g, b, bodyAlpha + 20);
-            // Animated arms (swing opposite to legs, raise right arm on interaction)
-            float armLift = state.swinging ? 0.25f : 0.0f;
+            // Animated arms (swing opposite to legs, raise hand on interaction)
             drawBox(pose, consumer, -0.44f, 0.74f, -0.10f - stride * 0.8f, -0.24f, 1.36f, 0.10f - stride * 0.8f, r, g, b, bodyAlpha);
             drawBox(pose, consumer, 0.24f, 0.74f + armLift, -0.10f + stride * 0.8f, 0.44f, 1.36f + armLift, 0.10f + stride * 0.8f, r, g, b, bodyAlpha);
             // Head
             drawBox(pose, consumer, -0.22f, 1.40f, -0.22f, 0.22f, 1.84f, 0.22f, hr, hg, hb, bodyAlpha + 40);
         });
+
+        // Render recorded held item in the phantom's active hand
+        if (!state.heldItemState.isEmpty()) {
+            poseStack.pushPose();
+            poseStack.translate(0.34f, 0.82f + armLift, 0.14f + stride * 0.8f);
+            poseStack.rotateDegrees(Axis.YP, 180.0f);
+            poseStack.rotateDegrees(Axis.XP, state.swinging ? -25.0f : 0.0f);
+            poseStack.scale(0.85f, 0.85f, 0.85f);
+            state.heldItemState.submit(poseStack, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, 0);
+            poseStack.popPose();
+        }
 
         poseStack.popPose();
     }

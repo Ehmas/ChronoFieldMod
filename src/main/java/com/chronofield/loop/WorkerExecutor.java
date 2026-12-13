@@ -1,19 +1,20 @@
 package com.chronofield.loop;
 
-import net.minecraft.world.entity.animal.equine.AbstractHorse;
-import net.minecraft.world.entity.decoration.ArmorStand;
-import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.level.block.CocoaBlock;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.Container;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -21,21 +22,32 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.entity.projectile.arrow.SpectralArrow;
+import net.minecraft.world.item.BoneMealItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CocoaBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
+import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
@@ -82,6 +94,8 @@ public final class WorkerExecutor {
             case BREAK -> breakBlock(level, depot, action);
             case PLACE -> placeBlock(level, depot, action);
             case ATTACK -> attack(level, field, depot, action);
+            case SHOOT -> shootArrow(level, field, depot, action);
+            case INTERACT -> interactBlock(level, depot, action);
         };
     }
 
@@ -270,6 +284,189 @@ public final class WorkerExecutor {
             ChronoFieldManager.get(level).forgetHistoryAt(target.blockPosition());
         }
         return Outcome.FINE;
+    }
+
+    /** The echo fires a real arrow using a bow and arrow from the depot along the recorded trajectory. */
+    private static Outcome shootArrow(ServerLevel level, ChronoField field, @Nullable Container depot, WorkerAction action) {
+        Vec3 origin = action.origin();
+        Vec3 velocity = action.velocity();
+        if (origin == null || velocity == null || velocity.lengthSqr() <= 1.0E-4) {
+            return Outcome.FINE;
+        }
+        if (!field.contains(origin.x, origin.y, origin.z)) return Outcome.FINE;
+        if (depot == null) return Outcome.missing("no_depot");
+
+        Item bowItem = action.item() != Items.AIR ? action.item() : Items.BOW;
+        ItemStack bow = find(depot, bowItem);
+        if (bow.isEmpty()) {
+            return Outcome.missing("no_weapon", Component.translatable(bowItem.getDescriptionId()));
+        }
+
+        Item preferredAmmo = action.ammo() != Items.AIR ? action.ammo() : Items.ARROW;
+        int arrowSlot = findSlot(depot, preferredAmmo);
+        if (arrowSlot < 0 && preferredAmmo != Items.ARROW) {
+            arrowSlot = findSlot(depot, Items.ARROW);
+        }
+        if (arrowSlot < 0) {
+            return Outcome.missing("no_item", Component.translatable(preferredAmmo.getDescriptionId()));
+        }
+
+        ItemStack consumed = depot.removeItem(arrowSlot, 1);
+        if (consumed.isEmpty()) {
+            return Outcome.missing("no_item", Component.translatable(preferredAmmo.getDescriptionId()));
+        }
+
+        ItemStack bowSnapshot = bow.copy();
+        if (bow.isDamageableItem()) {
+            bow.hurtAndBreak(1, level, null, broken -> {});
+        }
+        depot.setChanged();
+
+        ItemStack pickupStack = consumed.copyWithCount(1);
+        AbstractArrow projectile = consumed.is(Items.SPECTRAL_ARROW)
+                ? new SpectralArrow(level, origin.x, origin.y, origin.z, pickupStack, bowSnapshot)
+                : new Arrow(level, origin.x, origin.y, origin.z, pickupStack, bowSnapshot);
+        projectile.pickup = AbstractArrow.Pickup.ALLOWED;
+
+        Vec3 clampedVel = velocity.length() > 3.2 ? velocity.normalize().scale(3.2) : velocity;
+        projectile.setDeltaMovement(clampedVel);
+        double horiz = Math.hypot(clampedVel.x, clampedVel.z);
+        projectile.setYRot((float) (Math.atan2(clampedVel.x, clampedVel.z) * (180.0 / Math.PI)));
+        projectile.setXRot((float) (Math.atan2(clampedVel.y, horiz) * (180.0 / Math.PI)));
+        projectile.yRotO = projectile.getYRot();
+        projectile.xRotO = projectile.getXRot();
+
+        double baseDamage = Float.isFinite(action.damage()) ? Math.clamp(action.damage(), 1.0, 4.0) : 2.0;
+        projectile.setBaseDamage(baseDamage);
+        projectile.setCritArrow(baseDamage >= 2.5);
+
+        level.addFreshEntity(projectile);
+        level.playSound(null, origin.x, origin.y, origin.z, SoundEvents.ARROW_SHOOT, SoundSource.PLAYERS, 0.8f, 1.0f);
+        return Outcome.FINE;
+    }
+
+    /** Replays safe block interactions: bonemeal fertilizing, sweet berry harvesting, and hoe/shovel/axe transforms. */
+    private static Outcome interactBlock(ServerLevel level, @Nullable Container depot, WorkerAction action) {
+        BlockPos pos = action.pos();
+        BlockState current = level.getBlockState(pos);
+        if (!level.getWorldBorder().isWithinBounds(pos)) return Outcome.FINE;
+
+        // 1. Bone Meal fertilizing
+        if (action.item() == Items.BONE_MEAL) {
+            if (current.isAir() || current.is(ChronoFieldTags.IMMUNE_BLOCKS)) return Outcome.FINE;
+            if (depot == null) return Outcome.missing("no_depot");
+            int slot = findSlot(depot, Items.BONE_MEAL);
+            if (slot < 0) {
+                return Outcome.missing("no_item", Component.translatable(Items.BONE_MEAL.getDescriptionId()));
+            }
+            ItemStack single = depot.getItem(slot).copyWithCount(1);
+            if (BoneMealItem.growCrop(single, level, pos)) {
+                depot.removeItem(slot, 1);
+                depot.setChanged();
+                level.levelEvent(1505, pos, 15);
+                ChronoFieldManager.get(level).forgetHistoryAt(pos);
+            }
+            return Outcome.FINE;
+        }
+
+        // 2. Sweet Berry Bush harvesting
+        if (current.getBlock() instanceof SweetBerryBushBlock) {
+            int age = current.getValue(SweetBerryBushBlock.AGE);
+            if (age < 2) return Outcome.growing();
+            if (depot == null) return Outcome.missing("no_depot");
+            int count = 1 + level.getRandom().nextInt(2) + (age == 3 ? 1 : 0);
+            List<ItemStack> drops = List.of(new ItemStack(Items.SWEET_BERRIES, count));
+            if (!fits(depot, drops)) return Outcome.missing("depot_full");
+            level.setBlock(pos, current.setValue(SweetBerryBushBlock.AGE, 1), Block.UPDATE_CLIENTS);
+            deposit(level, depot, pos, drops.getFirst());
+            depot.setChanged();
+            level.playSound(null, pos, SoundEvents.SWEET_BERRY_BUSH_PICK_BERRIES, SoundSource.BLOCKS,
+                    1.0f, 0.8f + level.getRandom().nextFloat() * 0.4f);
+            ChronoFieldManager.get(level).forgetHistoryAt(pos);
+            return Outcome.FINE;
+        }
+
+        // 3. Safe tool block transformations (Hoe tilling, Shovel pathing, Axe stripping)
+        BlockState after = action.after();
+        if (!isValidToolTransform(level, pos, action.item(), action.before(), current, after)) {
+            return Outcome.FINE;
+        }
+        if (depot == null) return Outcome.missing("no_depot");
+
+        ItemStack tool = findMatchingTool(depot, action.item());
+        if (tool.isEmpty()) return Outcome.missing("no_tool");
+
+        if (!level.setBlock(pos, after, Block.UPDATE_ALL)) return Outcome.FINE;
+        if (tool.isDamageableItem()) {
+            tool.hurtAndBreak(1, level, null, broken -> {});
+        }
+        depot.setChanged();
+
+        SoundEvent sound = SoundEvents.HOE_TILL.value();
+        if (action.item().builtInRegistryHolder().is(ItemTags.SHOVELS)) {
+            sound = SoundEvents.SHOVEL_FLATTEN.value();
+        } else if (action.item().builtInRegistryHolder().is(ItemTags.AXES)) {
+            sound = SoundEvents.AXE_STRIP.value();
+        }
+        level.playSound(null, pos, sound, SoundSource.BLOCKS, 1.0f, 1.0f);
+        ChronoFieldManager.get(level).forgetHistoryAt(pos);
+        return Outcome.FINE;
+    }
+
+    private static int findSlot(Container depot, Item item) {
+        if (item == Items.AIR) return -1;
+        for (int i = 0; i < depot.getContainerSize(); i++) {
+            ItemStack stack = depot.getItem(i);
+            if (!stack.isEmpty() && stack.is(item)) return i;
+        }
+        return -1;
+    }
+
+    private static ItemStack findMatchingTool(Container depot, Item recorded) {
+        ItemStack exact = find(depot, recorded);
+        if (!exact.isEmpty()) return exact;
+        TagKey<Item> tag = null;
+        if (recorded.builtInRegistryHolder().is(ItemTags.HOES)) tag = ItemTags.HOES;
+        else if (recorded.builtInRegistryHolder().is(ItemTags.SHOVELS)) tag = ItemTags.SHOVELS;
+        else if (recorded.builtInRegistryHolder().is(ItemTags.AXES)) tag = ItemTags.AXES;
+        if (tag != null) {
+            for (int i = 0; i < depot.getContainerSize(); i++) {
+                ItemStack stack = depot.getItem(i);
+                if (!stack.isEmpty() && stack.is(tag)) return stack;
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    /** Whitelists safe vanilla tool transformations so edited saves cannot conjure arbitrary blocks. */
+    public static boolean isValidToolTransform(ServerLevel level, BlockPos pos, Item tool,
+                                               BlockState recordedBefore, BlockState current, BlockState after) {
+        if (tool == Items.AIR || !isWorkable(current) || !isWorkable(after)) return false;
+        if (current.getBlock() != recordedBefore.getBlock() || current.getBlock() == after.getBlock()) return false;
+
+        if (tool.builtInRegistryHolder().is(ItemTags.HOES)) {
+            if (after.is(Blocks.FARMLAND)) {
+                return level.getBlockState(pos.above()).isAir()
+                        && (current.is(Blocks.DIRT) || current.is(Blocks.GRASS_BLOCK) || current.is(Blocks.DIRT_PATH));
+            }
+            if (after.is(Blocks.DIRT)) {
+                return current.is(Blocks.COARSE_DIRT) || current.is(Blocks.ROOTED_DIRT);
+            }
+            return false;
+        }
+        if (tool.builtInRegistryHolder().is(ItemTags.SHOVELS)) {
+            return after.is(Blocks.DIRT_PATH)
+                    && level.getBlockState(pos.above()).isAir()
+                    && (current.is(Blocks.GRASS_BLOCK) || current.is(Blocks.DIRT) || current.is(Blocks.PODZOL)
+                    || current.is(Blocks.COARSE_DIRT) || current.is(Blocks.MYCELIUM) || current.is(Blocks.ROOTED_DIRT));
+        }
+        if (tool.builtInRegistryHolder().is(ItemTags.AXES)) {
+            Identifier beforeId = BuiltInRegistries.BLOCK.getKey(current.getBlock());
+            Identifier afterId = BuiltInRegistries.BLOCK.getKey(after.getBlock());
+            return beforeId.getNamespace().equals(afterId.getNamespace())
+                    && afterId.getPath().equals("stripped_" + beforeId.getPath());
+        }
+        return false;
     }
 
     /** A player cannot hit through walls, so neither can their echo. */

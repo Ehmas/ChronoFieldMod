@@ -1,12 +1,14 @@
 package com.chronofield.client.render;
 
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.client.screen.ChronoAnchorScreen;
 import com.chronofield.core.TimeMode;
 import com.chronofield.item.PhaseCaliperItem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -15,16 +17,24 @@ import net.minecraft.world.phys.HitResult;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Client HUD Renderer:
  * 1. Renders subtle immersive screen-edge temporal tint when the player stands inside a ChronoField
  *    (frosted Stasis haze, violet Rewind chromatic border, cool cyan slowdown, warm amber acceleration).
- * 2. When holding Phase Caliper, renders a clean technical telemetry HUD displaying active field(s),
+ * 2. When holding Phase Caliper, renders a localized technical telemetry HUD displaying active field(s),
  *    time scale, accumulator, Temporal Flux, Rewind buffer, Loop progress, TPS budget & OVERLOADED alerts,
  *    plus targeted entity temporal state and Pos1/Pos2/Link bindings.
  */
 public final class PhaseCaliperHud {
+    private static final int COLOR_TITLE = 0xFF38BDF8;
+    private static final int COLOR_NORMAL = 0xFFE2E8F0;
+    private static final int COLOR_WARN = 0xFFFBBF24;
+    private static final int COLOR_ALERT = 0xFFFF4D6D;
+
+    private record HudLine(Component text, int color) {}
+
     private PhaseCaliperHud() {}
 
     public static void extractHud(GuiGraphicsExtractor graphics) {
@@ -86,7 +96,7 @@ public final class PhaseCaliperHud {
 
         // Fullscreen soft tint
         graphics.fill(0, 0, w, h, tintColor);
-        // Subtle 4-pixel chromatic frame around screen edges
+        // Subtle 3-pixel chromatic frame around screen edges
         int t = 3;
         graphics.fill(0, 0, w, t, borderColor);
         graphics.fill(0, h - t, w, h, borderColor);
@@ -102,8 +112,8 @@ public final class PhaseCaliperHud {
             ClientFieldCache.ClientField standingField
     ) {
         Font font = mc.font;
-        List<String> lines = new ArrayList<>();
-        lines.add("CHRONOFIELD // PHASE CALIPER");
+        List<HudLine> lines = new ArrayList<>(10);
+        lines.add(new HudLine(Component.translatable("hud.chronofield.title"), COLOR_TITLE));
 
         // Determine inspected field: standing field, or closest field within 32 blocks
         ClientFieldCache.ClientField targetField = standingField;
@@ -119,45 +129,103 @@ public final class PhaseCaliperHud {
         }
 
         if (targetField != null) {
-            String statusTag = "";
-            if (!targetField.active) statusTag = " [OFF]";
-            else if (targetField.pausedUnloaded) statusTag = " [PAUSED:CHUNK]";
-            else if (targetField.starvedOfFlux) statusTag = " [LOW FLUX]";
-            else if (targetField.overloaded) statusTag = " [OVERLOADED!]";
+            Component statusTag = Component.empty();
+            int fieldColor = COLOR_NORMAL;
+            if (!targetField.active) {
+                statusTag = Component.translatable("hud.chronofield.tag_off");
+            } else if (targetField.pausedUnloaded) {
+                statusTag = Component.translatable("hud.chronofield.tag_paused");
+                fieldColor = COLOR_WARN;
+            } else if (targetField.starvedOfFlux) {
+                statusTag = Component.translatable("hud.chronofield.tag_low_flux");
+                fieldColor = COLOR_WARN;
+            } else if (targetField.overloaded) {
+                statusTag = Component.translatable("hud.chronofield.tag_overloaded");
+                fieldColor = COLOR_ALERT;
+            }
 
-            lines.add("Field: " + targetField.id + statusTag);
-            lines.add(String.format("Mode: %s | Scale: %.2fx (Acc: %.2f)",
-                    targetField.mode.name(), targetField.effectiveScale, targetField.clientAccumulator));
-            lines.add(String.format("Shape: %s | R: %.1f | Border: %s | Filter: %s(%d)",
-                    targetField.shape.name(), targetField.radius, targetField.visibility.getShortLabel(),
-                    targetField.filterMode.getShortLabel(), targetField.filteredEntityTypes.size()));
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.field", targetField.id, statusTag),
+                    fieldColor
+            ));
+            lines.add(new HudLine(
+                    Component.translatable(
+                            "hud.chronofield.mode_scale",
+                            ChronoAnchorScreen.modeLabel(targetField.mode),
+                            String.format(Locale.ROOT, "%.2f", targetField.effectiveScale),
+                            String.format(Locale.ROOT, "%.2f", targetField.clientAccumulator)
+                    ),
+                    COLOR_NORMAL
+            ));
+            lines.add(new HudLine(
+                    Component.translatable(
+                            "hud.chronofield.shape_line",
+                            ChronoAnchorScreen.shapeLabel(targetField.shape),
+                            String.format(Locale.ROOT, "%.1f", targetField.radius),
+                            ChronoAnchorScreen.borderLabel(targetField.visibility),
+                            ChronoAnchorScreen.filterLabel(targetField.filterMode),
+                            targetField.filteredEntityTypes.size()
+                    ),
+                    COLOR_NORMAL
+            ));
 
             if (targetField.creativeMode) {
-                lines.add("Flux: INFINITE (Creative/Command)");
+                lines.add(new HudLine(Component.translatable("hud.chronofield.flux_inf"), COLOR_NORMAL));
             } else {
-                lines.add(String.format("Flux: %.0f / %.0f", targetField.fluxCurrent, targetField.fluxMax));
+                lines.add(new HudLine(
+                        Component.translatable(
+                                "hud.chronofield.flux",
+                                String.format(Locale.ROOT, "%.0f", targetField.fluxCurrent),
+                                String.format(Locale.ROOT, "%.0f", targetField.fluxMax)
+                        ),
+                        targetField.starvedOfFlux ? COLOR_WARN : COLOR_NORMAL
+                ));
             }
 
-            lines.add(String.format("Rewind Buf: %.1fs / %ds (%.1fx)%s | TPS: %.2f ms/t",
-                    targetField.rewindRecordedTicks / 20.0f,
-                    Math.max(1, targetField.rewindMaxTicks / 20),
-                    targetField.rewindSpeed,
-                    targetField.autoRewindOnExplosion ? " [AUTO-BOOM]" : "",
-                    targetField.lastTickMs));
+            Component autoBoomTag = targetField.autoRewindOnExplosion
+                    ? Component.translatable("hud.chronofield.auto_boom_tag")
+                    : Component.empty();
+            lines.add(new HudLine(
+                    Component.translatable(
+                            "hud.chronofield.rewind_buf",
+                            String.format(Locale.ROOT, "%.1f", targetField.rewindRecordedTicks / 20.0f),
+                            Math.max(1, targetField.rewindMaxTicks / 20),
+                            String.format(Locale.ROOT, "%.1f", targetField.rewindSpeed),
+                            autoBoomTag,
+                            String.format(Locale.ROOT, "%.2f", targetField.lastTickMs)
+                    ),
+                    COLOR_NORMAL
+            ));
 
             if (targetField.mode == TimeMode.LOOP || !"IDLE".equals(targetField.loopState)) {
-                lines.add(String.format("Loop: %s (%.0f%%) | Echoes: %d/%d",
-                        targetField.loopState, targetField.loopProgress * 100.0f,
-                        targetField.loopRecordedLayers, Math.max(1, targetField.loopMaxLayers)));
+                lines.add(new HudLine(
+                        Component.translatable(
+                                "hud.chronofield.loop_line",
+                                ChronoAnchorScreen.loopStateLabel(targetField.loopState),
+                                Math.round(targetField.loopProgress * 100.0f),
+                                targetField.loopRecordedLayers,
+                                Math.max(1, targetField.loopMaxLayers)
+                        ),
+                        COLOR_NORMAL
+                ));
             }
             if (!targetField.linkedFieldId.isEmpty()) {
-                lines.add("Chain Follower <- " + targetField.linkedFieldId);
+                lines.add(new HudLine(
+                        Component.translatable("hud.chronofield.chain_follower", targetField.linkedFieldId),
+                        COLOR_NORMAL
+                ));
             }
             if (targetField.linkedFollowerCount > 0) {
-                lines.add("Chain Master -> " + targetField.linkedFollowerCount + " linked");
+                lines.add(new HudLine(
+                        Component.translatable("hud.chronofield.chain_master", targetField.linkedFollowerCount),
+                        COLOR_NORMAL
+                ));
             }
         } else {
-            lines.add("No ChronoField nearby (" + ClientFieldCache.getFields().size() + " synced)");
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.no_field", ClientFieldCache.getFields().size()),
+                    COLOR_NORMAL
+            ));
         }
 
         // Targeted Entity inspection
@@ -167,8 +235,14 @@ public final class PhaseCaliperHud {
             ClientFieldCache.ClientField ef = ClientFieldCache.findPrimaryAtForEntity(
                     e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ(), e
             );
-            String state = ef == null ? "Normal (1.00x)" : (ef.mode.name() + " " + String.format("%.2fx", ef.effectiveScale));
-            lines.add("Target: " + e.getName().getString() + " -> " + state);
+            Component state = ef == null
+                    ? Component.translatable("hud.chronofield.target_normal")
+                    : ChronoAnchorScreen.modeLabel(ef.mode).copy()
+                    .append(Component.literal(String.format(Locale.ROOT, " %.2fx", ef.effectiveScale)));
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.target", e.getName(), state),
+                    COLOR_NORMAL
+            ));
         }
 
         // Phase Caliper stored Pos1/Pos2/Link
@@ -176,17 +250,27 @@ public final class PhaseCaliperHud {
         BlockPos p2 = PhaseCaliperItem.getPos2(caliper);
         String link = PhaseCaliperItem.getLinkSourceField(caliper);
         if (p1 != null || p2 != null) {
-            lines.add("Sel: " + (p1 != null ? p1.toShortString() : "-") + " -> " + (p2 != null ? p2.toShortString() : "-"));
+            lines.add(new HudLine(
+                    Component.translatable(
+                            "hud.chronofield.selection",
+                            p1 != null ? p1.toShortString() : "-",
+                            p2 != null ? p2.toShortString() : "-"
+                    ),
+                    COLOR_NORMAL
+            ));
         }
         if (link != null) {
-            lines.add("Link Source: " + link);
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.link_source", link),
+                    COLOR_NORMAL
+            ));
         }
 
         int panelX = 8;
         int panelY = 8;
         int maxTextWidth = 0;
-        for (String line : lines) {
-            maxTextWidth = Math.max(maxTextWidth, font.width(line));
+        for (HudLine line : lines) {
+            maxTextWidth = Math.max(maxTextWidth, font.width(line.text()));
         }
         int panelW = maxTextWidth + 14;
         int panelH = lines.size() * 11 + 10;
@@ -196,13 +280,8 @@ public final class PhaseCaliperHud {
         graphics.outline(panelX, panelY, panelW, panelH, borderCol);
 
         int y = panelY + 6;
-        for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i);
-            int color = 0xFFE2E8F0;
-            if (i == 0) color = 0xFF38BDF8;
-            else if (line.contains("OVERLOADED")) color = 0xFFFF4D6D;
-            else if (line.contains("LOW FLUX") || line.contains("PAUSED")) color = 0xFFFBBF24;
-            graphics.text(font, line, panelX + 7, y, color);
+        for (HudLine line : lines) {
+            graphics.text(font, line.text(), panelX + 7, y, line.color());
             y += 11;
         }
     }

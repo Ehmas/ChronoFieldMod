@@ -3,10 +3,13 @@ package com.chronofield.loop;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -73,6 +76,49 @@ final class WorkerRecordingCodec {
         return frames;
     }
 
+    /** Run-length encodes held item transitions across recorded frames for tiny NBT footprint. */
+    static ListTag encodeHeldItems(List<EchoFrame> frames) {
+        ListTag list = new ListTag();
+        Item last = Items.AIR;
+        for (int i = 0; i < frames.size(); i++) {
+            EchoFrame f = frames.get(i);
+            if (f == null) continue;
+            Item current = f.heldItem() != null ? f.heldItem() : Items.AIR;
+            if (current != last) {
+                CompoundTag entry = new CompoundTag();
+                entry.putInt("T", i);
+                entry.putString("I", BuiltInRegistries.ITEM.getKey(current).toString());
+                list.add(entry);
+                last = current;
+            }
+        }
+        return list;
+    }
+
+    /** Applies run-length encoded held item transitions back onto decoded frames. */
+    static void applyHeldItems(List<EchoFrame> frames, ListTag heldItems) {
+        if (heldItems == null || heldItems.isEmpty() || frames.isEmpty()) return;
+        int entryCount = Math.min(heldItems.size(), MAX_FRAMES);
+        int nextIdx = 0;
+        int nextTick = heldItems.getCompoundOrEmpty(0).getIntOr("T", Integer.MAX_VALUE);
+        Item current = Items.AIR;
+        for (int i = 0; i < frames.size(); i++) {
+            while (nextIdx < entryCount && nextTick <= i) {
+                CompoundTag entry = heldItems.getCompoundOrEmpty(nextIdx);
+                Identifier parsed = Identifier.tryParse(entry.getStringOr("I", "minecraft:air"));
+                current = parsed != null ? BuiltInRegistries.ITEM.getValue(parsed) : Items.AIR;
+                nextIdx++;
+                nextTick = nextIdx < entryCount
+                        ? heldItems.getCompoundOrEmpty(nextIdx).getIntOr("T", Integer.MAX_VALUE)
+                        : Integer.MAX_VALUE;
+            }
+            EchoFrame f = frames.get(i);
+            if (f != null && current != Items.AIR) {
+                frames.set(i, f.withHeldItem(current));
+            }
+        }
+    }
+
     static CompoundTag encodeAction(int tick, WorkerAction action) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("Tick", tick);
@@ -82,47 +128,81 @@ final class WorkerRecordingCodec {
         tag.put("After", encodeState(action.after()));
         tag.putString("Item", BuiltInRegistries.ITEM.getKey(action.item()).toString());
         Vec3 origin = action.origin();
-        if (origin != null && action.victim() != null) {
+        if (origin != null) {
             tag.putDouble("OriginX", origin.x);
             tag.putDouble("OriginY", origin.y);
             tag.putDouble("OriginZ", origin.z);
+        }
+        if (action.victim() != null) {
             tag.putFloat("Damage", action.damage());
             tag.putString("Victim", BuiltInRegistries.ENTITY_TYPE.getKey(action.victim()).toString());
+        }
+        Vec3 velocity = action.velocity();
+        if (velocity != null) {
+            tag.putDouble("VelX", velocity.x);
+            tag.putDouble("VelY", velocity.y);
+            tag.putDouble("VelZ", velocity.z);
+            tag.putFloat("Damage", action.damage());
+        }
+        if (action.ammo() != null && action.ammo() != Items.AIR) {
+            tag.putString("Ammo", BuiltInRegistries.ITEM.getKey(action.ammo()).toString());
         }
         return tag;
     }
 
     private static final float MAX_ACTION_DAMAGE = 100.0f;
+    private static final double MAX_ARROW_SPEED = 4.0;
 
     static WorkerAction decodeAction(CompoundTag tag) {
+        WorkerAction.Kind kind;
+        try {
+            kind = WorkerAction.Kind.valueOf(tag.getStringOr("Kind", "BREAK"));
+        } catch (IllegalArgumentException e) {
+            kind = WorkerAction.Kind.BREAK;
+        }
         String victimId = tag.getStringOr("Victim", "");
-        boolean attack = !victimId.isEmpty();
         EntityType<?> victim = null;
         Vec3 origin = null;
-        if (attack) {
-            Identifier parsedVictim = Identifier.tryParse(victimId);
-            victim = parsedVictim != null ? BuiltInRegistries.ENTITY_TYPE.getValue(parsedVictim) : null;
-            double ox = tag.getDoubleOr("OriginX", 0);
-            double oy = tag.getDoubleOr("OriginY", 0);
-            double oz = tag.getDoubleOr("OriginZ", 0);
+        if (tag.contains("OriginX") || !victimId.isEmpty()) {
+            double ox = tag.getDoubleOr("OriginX", Double.NaN);
+            double oy = tag.getDoubleOr("OriginY", Double.NaN);
+            double oz = tag.getDoubleOr("OriginZ", Double.NaN);
             if (Double.isFinite(ox) && Double.isFinite(oy) && Double.isFinite(oz)) {
                 origin = new Vec3(ox, oy, oz);
-            } else {
-                victim = null;
+            }
+        }
+        if (!victimId.isEmpty() && origin != null) {
+            Identifier parsedVictim = Identifier.tryParse(victimId);
+            victim = parsedVictim != null ? BuiltInRegistries.ENTITY_TYPE.getValue(parsedVictim) : null;
+        }
+        Vec3 velocity = null;
+        if (tag.contains("VelX")) {
+            double vx = tag.getDoubleOr("VelX", Double.NaN);
+            double vy = tag.getDoubleOr("VelY", Double.NaN);
+            double vz = tag.getDoubleOr("VelZ", Double.NaN);
+            if (Double.isFinite(vx) && Double.isFinite(vy) && Double.isFinite(vz)) {
+                Vec3 v = new Vec3(vx, vy, vz);
+                double len = v.length();
+                velocity = len > MAX_ARROW_SPEED ? v.scale(MAX_ARROW_SPEED / len) : v;
             }
         }
         float rawDamage = tag.getFloatOr("Damage", 0.0f);
         float damage = Float.isFinite(rawDamage) ? Math.clamp(rawDamage, 0.0f, MAX_ACTION_DAMAGE) : 0.0f;
         Identifier parsedItem = Identifier.tryParse(tag.getStringOr("Item", "minecraft:air"));
+        Item item = parsedItem != null ? BuiltInRegistries.ITEM.getValue(parsedItem) : Items.AIR;
+        Identifier parsedAmmo = Identifier.tryParse(tag.getStringOr("Ammo", "minecraft:air"));
+        Item ammo = parsedAmmo != null ? BuiltInRegistries.ITEM.getValue(parsedAmmo) : Items.AIR;
         return new WorkerAction(
-                WorkerAction.Kind.valueOf(tag.getStringOr("Kind", "BREAK")),
+                kind,
                 BlockPos.of(tag.getLongOr("Pos", 0L)),
                 decodeState(tag.get("Before")),
                 decodeState(tag.get("After")),
-                parsedItem != null ? BuiltInRegistries.ITEM.getValue(parsedItem) : BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:air")),
+                item,
                 origin,
                 damage,
-                victim
+                victim,
+                velocity,
+                ammo
         );
     }
 

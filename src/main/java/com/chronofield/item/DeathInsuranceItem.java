@@ -1,5 +1,6 @@
 package com.chronofield.item;
 
+import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -46,8 +47,9 @@ public class DeathInsuranceItem extends Item {
                 }
             }
             if (result == PocketWatchRewinder.Result.STARTED) {
-                if (!player.isCreative()) {
-                    player.getCooldowns().addCooldown(stack, COOLDOWN_TICKS);
+                int cooldown = Math.max(0, ChronoFieldConfig.get().deathInsuranceCooldownTicks);
+                if (!player.isCreative() && cooldown > 0) {
+                    player.getCooldowns().addCooldown(stack, cooldown);
                 }
                 player.sendOverlayMessage(Component.translatable("message.chronofield.insurance_triggered"));
             }
@@ -58,7 +60,8 @@ public class DeathInsuranceItem extends Item {
 
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay tooltipDisplay, Consumer<Component> tooltipAdder, TooltipFlag flag) {
+        int cdSecs = Math.max(0, ChronoFieldConfig.get().deathInsuranceCooldownTicks) / 20;
         tooltipAdder.accept(Component.translatable("tooltip.chronofield.death_insurance.desc1").withStyle(ChatFormatting.AQUA));
-        tooltipAdder.accept(Component.translatable("tooltip.chronofield.death_insurance.desc2").withStyle(ChatFormatting.GRAY));
+        tooltipAdder.accept(Component.translatable("tooltip.chronofield.death_insurance.desc2", cdSecs).withStyle(ChatFormatting.GRAY));
     }
 }

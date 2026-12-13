@@ -172,10 +172,10 @@ public class AnchorFilterScreen extends Screen {
                     refreshWidgets();
                 }).bounds(colL, row, 106, btnH).build());
 
-        this.searchBox = new EditBox(this.font, colL + 110, row, 146, btnH, Component.literal("Search"));
+        this.searchBox = new EditBox(this.font, colL + 110, row, 146, btnH, Component.translatable("gui.chronofield.filter_search"));
         this.searchBox.setMaxLength(48);
         this.searchBox.setValue(searchQuery);
-        this.searchBox.setHint(Component.literal("Search mob..."));
+        this.searchBox.setHint(Component.translatable("gui.chronofield.filter_search_hint"));
         this.searchBox.setResponder(text -> {
             this.searchQuery = text != null ? text : "";
             this.page = 0;
@@ -210,7 +210,7 @@ public class AnchorFilterScreen extends Screen {
         // Row 7: Pagination
         int navRow = top + 169;
         this.prevButton = addRenderableWidget(Button.builder(
-                Component.literal("< Prev"),
+                Component.translatable("gui.chronofield.filter_prev"),
                 b -> {
                     if (page > 0) {
                         page--;
@@ -225,7 +225,7 @@ public class AnchorFilterScreen extends Screen {
         this.pageLabelButton.active = false;
 
         this.nextButton = addRenderableWidget(Button.builder(
-                Component.literal("Next >"),
+                Component.translatable("gui.chronofield.filter_next"),
                 b -> {
                     int maxPage = Math.max(0, (visibleEntries.size() - 1) / PAGE_SIZE);
                     if (page < maxPage) {
@@ -236,7 +236,7 @@ public class AnchorFilterScreen extends Screen {
 
         // Row 8: Back to Anchor
         addRenderableWidget(Button.builder(
-                Component.literal("Back to Anchor"),
+                Component.translatable("gui.chronofield.back"),
                 b -> onClose()
         ).bounds(cx - 65, top + 197, 130, btnH).build());
 
@@ -320,18 +320,19 @@ public class AnchorFilterScreen extends Screen {
             nextButton.active = (page + 1) < totalPages;
         }
         if (pageLabelButton != null) {
-            pageLabelButton.setMessage(Component.literal(
-                    "Page " + (page + 1) + "/" + totalPages + " (" + selectedEntities.size() + " listed)"
+            pageLabelButton.setMessage(Component.translatable(
+                    "gui.chronofield.filter_page",
+                    page + 1, totalPages, selectedEntities.size()
             ));
         }
     }
 
     private Component buildModeLabel() {
-        return Component.literal("Mode: " + filterMode.getShortLabel());
+        return Component.translatable("gui.chronofield.mode", ChronoAnchorScreen.filterLabel(filterMode));
     }
 
     private Component buildClearLabel() {
-        return Component.literal("Clr(" + selectedEntities.size() + ")");
+        return Component.translatable("gui.chronofield.filter_clear", selectedEntities.size());
     }
 
     private static String trimLabel(String text, int maxChars) {
@@ -360,11 +361,11 @@ public class AnchorFilterScreen extends Screen {
         graphics.outline(panelL, top, PANEL_W, PANEL_H, 0xFF38BDF8);
 
         graphics.centeredText(this.font, this.title, cx, top + 6, 0xFF38BDF8);
-        String hint = switch (filterMode) {
-            case ALL -> "ALL: affects all mobs & blocks (click mob to filter)";
-            case WHITELIST -> "ONLY: affects ONLY [+] listed mobs (blocks normal)";
-            case BLACKLIST -> "EXCL: affects everything EXCEPT [+] listed mobs";
-            case HOSTILES -> "HOST: affects hostiles, projectiles & TNT only";
+        Component hint = switch (filterMode) {
+            case ALL -> Component.translatable("gui.chronofield.filter_hint.all");
+            case WHITELIST -> Component.translatable("gui.chronofield.filter_hint.whitelist");
+            case BLACKLIST -> Component.translatable("gui.chronofield.filter_hint.blacklist");
+            case HOSTILES -> Component.translatable("gui.chronofield.filter_hint.hostiles");
         };
         graphics.centeredText(this.font, hint, cx, top + 17, 0xFF94A3B8);
 

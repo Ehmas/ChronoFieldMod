@@ -29,6 +29,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,7 +65,12 @@ public class ChronoFieldMod implements ModInitializer {
             ModNetworking.forgetPlayer(playerId);
         });
 
-        ServerEntityEvents.ENTITY_LOAD.register(BlockActionCapture::onEntityAdded);
+        ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
+            BlockActionCapture.onEntityAdded(entity, level);
+            if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player) {
+                TemporalTickScheduler.onPlayerShootArrow(level, player, arrow);
+            }
+        });
         // Nothing can hurt a player while they are being played backwards
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer && PocketWatchRewinder.isProtected(entity.getUUID()))

@@ -1,8 +1,10 @@
 package com.chronofield.watch;
 
+import com.chronofield.config.ChronoFieldConfig;
 import java.util.Set;
 import java.util.HashSet;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -31,6 +33,19 @@ public final class PocketWatchRewinder {
     /** Damage immunity after Death Insurance pulled a player back. */
     private static final int GRACE_TICKS = 40;
 
+    /** Snapshot saved by Sneak + Right-Click with the Pocket Watch (Temporal Bookmark / Time Lock). */
+    private record Bookmark(
+            ResourceKey<Level> dimension,
+            double x, double y, double z,
+            float yRot, float xRot,
+            float health,
+            int food,
+            float saturation,
+            int air,
+            int fire,
+            long expiresAtTick
+    ) {}
+
     private static final class History {
         final PlayerTimeline timeline = new PlayerTimeline();
         final Deque<BlockAction> actions = new ArrayDeque<>();
@@ -38,6 +53,7 @@ public final class PocketWatchRewinder {
         ServerPlayer player; // a respawned player is a new instance with a new past
         // Every item dropped by the actions of the running rewind: stacks of different actions merge
         final Set<UUID> drops = new HashSet<>();
+        Bookmark bookmark;
 
         // Playback state; rewindLength == 0 means not rewinding
         int rewindLength;
@@ -50,6 +66,7 @@ public final class PocketWatchRewinder {
             timeline.clear();
             actions.clear();
             drops.clear();
+            bookmark = null;
             rewindLength = 0;
             rewound = 0;
             savingFromDeath = false;
@@ -76,6 +93,10 @@ public final class PocketWatchRewinder {
                 history.player = player;
             }
             if (history.graceTicks > 0) history.graceTicks--;
+            if (history.bookmark != null && player.level().getGameTime() >= history.bookmark.expiresAtTick()) {
+                history.bookmark = null;
+                player.sendOverlayMessage(Component.translatable("message.chronofield.watch_bookmark_expired"));
+            }
             if (history.rewindLength > 0) {
                 stepBack(player, history);
             } else {
@@ -136,6 +157,81 @@ public final class PocketWatchRewinder {
         STARTED,
         ALREADY_REWINDING,
         NO_HISTORY
+    }
+
+    public enum BookmarkResult {
+        LOCKED,
+        RETURNED,
+        ALREADY_REWINDING
+    }
+
+    /**
+     * Temporal Bookmark (Time Lock):
+     * - First Sneak+Right-Click saves the player's current position and vitals for 15 seconds (configurable).
+     * - Second Sneak+Right-Click within the window returns the player to that locked state.
+     */
+    public static BookmarkResult toggleBookmark(ServerPlayer player) {
+        ServerLevel level = player.level();
+        History history = HISTORIES.computeIfAbsent(player.getUUID(), id -> new History());
+        ResourceKey<Level> dim = level.dimension();
+        if (history.dimension != dim || history.player != player) {
+            history.reset();
+            history.dimension = dim;
+            history.player = player;
+        }
+        if (history.rewindLength > 0) {
+            return BookmarkResult.ALREADY_REWINDING;
+        }
+
+        long now = level.getGameTime();
+        Bookmark existing = history.bookmark;
+        if (existing != null && existing.dimension() == dim && now < existing.expiresAtTick()) {
+            history.bookmark = null;
+            Vec3 from = player.position();
+            level.sendParticles(ParticleTypes.REVERSE_PORTAL, from.x, from.y + 1.0, from.z, 16, 0.3, 0.6, 0.3, 0.04);
+
+            player.stopRiding();
+            if (player.isSleeping()) player.stopSleeping();
+            player.stopFallFlying();
+
+            Vec3 dest = freeSpot(level, player, new Vec3(existing.x(), existing.y(), existing.z()));
+            player.connection.teleport(dest.x, dest.y, dest.z, existing.yRot(), existing.xRot());
+            player.setDeltaMovement(Vec3.ZERO);
+            player.fallDistance = 0.0;
+            player.setHealth(Math.max(1.0f, Math.min(player.getMaxHealth(), existing.health())));
+            player.getFoodData().setFoodLevel(existing.food());
+            player.getFoodData().setSaturation(existing.saturation());
+            player.setAirSupply(existing.air());
+            player.setRemainingFireTicks(existing.fire());
+            history.graceTicks = Math.max(history.graceTicks, 10);
+
+            level.sendParticles(ParticleTypes.END_ROD, dest.x, dest.y + 1.0, dest.z, 18, 0.35, 0.6, 0.35, 0.04);
+            sound(level, dest);
+            return BookmarkResult.RETURNED;
+        }
+
+        int duration = Math.clamp(ChronoFieldConfig.get().temporalBookmarkTicks, 20, 1200);
+        history.bookmark = new Bookmark(
+                dim,
+                player.getX(), player.getY(), player.getZ(),
+                player.getYRot(), player.getXRot(),
+                player.getHealth(),
+                player.getFoodData().getFoodLevel(),
+                player.getFoodData().getSaturationLevel(),
+                player.getAirSupply(),
+                player.getRemainingFireTicks(),
+                now + duration
+        );
+        level.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + 1.0, player.getZ(), 14, 0.35, 0.5, 0.35, 0.02);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.7f, 1.35f);
+        return BookmarkResult.LOCKED;
+    }
+
+    /** Returns true if the player currently has an active, unexpired Temporal Bookmark. */
+    public static boolean hasActiveBookmark(UUID playerId, long currentGameTime) {
+        History history = HISTORIES.get(playerId);
+        return history != null && history.bookmark != null && currentGameTime < history.bookmark.expiresAtTick();
     }
 
     /** Pocket Watch: 5 seconds back. */

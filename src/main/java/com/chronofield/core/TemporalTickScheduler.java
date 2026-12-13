@@ -4,7 +4,9 @@ import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.causality.ItemMerge;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.loop.LoopRecorder;
 import com.chronofield.loop.WorkerAction;
+import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.mixin.CompoundContainerAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -18,12 +20,14 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.SteppedInterpolationTracker;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -579,9 +583,61 @@ public final class TemporalTickScheduler {
                 pos, Blocks.AIR.defaultBlockState(), weapon, player.position(), damage, victim.getType()));
     }
 
+    public static boolean hasRecordingWorkerLoopAt(ServerLevel level, BlockPos pos) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return false;
+        List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
+        if (candidates == null || candidates.isEmpty()) return false;
+        for (int i = 0; i < candidates.size(); i++) {
+            ChronoField f = candidates.get(i);
+            if (f.getMode() == TimeMode.LOOP && f.isOperational()
+                    && f.getLoopRecorder().isWorkerMode()
+                    && f.getLoopRecorder().getState() == LoopRecorder.State.RECORDING
+                    && f.contains(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void onPlayerShootArrow(ServerLevel level, ServerPlayer player, AbstractArrow arrow) {
+        Vec3 origin = arrow.position();
+        // Guard against chunk-loaded arrows: freshly shot arrows always spawn right at the player's eye
+        if (origin.distanceToSqr(player.getEyePosition()) > 9.0) return;
+        BlockPos pos = BlockPos.containing(origin);
+        if (!hasRecordingWorkerLoopAt(level, pos)) return;
+        Vec3 vel = arrow.getDeltaMovement();
+        if (vel.lengthSqr() <= 1.0E-4) return;
+        ItemStack weaponStack = arrow.getWeaponItem();
+        Item bow = (weaponStack != null && !weaponStack.isEmpty()) ? weaponStack.getItem() : Items.BOW;
+        ItemStack pickupStack = arrow.getPickupItemStackOrigin();
+        Item ammo = (pickupStack != null && pickupStack.is(Items.SPECTRAL_ARROW)) ? Items.SPECTRAL_ARROW : Items.ARROW;
+        float baseDamage = arrow.isCritArrow() ? 3.0f : 2.0f;
+        recordWorkerAction(level, WorkerAction.shooting(pos.immutable(), bow, ammo, origin, vel, baseDamage));
+    }
+
+    public static void onPlayerWorkerInteract(ServerLevel level, BlockPos pos, BlockState before, BlockState after, Item usedItem) {
+        // Check sweet berry harvest BEFORE bonemeal (right-clicking a ripe bush with bonemeal harvests berries)
+        if (before.getBlock() instanceof SweetBerryBushBlock
+                && after.getBlock() instanceof SweetBerryBushBlock
+                && after.getValue(SweetBerryBushBlock.AGE) < before.getValue(SweetBerryBushBlock.AGE)) {
+            recordWorkerAction(level, WorkerAction.interacting(pos.immutable(), before, after, Items.AIR));
+            return;
+        }
+        if (usedItem == Items.BONE_MEAL) {
+            recordWorkerAction(level, WorkerAction.interacting(pos.immutable(), before, after, Items.BONE_MEAL));
+            return;
+        }
+        if (before != after && WorkerExecutor.isValidToolTransform(level, pos, usedItem, before, before, after)) {
+            recordWorkerAction(level, WorkerAction.interacting(pos.immutable(), before, after, usedItem));
+        }
+    }
+
     private static void recordWorkerAction(ServerLevel level, WorkerAction action) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return;
         BlockPos pos = action.pos();
-        List<ChronoField> hits = ChronoFieldManager.get(level).getSpatialIndex()
+        List<ChronoField> hits = manager.getSpatialIndex()
                 .queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
         for (ChronoField f : hits) {
             if (f.getMode() == TimeMode.LOOP && f.isOperational()) {

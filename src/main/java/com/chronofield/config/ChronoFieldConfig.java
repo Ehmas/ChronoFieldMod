@@ -48,6 +48,11 @@ public class ChronoFieldConfig {
     // Phase Caliper single-entity local stasis
     public int caliperEntityStasisTicks = 100; // 5 seconds
 
+    // Pocket Watch & Death Insurance
+    public int pocketWatchCooldownTicks = 600;     // 30 seconds
+    public int deathInsuranceCooldownTicks = 6000; // 5 minutes
+    public int temporalBookmarkTicks = 300;        // 15 seconds
+
     private transient OverlapRule cachedOverlapRule = OverlapRule.PRIORITY_MULTIPLICATIVE;
     private transient CausalityMode cachedCausalityMode = CausalityMode.SOFT;
 
@@ -99,6 +104,9 @@ public class ChronoFieldConfig {
         capacitorRedstoneBonusPerPower = sanitizeNonNeg(capacitorRedstoneBonusPerPower, 0.5);
         capacitorFluxPerXpPoint = Double.isFinite(capacitorFluxPerXpPoint) && capacitorFluxPerXpPoint > 0.0 ? capacitorFluxPerXpPoint : 25.0;
         caliperEntityStasisTicks = Math.clamp(caliperEntityStasisTicks, 1, 1200);
+        pocketWatchCooldownTicks = Math.clamp(pocketWatchCooldownTicks, 0, 72000);
+        deathInsuranceCooldownTicks = Math.clamp(deathInsuranceCooldownTicks, 0, 72000);
+        temporalBookmarkTicks = Math.clamp(temporalBookmarkTicks, 20, 1200);
     }
 
     private static double sanitizeNonNeg(double value, double fallback) {

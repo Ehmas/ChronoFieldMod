@@ -198,6 +198,10 @@ public final class LoopRecorder {
                 player.putString("Id", id.toString());
                 player.putString("Name", layer.playerNames.getOrDefault(id, "Echo"));
                 player.putLongArray("Frames", WorkerRecordingCodec.encodeFrames(frames));
+                ListTag heldItems = WorkerRecordingCodec.encodeHeldItems(frames);
+                if (!heldItems.isEmpty()) {
+                    player.put("HeldItems", heldItems);
+                }
                 players.add(player);
             });
             ListTag actions = new ListTag();
@@ -228,7 +232,9 @@ public final class LoopRecorder {
                 CompoundTag player = players.getCompoundOrEmpty(p);
                 UUID id = UUID.fromString(player.getStringOr("Id", ""));
                 layer.playerNames.put(id, player.getStringOr("Name", "Echo"));
-                layer.playerTracks.put(id, WorkerRecordingCodec.decodeFrames(player.getLongArray("Frames").orElse(new long[0])));
+                List<EchoFrame> decodedFrames = WorkerRecordingCodec.decodeFrames(player.getLongArray("Frames").orElse(new long[0]));
+                WorkerRecordingCodec.applyHeldItems(decodedFrames, player.getListOrEmpty("HeldItems"));
+                layer.playerTracks.put(id, decodedFrames);
             }
             ListTag actions = saved.getListOrEmpty("Actions");
             int loadedActions = 0;
@@ -258,7 +264,7 @@ public final class LoopRecorder {
             if (actions == null) continue;
             for (int i = actions.size() - 1; i >= 0; i--) {
                 WorkerAction action = actions.get(i);
-                if (action.kind() != WorkerAction.Kind.ATTACK && action.pos().equals(pos)) {
+                if (action.kind() != WorkerAction.Kind.ATTACK && action.kind() != WorkerAction.Kind.SHOOT && action.pos().equals(pos)) {
                     actions.remove(i);
                     return;
                 }
@@ -427,7 +433,8 @@ public final class LoopRecorder {
                     player.isShiftKeyDown(),
                     player.isSprinting(),
                     player.isSwinging(),
-                    interacted
+                    interacted,
+                    player.getMainHandItem().getItem()
             ));
         }
 

@@ -11,6 +11,9 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
@@ -41,8 +44,11 @@ public class EchoPhantomEntity extends Entity {
 
     private static final EntityDataAccessor<Component> DATA_STATUS =
             SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.COMPONENT);
+    private static final EntityDataAccessor<ItemStack> DATA_HELD_ITEM =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.ITEM_STACK);
 
     private int lifetimeWithoutController = 0;
+    private Item lastSyncedHeldItem = Items.AIR;
 
     public EchoPhantomEntity(EntityType<?> type, Level level) {
         super(type, level);
@@ -58,6 +64,7 @@ public class EchoPhantomEntity extends Entity {
         builder.define(DATA_LOOP_PROGRESS, 0.0f);
         builder.define(DATA_LAYER_INDEX, 1);
         builder.define(DATA_STATUS, Component.empty());
+        builder.define(DATA_HELD_ITEM, ItemStack.EMPTY);
     }
 
     public String getFieldId() {
@@ -87,6 +94,17 @@ public class EchoPhantomEntity extends Entity {
 
     public void setStatus(Component status) {
         this.entityData.set(DATA_STATUS, status);
+    }
+
+    public ItemStack getHeldItem() {
+        return this.entityData.get(DATA_HELD_ITEM);
+    }
+
+    public void setHeldItem(Item item) {
+        Item resolved = item != null ? item : Items.AIR;
+        if (resolved == this.lastSyncedHeldItem) return;
+        this.lastSyncedHeldItem = resolved;
+        this.entityData.set(DATA_HELD_ITEM, resolved == Items.AIR ? ItemStack.EMPTY : new ItemStack(resolved));
     }
 
     public float getLoopProgress() {
@@ -124,6 +142,7 @@ public class EchoPhantomEntity extends Entity {
         this.setSprinting(frame.sprinting());
         this.entityData.set(DATA_SWINGING, frame.swinging());
         this.entityData.set(DATA_LOOP_PROGRESS, loopProgress);
+        this.setHeldItem(frame.heldItem());
 
         // Ensure pressure plates & tripwires under the EchoPhantom trigger cleanly
         this.applyEffectsFromBlocks();
@@ -213,6 +232,7 @@ public class EchoPhantomEntity extends Entity {
         echo.setFieldId(fieldId);
         echo.setSourcePlayerName(playerName);
         echo.setLayerIndex(layerIndex);
+        echo.setHeldItem(firstFrame.heldItem());
         echo.absSnapTo(firstFrame.x(), firstFrame.y(), firstFrame.z(), firstFrame.yRot(), firstFrame.xRot());
         level.addFreshEntity(echo);
         return echo;

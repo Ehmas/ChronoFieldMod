@@ -9,6 +9,9 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.OverlapRule;
 import com.chronofield.core.TimeMode;
+import com.chronofield.entity.ChronoOrbEntity;
+import com.chronofield.item.ChronoOrbItem;
+import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.registry.ModRegistry;
@@ -43,6 +46,7 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.CocoaBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -127,6 +131,11 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("capacitor only takes the XP needed to top off", this::capacitorDoesNotWasteXp);
             scenario("starved survival dilation anchor stays starved without flickering", this::survivalFluxStarvationStaysStarved);
             scenario("overlap rules resolve speed and ticks accurately", this::overlapRulesResolveCorrectly);
+            scenario("temporal bookmark locks, returns, and uses configurable cooldown", this::temporalBookmarkAndConfigCooldown);
+            scenario("workers shoot recorded arrows and show held items", this::workerBowAndHeldItem);
+            scenario("workers till farmland and harvest sweet berries", this::workerInteractions);
+            scenario("chrono orb accelerate mode creates fast temporary field", this::chronoOrbAccelerateMode);
+            scenario("capacitor accepts amethyst fuel and resonance bonus", this::capacitorItemFeedingAndResonance);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             scenario("freeze an item before quitting", c -> frozen.set(freezeItem()));
@@ -1095,6 +1104,8 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             look(0.0f, 8.0f);
             context.getInput().holdKeyFor(options -> options.keyUse, 2);
             context.waitForScreen(com.chronofield.client.screen.ChronoAnchorScreen.class);
+            context.clickScreenButton("Loop");
+            context.waitTicks(1);
             context.clickScreenButton("Workers: OFF");
             context.waitTicks(2);
             context.takeScreenshot("bug_anchor_screen_workers");
@@ -1446,6 +1457,224 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             removeField("bt_ov_fast");
             removeField("bt_ov_slow");
         }
+    }
+
+    // ---- New features: Bookmark, Worker Bow/Interactions/HeldItem, Orb Accelerate, Capacitor Fuel ----
+
+    private void temporalBookmarkAndConfigCooldown(BlockPos unused) {
+        BlockPos c = arena();
+        int origWatchCd = ChronoFieldConfig.get().pocketWatchCooldownTicks;
+        int origBookmarkTicks = ChronoFieldConfig.get().temporalBookmarkTicks;
+        ChronoFieldConfig.get().pocketWatchCooldownTicks = 40;
+        ChronoFieldConfig.get().temporalBookmarkTicks = 60;
+        try {
+            server((level, player) -> {
+                player.setGameMode(GameType.SURVIVAL);
+                player.getInventory().clearContent();
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.POCKET_WATCH_ITEM));
+                player.setHealth(20.0f);
+                player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+                player.setShiftKeyDown(true);
+                player.getItemInHand(InteractionHand.MAIN_HAND).use(level, player, InteractionHand.MAIN_HAND);
+                player.setShiftKeyDown(false);
+                check(PocketWatchRewinder.hasActiveBookmark(player.getUUID(), level.getGameTime()),
+                        "Sneak+Use must set Temporal Bookmark");
+                check(!player.getCooldowns().isOnCooldown(player.getMainHandItem()),
+                        "Setting bookmark must not trigger cooldown yet");
+            });
+            context.waitTicks(10);
+            server((level, player) -> {
+                player.teleportTo(c.getX() + 8.5, c.getY(), c.getZ() + 8.5);
+                player.setHealth(8.0f);
+                player.setShiftKeyDown(true);
+                player.getItemInHand(InteractionHand.MAIN_HAND).use(level, player, InteractionHand.MAIN_HAND);
+                player.setShiftKeyDown(false);
+                check(Math.hypot(player.getX() - (c.getX() + 0.5), player.getZ() - (c.getZ() + 0.5)) < 1.0,
+                        "Returning to Temporal Bookmark must restore position");
+                check(player.getHealth() >= 19.5f, "Returning to Temporal Bookmark must restore health: " + player.getHealth());
+                check(player.getCooldowns().isOnCooldown(player.getMainHandItem()),
+                        "Returning to Temporal Bookmark must apply configured cooldown");
+                check(!PocketWatchRewinder.hasActiveBookmark(player.getUUID(), level.getGameTime()),
+                        "Bookmark must clear after returning");
+            });
+            // Verify expiry
+            server((level, player) -> {
+                player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+                player.setShiftKeyDown(true);
+                player.getItemInHand(InteractionHand.MAIN_HAND).use(level, player, InteractionHand.MAIN_HAND);
+                player.setShiftKeyDown(false);
+                check(PocketWatchRewinder.hasActiveBookmark(player.getUUID(), level.getGameTime()),
+                        "Second bookmark must be set");
+            });
+            context.waitTicks(65);
+            server((level, player) -> check(!PocketWatchRewinder.hasActiveBookmark(player.getUUID(), level.getGameTime()),
+                    "Temporal Bookmark must expire cleanly after configured duration"));
+        } finally {
+            ChronoFieldConfig.get().pocketWatchCooldownTicks = origWatchCd;
+            ChronoFieldConfig.get().temporalBookmarkTicks = origBookmarkTicks;
+        }
+    }
+
+    private void workerBowAndHeldItem(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(-4, 0, -4);
+        BlockPos chestPos = anchorPos.east();
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            player.getInventory().clearContent();
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity be = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            be.initializeField(level, player);
+            ChronoField field = be.getOrCreateField(level);
+            field.setCreativeMode(true);
+            field.setMode(TimeMode.LOOP);
+            field.getLoopRecorder().setWorkerMode(true, level);
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            Container chest = (Container) level.getBlockEntity(chestPos);
+            chest.setItem(0, new ItemStack(Items.BOW));
+            chest.setItem(1, new ItemStack(Items.ARROW, 5));
+
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BOW));
+            field.getLoopRecorder().startRecording(level, field, 30);
+        });
+        context.waitTicks(4);
+        server((level, player) -> {
+            // Simulate player releasing a bow inside the recording worker loop
+            Arrow shot = new Arrow(level, player, new ItemStack(Items.ARROW), new ItemStack(Items.BOW));
+            shot.shootFromRotation(player, 0.0f, 0.0f, 0.0f, 2.2f, 0.0f);
+            level.addFreshEntity(shot);
+        });
+        context.waitTicks(35);
+        try {
+            server((level, player) -> {
+                for (AbstractArrow a : level.getEntitiesOfClass(AbstractArrow.class, new AABB(c).inflate(20.0))) {
+                    a.discard();
+                }
+            });
+            context.waitTicks(35);
+            server((level, player) -> {
+                Container chest = (Container) level.getBlockEntity(chestPos);
+                int arrowsLeft = chest.getItem(1).getCount();
+                int bowDamage = chest.getItem(0).getDamageValue();
+                check(arrowsLeft < 5, "Worker bow replay must consume real arrows from chest, left=" + arrowsLeft);
+                check(bowDamage > 0, "Worker bow replay must damage bow in chest, dmg=" + bowDamage);
+
+                List<EchoPhantomEntity> echoes = level.getEntitiesOfClass(EchoPhantomEntity.class, new AABB(c).inflate(12.0));
+                check(!echoes.isEmpty(), "EchoPhantomEntity must be spawned during playback");
+                check(echoes.getFirst().getHeldItem().is(Items.BOW),
+                        "EchoPhantomEntity must sync recorded held item (BOW), got=" + echoes.getFirst().getHeldItem());
+            });
+        } finally {
+            removeAnchor(anchorPos);
+        }
+    }
+
+    private void workerInteractions(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(-4, 0, -4);
+        BlockPos chestPos = anchorPos.east();
+        BlockPos dirtPos = c.offset(-2, -1, -2);
+        BlockPos berryPos = c.offset(-1, 0, -2);
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ChronoAnchorBlockEntity be = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            be.initializeField(level, player);
+            ChronoField field = be.getOrCreateField(level);
+            field.setCreativeMode(true);
+            field.setMode(TimeMode.LOOP);
+            field.getLoopRecorder().setWorkerMode(true, level);
+
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            Container chest = (Container) level.getBlockEntity(chestPos);
+            chest.setItem(0, new ItemStack(Items.IRON_HOE));
+
+            level.setBlock(dirtPos, Blocks.DIRT.defaultBlockState(), 3);
+            level.setBlock(dirtPos.above(), Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(berryPos.below(), Blocks.DIRT.defaultBlockState(), 3);
+            level.setBlock(berryPos, Blocks.SWEET_BERRY_BUSH.defaultBlockState().setValue(SweetBerryBushBlock.AGE, 3), 3);
+
+            WorkerExecutor.perform(level, field, WorkerAction.interacting(
+                    dirtPos, Blocks.DIRT.defaultBlockState(), Blocks.FARMLAND.defaultBlockState(), Items.IRON_HOE));
+            WorkerExecutor.perform(level, field, WorkerAction.interacting(
+                    berryPos, Blocks.SWEET_BERRY_BUSH.defaultBlockState().setValue(SweetBerryBushBlock.AGE, 3),
+                    Blocks.SWEET_BERRY_BUSH.defaultBlockState().setValue(SweetBerryBushBlock.AGE, 1), Items.AIR));
+
+            check(level.getBlockState(dirtPos).is(Blocks.FARMLAND), "Worker must till dirt into farmland");
+            check(chest.getItem(0).getDamageValue() == 1, "Worker hoe tilling must damage hoe by 1");
+            check(level.getBlockState(berryPos).getValue(SweetBerryBushBlock.AGE) == 1, "Worker must harvest sweet berry bush to age 1");
+            int berries = 0;
+            for (int i = 0; i < chest.getContainerSize(); i++) {
+                if (chest.getItem(i).is(Items.SWEET_BERRIES)) berries += chest.getItem(i).getCount();
+            }
+            check(berries >= 2, "Worker must deposit harvested sweet berries in chest, got=" + berries);
+        });
+        removeAnchor(anchorPos);
+    }
+
+    private void chronoOrbAccelerateMode(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            ItemStack orbStack = new ItemStack(ModRegistry.CHRONO_ORB_ITEM);
+            check(ChronoOrbItem.getOrbMode(orbStack) == ChronoOrbItem.OrbMode.STASIS, "Default orb mode is STASIS");
+            player.setItemInHand(InteractionHand.MAIN_HAND, orbStack);
+            player.setShiftKeyDown(true);
+            orbStack.use(level, player, InteractionHand.MAIN_HAND);
+            check(ChronoOrbItem.getOrbMode(orbStack) == ChronoOrbItem.OrbMode.SLOW, "First sneak-use switches to SLOW");
+            orbStack.use(level, player, InteractionHand.MAIN_HAND);
+            check(ChronoOrbItem.getOrbMode(orbStack) == ChronoOrbItem.OrbMode.ACCELERATE, "Second sneak-use switches to ACCELERATE");
+            player.setShiftKeyDown(false);
+
+            ChronoOrbEntity orb = new ChronoOrbEntity(
+                    level, c.getX() + 0.5, c.getY() + 1.5, c.getZ() + 0.5,
+                    orbStack.copyWithCount(1), ChronoOrbItem.OrbMode.ACCELERATE);
+            orb.setOwner(player);
+            orb.setDeltaMovement(0.0, -0.8, 0.0);
+            level.addFreshEntity(orb);
+        });
+        context.waitTicks(8);
+        server((level, player) -> {
+            ChronoField found = null;
+            for (ChronoField f : ChronoFieldManager.get(level).getAllFields()) {
+                if (f.isTemporary() && f.getMode() == TimeMode.DILATION && f.getEffectiveTimeScale() > 2.0) {
+                    found = f;
+                    break;
+                }
+            }
+            check(found != null, "Accelerate Chrono Orb must spawn temporary >2x DILATION field");
+            if (found != null) {
+                check(Math.abs(found.getEffectiveTimeScale() - ChronoOrbItem.ACCELERATE_SCALE) < 0.01,
+                        "Accelerate Chrono Orb scale mismatch: " + found.getEffectiveTimeScale());
+                ChronoFieldManager.get(level).removeField(found.getId());
+            }
+        });
+    }
+
+    private void capacitorItemFeedingAndResonance(BlockPos unused) {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            level.setBlock(c, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+            TemporalCapacitorBlockEntity cap = (TemporalCapacitorBlockEntity) level.getBlockEntity(c);
+            double before = cap.getStoredFlux();
+            ItemStack shards = new ItemStack(Items.AMETHYST_SHARD, 3);
+            player.setItemInHand(InteractionHand.MAIN_HAND, shards);
+            player.setShiftKeyDown(false);
+            BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(c), Direction.UP, c, false);
+            level.getBlockState(c).useItemOn(shards, level, player, InteractionHand.MAIN_HAND, hit);
+            check(shards.getCount() == 2, "Single right-click must consume 1 amethyst shard, left=" + shards.getCount());
+            check(cap.getStoredFlux() >= before + 249.0, "Amethyst shard must infuse +250 Flux");
+
+            level.setBlock(c.east(), Blocks.AMETHYST_CLUSTER.defaultBlockState(), 3);
+        });
+        context.waitTicks(25);
+        server((level, player) -> {
+            TemporalCapacitorBlockEntity cap = (TemporalCapacitorBlockEntity) level.getBlockEntity(c);
+            check(cap.getStoredFlux() > 2250.0, "Capacitor must continue charging with amethyst resonance");
+            level.setBlock(c.east(), Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+        });
     }
 
     // ---- A frozen item across a restart ----

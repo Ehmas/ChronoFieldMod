@@ -9,8 +9,12 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
@@ -23,8 +27,26 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Map;
+
 public class TemporalCapacitorBlock extends BaseEntityBlock {
     public static final BooleanProperty CHARGED = BooleanProperty.create("charged");
+
+    /** Thematic fuel items that can be right-clicked into a Temporal Capacitor for instant Temporal Flux. */
+    public static final Map<Item, Double> FLUX_FUELS = Map.of(
+            Items.REDSTONE, 150.0,
+            Items.AMETHYST_SHARD, 250.0,
+            Items.ENDER_PEARL, 500.0,
+            Items.AMETHYST_BLOCK, 1000.0,
+            Items.REDSTONE_BLOCK, 1350.0,
+            Items.CLOCK, 1500.0,
+            Items.ECHO_SHARD, 2500.0,
+            Items.NETHER_STAR, 10000.0
+    );
+
+    public static double getFuelFlux(Item item) {
+        return FLUX_FUELS.getOrDefault(item, 0.0);
+    }
 
     public TemporalCapacitorBlock(Properties properties) {
         super(properties);
@@ -47,6 +69,46 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
         if (level.isClientSide()) return null;
         return createTickerHelper(type, ModRegistry.TEMPORAL_CAPACITOR_BE, TemporalCapacitorBlockEntity::serverTick);
+    }
+
+    @Override
+    protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                          Player player, InteractionHand hand, BlockHitResult hit) {
+        double fluxPerItem = getFuelFlux(stack.getItem());
+        if (fluxPerItem <= 0.0) {
+            return InteractionResult.TRY_WITH_EMPTY_HAND;
+        }
+        if (level.isClientSide()) {
+            return InteractionResult.SUCCESS;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof TemporalCapacitorBlockEntity cap && level instanceof ServerLevel serverLevel) {
+            double room = cap.getMaxFlux() - cap.getStoredFlux();
+            if (room <= 0.0) {
+                player.sendOverlayMessage(Component.translatable("message.chronofield.capacitor_full"));
+                return InteractionResult.CONSUME;
+            }
+            int maxNeeded = Math.max(1, (int) Math.ceil(room / fluxPerItem));
+            int toConsume = player.isShiftKeyDown() ? Math.min(stack.getCount(), maxNeeded) : 1;
+            double added = cap.addFlux(toConsume * fluxPerItem);
+            if (added > 0.0) {
+                if (!player.isCreative()) {
+                    stack.consume(toConsume, player);
+                }
+                serverLevel.playSound(null, pos, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.8f, 1.35f);
+                serverLevel.sendParticles(ParticleTypes.END_ROD, pos.getX() + 0.5, pos.getY() + 1.1, pos.getZ() + 0.5,
+                        10, 0.3, 0.3, 0.3, 0.05);
+                int pct = (int) Math.round(cap.getFillRatio() * 100.0);
+                player.sendOverlayMessage(Component.translatable(
+                        "message.chronofield.capacitor_fed",
+                        String.format("%.0f", added),
+                        String.format("%.0f", cap.getStoredFlux()),
+                        String.format("%.0f", cap.getMaxFlux()),
+                        pct
+                ));
+            }
+        }
+        return InteractionResult.CONSUME;
     }
 
     @Override
