@@ -27,6 +27,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
@@ -113,6 +114,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("chrono lens remembers breaking, placing and explosions", this::lensHistory);
             scenario("visual: anchor screen tabs and the new blocks", this::visualCheck);
             scenario("real clicks: wand, lens and recorder", this::realClicks);
+            scenario("soak: ten seconds of chaos leaves nothing broken", this::soak);
 
             scenario("regression: observer pulse in a 2x field", this::observerInFastField);
             scenario("regression: repeater line timing in dilation", this::repeaterLineTiming);
@@ -1237,6 +1239,115 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         check(compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE)) == ChronoRecorderBlock.PLAYING,
                 "a sneak click did not replay");
         server((level, player) -> level.setBlock(rec, Blocks.AIR.defaultBlockState(), 3));
+    }
+
+    private void soak() {
+        BlockPos c = arena();
+        java.util.Random random = new java.util.Random(1234);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(c.getX() + 0.5, c.getY() + 10, c.getZ() - 14.5);
+            for (int dx = -10; dx <= 10; dx++) {
+                for (int dz = -10; dz <= 10; dz++) {
+                    for (int dy = 0; dy <= 3; dy++) {
+                        if ((dx + dz + dy) % 3 == 0) level.setBlock(c.offset(dx, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                    }
+                }
+            }
+            level.setBlock(c.offset(-6, -1, -6), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.setBlock(c.offset(6, -1, 6), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.setBlock(c.offset(0, 5, 0), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            manager.createSphereField("soak_a", Vec3.atCenterOf(c.offset(-4, 1, 0)), 5.0, TimeMode.DILATION, 1.0, true)
+                    .setExemptionMode(ExemptionMode.ALL_PLAYERS);
+            manager.createSphereField("soak_b", Vec3.atCenterOf(c.offset(4, 1, 0)), 5.0, TimeMode.DILATION, 2.0, true)
+                    .setExemptionMode(ExemptionMode.ALL_PLAYERS);
+            for (int i = 0; i < 30; i++) {
+                Mob mob = (i % 2 == 0 ? EntityTypes.ZOMBIE : EntityTypes.COW).create(level, EntitySpawnReason.COMMAND);
+                mob.setPos(c.getX() + random.nextInt(18) - 9 + 0.5, c.getY() + 5, c.getZ() + random.nextInt(18) - 9 + 0.5);
+                level.addFreshEntity(mob);
+            }
+        });
+        context.waitTicks(20);
+        TimeMode[] modes = TimeMode.values();
+        for (int round = 0; round < 120; round++) {
+            int r = round;
+            server((level, player) -> {
+                ChronoFieldManager manager = ChronoFieldManager.get(level);
+                double x = c.getX() + random.nextInt(18) - 9 + 0.5, z = c.getZ() + random.nextInt(18) - 9 + 0.5;
+                switch (random.nextInt(9)) {
+                    case 0 -> level.explode(null, x, c.getY() + 1, z, 2.0f + random.nextInt(3), Level.ExplosionInteraction.TNT);
+                    case 1 -> {
+                        ChronoField f = manager.getField(random.nextBoolean() ? "soak_a" : "soak_b");
+                        if (f != null && f.getMode() != TimeMode.REWIND) {
+                            TimeMode mode = modes[random.nextInt(modes.length)];
+                            if (mode == TimeMode.REWIND) f.startRewind(10 + random.nextInt(20), -1.0);
+                            else if (mode != TimeMode.LOOP) f.setMode(mode);
+                            manager.markDirtyAndSync(f);
+                        }
+                    }
+                    case 2 -> chronoArrow(level, new Vec3(x, c.getY() + 6, z), new Vec3(random.nextGaussian() * 0.3, -1.2, random.nextGaussian() * 0.3));
+                    case 3 -> {
+                        var orb = new com.chronofield.entity.ChronoOrbEntity(level, x, c.getY() + 6, z,
+                                new ItemStack(ModRegistry.CHRONO_ORB_ITEM), com.chronofield.item.ChronoOrbItem.OrbMode.values()[random.nextInt(3)]);
+                        orb.setDeltaMovement(0, -0.8, 0);
+                        level.addFreshEntity(orb);
+                    }
+                    case 4 -> level.setBlock(BlockPos.containing(x, c.getY() + random.nextInt(4), z),
+                            random.nextBoolean() ? Blocks.SAND.defaultBlockState() : Blocks.AIR.defaultBlockState(), 3);
+                    case 5 -> {
+                        var tnt = new net.minecraft.world.entity.item.PrimedTnt(level, x, c.getY() + 3, z, null);
+                        tnt.setFuse(20 + random.nextInt(30));
+                        level.addFreshEntity(tnt);
+                    }
+                    case 6 -> level.setBlock(BlockPos.containing(x, c.getY(), z), Blocks.WATER.defaultBlockState(), 3);
+                    case 7 -> {
+                        if (r % 30 == 7) {
+                            player.setGameMode(GameType.SURVIVAL);
+                            player.teleportTo(x, c.getY() + 4, z);
+                            HourglassBubbles.stop(level.getServer(), player.getUUID());
+                            HourglassBubbles.start(player);
+                        }
+                    }
+                    default -> {
+                        Mob mob = EntityTypes.SKELETON.create(level, EntitySpawnReason.COMMAND);
+                        mob.setPos(x, c.getY() + 5, z);
+                        level.addFreshEntity(mob);
+                    }
+                }
+            });
+            context.waitTicks(5);
+        }
+        // Let everything settle: rewinds finish, bubbles expire, seals rebuild
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            HourglassBubbles.stop(level.getServer(), player.getUUID());
+            level.getEntitiesOfClass(net.minecraft.world.entity.item.PrimedTnt.class, new AABB(c).inflate(30)).forEach(Entity::discard);
+            // A seal waits for whoever stands in a hole; the mobs would keep it waiting at random
+            level.getEntitiesOfClass(Mob.class, new AABB(c).inflate(30)).forEach(Entity::discard);
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            manager.removeField("soak_a");
+            manager.removeField("soak_b");
+        });
+        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 300);
+        server((level, player) -> {
+            check(player.isAlive(), "the player died");
+            for (BlockPos seal : List.of(c.offset(-6, -1, -6), c.offset(6, -1, 6))) {
+                var be = level.getBlockEntity(seal);
+                check(be instanceof RestorationSealBlockEntity, "a seal is gone");
+                if (be instanceof RestorationSealBlockEntity s) {
+                    StringBuilder why = new StringBuilder();
+                    for (BlockPos p : s.pendingPositions()) {
+                        why.append(' ').append(p.toShortString()).append('=').append(level.getBlockState(p))
+                                .append(level.getEntities((Entity) null, new AABB(p)).stream().map(e -> e.getType().toShortString()).toList());
+                    }
+                    check(s.pendingCount() == 0, "a seal still holds " + s.pendingCount() + ":" + why);
+                }
+            }
+            check(ChronoFieldManager.get(level).getAllFields().stream().noneMatch(ChronoField::isTemporary), "bubbles left over");
+            check(level.getServer().getTickTimesNanos().length > 0, "");
+            level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(30), e -> !(e instanceof ServerPlayer)).forEach(Entity::discard);
+        });
     }
 
     // ---- Chrono Lens ----

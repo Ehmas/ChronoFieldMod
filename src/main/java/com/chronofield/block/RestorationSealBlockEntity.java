@@ -83,6 +83,11 @@ public class RestorationSealBlockEntity extends BlockEntity {
         return pending.size();
     }
 
+    /** Where the held blocks belong, lowest first. */
+    public List<BlockPos> pendingPositions() {
+        return pending.stream().map(Pending::pos).toList();
+    }
+
     public boolean covers(BlockPos pos) {
         double r = radius() + 0.5;
         return worldPosition.distSqr(pos) <= r * r;
