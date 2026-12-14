@@ -105,26 +105,24 @@ public class PhaseCaliperItem extends Item {
         // Interaction with a Chrono Anchor block
         if (be instanceof ChronoAnchorBlockEntity anchor) {
             ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
-            ChronoField clickedField = anchor.getOrCreateField(serverLevel);
 
             if (player.isShiftKeyDown()) {
                 // Chrono-Link workflow
                 if (!anchor.mayConfigure(serverPlayer)) return InteractionResult.CONSUME;
+                ChronoField clickedField = anchor.getOrCreateField(serverLevel);
                 String linkSource = getLinkSourceField(stack);
                 if (linkSource == null) {
                     updateCustomData(stack, tag -> tag.putString(KEY_LINK_SOURCE_FIELD, anchor.getFieldId()));
                     player.sendOverlayMessage(Component.translatable("message.chronofield.link_source_set", anchor.getFieldId()));
                 } else if (linkSource.equals(anchor.getFieldId())) {
                     // Clicking the same anchor clears its outgoing link
-                    if (clickedField != null) {
-                        String oldSourceId = clickedField.getLinkedRedstoneFieldId();
-                        clickedField.setLinkedRedstoneFieldId(null);
-                        clickedField.setRedstoneOverridePower(-1);
-                        manager.markDirtyAndSync(clickedField);
-                        if (oldSourceId != null) {
-                            ChronoField oldSource = manager.getField(oldSourceId);
-                            if (oldSource != null) manager.broadcastFieldSync(oldSource);
-                        }
+                    String oldSourceId = clickedField.getLinkedRedstoneFieldId();
+                    clickedField.setLinkedRedstoneFieldId(null);
+                    clickedField.setRedstoneOverridePower(-1);
+                    manager.markDirtyAndSync(clickedField);
+                    if (oldSourceId != null) {
+                        ChronoField oldSource = manager.getField(oldSourceId);
+                        if (oldSource != null) manager.broadcastFieldSync(oldSource);
                     }
                     updateCustomData(stack, tag -> tag.remove(KEY_LINK_SOURCE_FIELD));
                     player.sendOverlayMessage(Component.translatable("message.chronofield.link_cleared", anchor.getFieldId()));
@@ -133,7 +131,7 @@ public class PhaseCaliperItem extends Item {
                     if (newSource == null) {
                         updateCustomData(stack, tag -> tag.remove(KEY_LINK_SOURCE_FIELD));
                         player.sendOverlayMessage(Component.translatable("message.chronofield.selection_cleared"));
-                    } else if (clickedField != null) {
+                    } else {
                         String oldSourceId = clickedField.getLinkedRedstoneFieldId();
                         clickedField.setLinkedRedstoneFieldId(linkSource);
                         manager.markDirtyAndSync(clickedField);
@@ -275,7 +273,7 @@ public class PhaseCaliperItem extends Item {
                     bestTarget.getX(), bestTarget.getY() + bestTarget.getBbHeight() * 0.5, bestTarget.getZ(), bestTarget);
             boolean frozen = resolved.effectiveMode() == TimeMode.STASIS || manager.isEntityInLocalStasis(bestTarget.getUUID());
 
-            if (frozen && (bestTarget instanceof Projectile || PhaseShiftPhysics.isMomentumSubject(bestTarget))) {
+            if (frozen && PhaseShiftPhysics.isMomentumSubject(bestTarget)) {
                 // Redirect the frozen projectile / TNT / falling block toward where the player is aiming!
                 manager.getPhaseShiftPhysics().redirectFrozenEntity(bestTarget, look, 2.2);
                 serverLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK, bestTarget.getX(), bestTarget.getY(), bestTarget.getZ(), 10, 0.2, 0.2, 0.2, 0.05);

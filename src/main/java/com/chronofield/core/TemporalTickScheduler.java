@@ -80,9 +80,8 @@ public final class TemporalTickScheduler {
      * Returns the number of ticks to run (0 = cancel, 1 = normal, 2..4 = accelerated).
      */
     public static int evaluateEntityTick(ServerLevel level, Entity entity) {
-        if (IN_EXTRA_ENTITY_TICK.get()) return 1;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
-        if (manager == null || !manager.hasAnyActiveEffect()) return 1;
+        if (manager == null || !manager.hasAnyActiveEffect() || IN_EXTRA_ENTITY_TICK.get()) return 1;
         if (entity instanceof EchoPhantomEntity) return 1;
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return 1;
 
@@ -185,11 +184,12 @@ public final class TemporalTickScheduler {
         if (extraTicks <= 0) return;
         IN_EXTRA_ENTITY_TICK.set(true);
         long start = System.nanoTime();
+        PhaseShiftPhysics physics = ChronoFieldManager.get(level).getPhaseShiftPhysics();
         try {
             for (int i = 0; i < extraTicks; i++) {
                 if (entity.isRemoved() || !entity.isAlive()) break;
                 if (primaryField.isOverBudgetRightNow()) break;
-                if (ChronoFieldManager.get(level).getPhaseShiftPhysics().isLockedInStasis(entity.getUUID())) break;
+                if (physics.isLockedInStasis(entity.getUUID())) break;
                 level.tickNonPassenger(entity);
             }
             // Record a per-real-tick waypoint in SteppedInterpolationTracker for accelerated mobs so
@@ -209,9 +209,9 @@ public final class TemporalTickScheduler {
      * without disappearing!
      */
     public static int evaluateScheduledBlockTick(ServerLevel level, BlockPos pos, Block block) {
-        if (IN_EXTRA_BLOCK_TICK.get()) return 1;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
-        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)
+                || IN_EXTRA_BLOCK_TICK.get()) return 1;
         if (block.defaultBlockState().is(ChronoFieldTags.IMMUNE_BLOCKS)) return 1;
 
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
@@ -258,9 +258,9 @@ public final class TemporalTickScheduler {
      * Evaluates scheduled fluid ticks (water & lava flow).
      */
     public static int evaluateScheduledFluidTick(ServerLevel level, BlockPos pos, Fluid fluid) {
-        if (IN_EXTRA_FLUID_TICK.get()) return 1;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
-        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)
+                || IN_EXTRA_FLUID_TICK.get()) return 1;
 
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
         if (resolved.primaryField() == null) return 1;
@@ -289,9 +289,10 @@ public final class TemporalTickScheduler {
      * redstone circuits genuinely slow down in Dilation < 1.0x and speed up in Dilation > 1.0x!
      */
     public static int scaleScheduledTickDelay(ServerLevel level, BlockPos pos, int delay) {
-        if (delay <= 0 || IN_TICK_DEFERRAL.get()) return delay;
+        if (delay <= 0) return delay;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
-        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+        if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)
+                || IN_TICK_DEFERRAL.get()) {
             return delay;
         }
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);

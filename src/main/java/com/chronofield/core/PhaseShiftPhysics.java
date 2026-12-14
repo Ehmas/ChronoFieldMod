@@ -57,18 +57,21 @@ public final class PhaseShiftPhysics {
     }
 
     private final Map<UUID, MomentumState> tracked = new HashMap<>();
-    private int frozenProjectileCount = 0;
+    private boolean hasFrozenProjectiles = false;
+    private boolean frozenCountStale = false;
 
     public boolean hasAnyFrozenProjectiles() {
-        return frozenProjectileCount > 0;
-    }
-
-    private void recomputeFrozenProjectileCount() {
-        int count = 0;
-        for (MomentumState s : tracked.values()) {
-            if (s.frozenInStasis && s.isProjectile) count++;
+        if (frozenCountStale) {
+            frozenCountStale = false;
+            hasFrozenProjectiles = false;
+            for (MomentumState s : tracked.values()) {
+                if (s.frozenInStasis && s.isProjectile) {
+                    hasFrozenProjectiles = true;
+                    break;
+                }
+            }
         }
-        frozenProjectileCount = count;
+        return hasFrozenProjectiles;
     }
 
     public static boolean isMomentumSubject(Entity entity) {
@@ -97,7 +100,7 @@ public final class PhaseShiftPhysics {
                 tracked.put(id, state);
                 if (isStasisNow) {
                     applyStasisLock(entity);
-                    recomputeFrozenProjectileCount();
+                    frozenCountStale = true;
                 }
             } else {
                 state.ticksSinceSeen = 0;
@@ -105,7 +108,7 @@ public final class PhaseShiftPhysics {
                     // Transitioning OUT of Stasis -> restore exact stored (or kinetically boosted) momentum and gravity!
                     state.frozenInStasis = false;
                     releaseMomentum(entity, state, effectiveScale > 0.0);
-                    recomputeFrozenProjectileCount();
+                    frozenCountStale = true;
                 } else if (!state.frozenInStasis && isStasisNow) {
                     // Transitioning INTO Stasis -> snapshot momentum and lock velocity to ZERO!
                     state.storedVelocity = entity.getDeltaMovement();
@@ -114,7 +117,7 @@ public final class PhaseShiftPhysics {
                     state.originalNoGravity = entity.isNoGravity();
                     state.frozenInStasis = true;
                     applyStasisLock(entity);
-                    recomputeFrozenProjectileCount();
+                    frozenCountStale = true;
                 } else if (isStasisNow) {
                     // Keep velocity pinned to ZERO while frozen so no drift packet can ever be sent
                     if (entity.getDeltaMovement().lengthSqr() > 1e-8) {
@@ -139,7 +142,7 @@ public final class PhaseShiftPhysics {
                 entity.syncVelocity = true;
             }
             tracked.remove(id);
-            recomputeFrozenProjectileCount();
+            frozenCountStale = true;
         }
     }
 
@@ -185,7 +188,7 @@ public final class PhaseShiftPhysics {
             state.storedVelocity = updated;
         } else {
             tracked.put(id, new MomentumState(updated, entity.isNoGravity(), 0.0, true, entity instanceof Projectile));
-            recomputeFrozenProjectileCount();
+            frozenCountStale = true;
         }
 
         orientEntityToVelocity(entity, updated);
@@ -210,7 +213,7 @@ public final class PhaseShiftPhysics {
             state = new MomentumState(strikeDirection.normalize().scale(1.6), projectile.isNoGravity(), 0.0, true, true);
             tracked.put(id, state);
             applyStasisLock(projectile);
-            recomputeFrozenProjectileCount();
+            frozenCountStale = true;
         }
 
         if (state.kineticCharges < MAX_KINETIC_CHARGES) {
@@ -245,11 +248,6 @@ public final class PhaseShiftPhysics {
             ));
         }
         return state.kineticCharges;
-    }
-
-    public int getKineticCharges(UUID entityId) {
-        MomentumState state = tracked.get(entityId);
-        return state != null ? state.kineticCharges : 0;
     }
 
     private static void orientEntityToVelocity(Entity entity, Vec3 vel) {
@@ -296,7 +294,7 @@ public final class PhaseShiftPhysics {
 
     public void releaseControlToRewind(UUID entityId) {
         if (tracked.remove(entityId) != null) {
-            recomputeFrozenProjectileCount();
+            frozenCountStale = true;
         }
     }
 
@@ -312,12 +310,13 @@ public final class PhaseShiftPhysics {
             }
         }
         if (removedAny) {
-            recomputeFrozenProjectileCount();
+            frozenCountStale = true;
         }
     }
 
     public void clear() {
         tracked.clear();
-        frozenProjectileCount = 0;
+        hasFrozenProjectiles = false;
+        frozenCountStale = false;
     }
 }

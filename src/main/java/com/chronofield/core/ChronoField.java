@@ -241,10 +241,6 @@ public final class ChronoField {
         return temporaryTicksRemaining >= 0;
     }
 
-    public int getTemporaryTicksRemaining() {
-        return temporaryTicksRemaining;
-    }
-
     public void setTemporaryTicksRemaining(int ticks) {
         this.temporaryTicksRemaining = ticks;
     }
@@ -386,10 +382,6 @@ public final class ChronoField {
 
     public void setRedstoneOverridePower(int power) {
         this.redstoneOverridePower = power;
-    }
-
-    public int getRedstoneOverridePower() {
-        return redstoneOverridePower;
     }
 
     public double getTickAccumulator() {

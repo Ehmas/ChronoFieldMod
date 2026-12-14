@@ -7,6 +7,7 @@ import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -98,7 +99,10 @@ public record UpdateAnchorPayload(
                         int loopMaxLayers = buf.readVarInt();
                         FieldVisibility visibility = buf.readEnum(FieldVisibility.class);
                         TargetFilterMode filterMode = buf.readEnum(TargetFilterMode.class);
-                        int filterCount = Math.clamp(buf.readVarInt(), 0, ChronoField.MAX_FILTERED_ENTITY_TYPES);
+                        int filterCount = buf.readVarInt();
+                        if (filterCount < 0 || filterCount > ChronoField.MAX_FILTERED_ENTITY_TYPES) {
+                            throw new DecoderException("Too many filtered entity types: " + filterCount);
+                        }
                         List<Identifier> filtered = new ArrayList<>(filterCount);
                         for (int i = 0; i < filterCount; i++) {
                             filtered.add(buf.readIdentifier());

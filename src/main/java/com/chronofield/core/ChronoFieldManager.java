@@ -443,10 +443,6 @@ public final class ChronoFieldManager {
         return singleEntityStasis.containsKey(entityId);
     }
 
-    public int getLocalStasisRemaining(UUID entityId) {
-        return singleEntityStasis.getOrDefault(entityId, 0);
-    }
-
     // ---- Chunk Load/Unload Safety ----
 
     public void onChunkStatusChanged(ChunkPos chunkPos) {
@@ -648,22 +644,19 @@ public final class ChronoFieldManager {
             }
         }
 
-        // Update Chrono-Links: propagate analog redstone ONLY when the source Anchor is in ANALOG_SPEED mode
-        // (so Synchronized Anchor Chains in Ignore/Toggle/Rewind Pulse mode never get pinned to 0.05x!)
-        for (ChronoField field : savedData.getFieldsMap().values()) {
-            String linkedId = field.getLinkedRedstoneFieldId();
-            if (linkedId != null) {
-                int analogPower = resolveChainAnalogPower(linkedId);
-                field.setRedstoneOverridePower(analogPower);
-            }
-        }
-
-        // Check chunk loaded safety, advance fractional accumulators, open causality tick buckets
+        // Chrono-Links follow the analog redstone of their source Anchor only while it is in ANALOG_SPEED mode,
+        // then the fractional accumulators advance and the causality tick buckets open
         boolean stasis = false;
         boolean recording = false;
         for (ChronoField field : savedData.getFieldsMap().values()) {
-            boolean allLoaded = spatialIndex.areAllFieldChunksLoaded(level, field);
-            field.setPausedUnloadedChunk(!allLoaded);
+            String linkedId = field.getLinkedRedstoneFieldId();
+            if (linkedId != null) {
+                field.setRedstoneOverridePower(resolveChainAnalogPower(linkedId));
+            }
+            // Unloading is also caught by the chunk events, so a running field is only re-checked every 4th tick
+            if (field.isPausedUnloadedChunk() || ((gameTime + field.getCreatedOrder()) & 3L) == 0L) {
+                field.setPausedUnloadedChunk(!spatialIndex.areAllFieldChunksLoaded(level, field));
+            }
             field.advanceTickAccumulator();
 
             if (!field.isTemporary()) {
@@ -849,9 +842,14 @@ public final class ChronoFieldManager {
         ResourceKey<Level> dim = level.dimension();
         double maxDist = field.getRadius() + 128.0;
         double maxDistSq = maxDist * maxDist;
+        FieldSyncPayload shared = null;
         for (ServerPlayer player : level.players()) {
-            if (player.position().distanceToSqr(field.getCenter()) <= maxDistSq) {
-                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, field.isPlayerExempt(player), followers));
+            if (player.position().distanceToSqr(field.getCenter()) > maxDistSq) continue;
+            if (field.isPlayerExempt(player)) {
+                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, true, followers));
+            } else {
+                if (shared == null) shared = FieldSyncPayload.fromField(dim, field, false, followers);
+                ModNetworking.sendToPlayer(player, shared);
             }
         }
     }

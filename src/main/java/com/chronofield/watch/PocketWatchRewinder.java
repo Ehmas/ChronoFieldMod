@@ -80,6 +80,7 @@ public final class PocketWatchRewinder {
 
     /** Called once at the end of every server tick. */
     public static void tick(MinecraftServer server) {
+        BlockActionCapture.clear(); // a capture left open by an exception would block every later one
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!player.isAlive() || player.isSpectator()) {
                 HISTORIES.remove(player.getUUID());

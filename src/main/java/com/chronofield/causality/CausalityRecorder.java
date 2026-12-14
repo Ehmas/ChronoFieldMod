@@ -342,11 +342,6 @@ public final class CausalityRecorder {
         }
     }
 
-    @Nullable
-    public TickSnapshot stepRewind(ServerLevel level, ChronoField field) {
-        return stepRewind(level, field, true);
-    }
-
     /**
      * Steps one tick backwards in causality:
      * 1. Restores mutated blocks & BlockEntities in reverse order.

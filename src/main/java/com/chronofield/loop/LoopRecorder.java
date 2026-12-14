@@ -25,6 +25,7 @@ import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,7 +49,7 @@ public final class LoopRecorder {
 
     private static final class EchoLayer {
         final int layerIndex; // 1-based
-        final List<List<BlockDelta>> blockTimeline;
+        final List<@Nullable List<BlockDelta>> blockTimeline;
         final Map<Integer, List<WorkerAction>> workTimeline = new HashMap<>();
         final Map<UUID, List<EchoFrame>> playerTracks = new HashMap<>();
         final Map<UUID, String> playerNames = new HashMap<>();
@@ -70,10 +71,8 @@ public final class LoopRecorder {
 
         EchoLayer(int layerIndex, int durationTicks) {
             this.layerIndex = layerIndex;
-            this.blockTimeline = new ArrayList<>(durationTicks);
-            for (int i = 0; i < durationTicks; i++) {
-                this.blockTimeline.add(new ArrayList<>());
-            }
+            // Slots fill in only on ticks where a block changed
+            this.blockTimeline = new ArrayList<>(Collections.nCopies(durationTicks, null));
         }
     }
 
@@ -384,8 +383,12 @@ public final class LoopRecorder {
             }
         }
         if (cursorTick >= 0 && cursorTick < recordingLayer.blockTimeline.size()) {
-            recordingLayer.blockTimeline.get(cursorTick)
-                    .add(new BlockDelta(immutablePos, oldState, newState, oldBeNbt, newBeNbt));
+            List<BlockDelta> tickDeltas = recordingLayer.blockTimeline.get(cursorTick);
+            if (tickDeltas == null) {
+                tickDeltas = new ArrayList<>(2);
+                recordingLayer.blockTimeline.set(cursorTick, tickDeltas);
+            }
+            tickDeltas.add(new BlockDelta(immutablePos, oldState, newState, oldBeNbt, newBeNbt));
         }
     }
 
@@ -485,7 +488,7 @@ public final class LoopRecorder {
         // 1. Replay recorded non-player/world block mutations for this tick
         if (tick < layer.blockTimeline.size()) {
             List<BlockDelta> deltas = layer.blockTimeline.get(tick);
-            if (!deltas.isEmpty()) {
+            if (deltas != null) {
                 applyingReset = true;
                 try {
                     for (BlockDelta delta : deltas) {

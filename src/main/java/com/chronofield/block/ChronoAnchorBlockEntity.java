@@ -71,11 +71,6 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return redstoneMode;
     }
 
-    public void setRedstoneMode(int mode) {
-        this.redstoneMode = Math.floorMod(mode, 4);
-        setChanged();
-    }
-
     public void initializeField(ServerLevel level, @Nullable ServerPlayer placer) {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         this.creativeOwner = placer != null && placer.isCreative();
@@ -102,7 +97,6 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         setChanged();
     }
 
-    @Nullable
     public ChronoField getOrCreateField(ServerLevel level) {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = manager.getField(fieldId);
@@ -125,8 +119,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     }
 
     public boolean applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
+        if (!mayConfigure(player)) return false;
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return false;
         double minX = Math.min(p1.getX(), p2.getX());
         double minY = Math.min(p1.getY(), p2.getY());
         double minZ = Math.min(p1.getZ(), p2.getZ());
@@ -160,8 +154,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
 
     public void openScreenFor(ServerPlayer player) {
         ServerLevel level = player.level();
+        if (!mayConfigure(player)) return;
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return;
 
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         OpenAnchorScreenPayload payload = new OpenAnchorScreenPayload(
@@ -200,8 +194,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     public void handleConfigUpdate(ServerPlayer player, UpdateAnchorPayload payload) {
         ServerLevel level = player.level();
         ChronoFieldManager manager = ChronoFieldManager.get(level);
+        if (!mayConfigure(player)) return;
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return;
 
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         int maxRadius = (player.isCreative() || field.isCreativeMode()) ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
@@ -326,10 +320,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         if (!(level instanceof ServerLevel serverLevel)) return;
         ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
         ChronoField field = manager.getField(be.fieldId);
-        if (field == null) {
-            field = be.getOrCreateField(serverLevel);
-            if (field == null) return;
-        }
+        if (field == null) field = be.getOrCreateField(serverLevel);
 
         // 1. Redstone control (unless controlled externally by a Chrono-Link)
         int signal = serverLevel.getBestNeighborSignal(pos);

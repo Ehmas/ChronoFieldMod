@@ -114,14 +114,6 @@ public class ChronoOrbItem extends Item {
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
     }
 
-    public static boolean isStasisMode(ItemStack stack) {
-        return getOrbMode(stack) == OrbMode.STASIS;
-    }
-
-    public static void setStasisMode(ItemStack stack, boolean stasis) {
-        setOrbMode(stack, stasis ? OrbMode.STASIS : OrbMode.SLOW);
-    }
-
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);

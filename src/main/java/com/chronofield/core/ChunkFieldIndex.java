@@ -65,16 +65,6 @@ public final class ChunkFieldIndex {
                     }
                 }
             });
-            return;
-        }
-        // Fallback linear cleanup if bounding box changed before removeField was called
-        var it = chunkMap.long2ObjectEntrySet().fastIterator();
-        while (it.hasNext()) {
-            var entry = it.next();
-            entry.getValue().remove(field);
-            if (entry.getValue().isEmpty()) {
-                it.remove();
-            }
         }
     }
 
@@ -83,10 +73,6 @@ public final class ChunkFieldIndex {
      */
     public boolean hasFieldsInChunk(int chunkX, int chunkZ) {
         return chunkMap.containsKey(ChunkPos.pack(chunkX, chunkZ));
-    }
-
-    public boolean hasFieldsInChunk(long chunkKey) {
-        return chunkMap.containsKey(chunkKey);
     }
 
     /**
@@ -145,10 +131,6 @@ public final class ChunkFieldIndex {
             }
         }
         return true;
-    }
-
-    public int indexedChunkCount() {
-        return chunkMap.size();
     }
 
     public void clear() {

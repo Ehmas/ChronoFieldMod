@@ -15,6 +15,7 @@ import com.chronofield.entity.ChronoOrbEntity;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
+import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.item.DeathInsuranceItem;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.world.entity.monster.zombie.Husk;
@@ -624,7 +625,7 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
                 level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
                 ChronoOrbEntity orb = new ChronoOrbEntity(
                         level, pad.getX() + 0.5, pad.getY() + 1.5, pad.getZ() + 0.5,
-                        new ItemStack(ModRegistry.CHRONO_ORB_ITEM), true
+                        new ItemStack(ModRegistry.CHRONO_ORB_ITEM), ChronoOrbItem.OrbMode.STASIS
                 );
                 orb.setOwner(player);
                 orb.setDeltaMovement(0.0, -0.8, 0.0);
