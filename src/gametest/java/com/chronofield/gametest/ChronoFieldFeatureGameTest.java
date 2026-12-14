@@ -110,6 +110,10 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("worker arrows never hurt players", this::echoArrowSparesPlayer);
 
             scenario("chrono lens remembers breaking, placing and explosions", this::lensHistory);
+
+            scenario("regression: observer pulse in a 2x field", this::observerInFastField);
+            scenario("regression: repeater line timing in dilation", this::repeaterLineTiming);
+            scenario("regression: dispensers shoot chrono arrows and throw orbs", this::dispensers);
             save = world.getWorldSave();
         }
         try (TestSingleplayerContext world = save.open()) {
@@ -805,6 +809,113 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             check(player.getHealth() == 20.0f, "a worker arrow hurt the player: " + player.getHealth());
             check(arrow.get().getZ() > c.getZ() + 1.0 || arrow.get().isRemoved(), "the arrow stopped at the player");
             arrow.get().discard();
+        });
+    }
+
+    // ---- Regressions found while bug hunting ----
+
+    /** Ticks the observer at c (watching c.east) stays powered after the watched block changes. */
+    private int observerPulse(BlockPos c) {
+        server((level, player) -> level.setBlock(c.east(), level.getBlockState(c.east()).is(Blocks.STONE)
+                ? Blocks.DIRT.defaultBlockState() : Blocks.STONE.defaultBlockState(), 3));
+        int powered = 0;
+        for (int t = 0; t < 12; t++) {
+            context.waitTicks(1);
+            if (compute((level, player) -> level.getBlockState(c).getValue(net.minecraft.world.level.block.ObserverBlock.POWERED))) {
+                powered++;
+            }
+        }
+        return powered;
+    }
+
+    private void observerInFastField() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.OBSERVER.defaultBlockState().setValue(net.minecraft.world.level.block.ObserverBlock.FACING, Direction.EAST), 3);
+            level.setBlock(c.east(), Blocks.STONE.defaultBlockState(), 3);
+        });
+        context.waitTicks(10);
+        int normal = observerPulse(c);
+        server((level, player) -> ChronoFieldManager.get(level).createSphereField("ft_obs", Vec3.atCenterOf(c), 4.0,
+                TimeMode.DILATION, 2.0, true).setExemptionMode(ExemptionMode.ALL_PLAYERS));
+        context.waitTicks(10);
+        int fast = observerPulse(c);
+        server((level, player) -> ChronoFieldManager.get(level).removeField("ft_obs"));
+        ChronoFieldMod.LOGGER.info("[FeatureTest] observer pulse: normal {} ticks, 2x {} ticks", normal, fast);
+        check(normal == 2, "normal pulse " + normal);
+        check(fast == 1, "the observer pulse in a 2x field lasted " + fast + " ticks");
+    }
+
+    /** Ticks a line of four 1-delay repeaters needs to carry a signal from c to the lamp at its end. */
+    private int repeaterLine(BlockPos c) {
+        server((level, player) -> level.setBlock(c, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3));
+        int t = 0;
+        while (t < 60 && !compute((level, player) -> level.getBlockState(c.east(5)).getValue(RedstoneLampBlock.LIT))) {
+            context.waitTicks(1);
+            t++;
+        }
+        server((level, player) -> level.setBlock(c, Blocks.AIR.defaultBlockState(), 3));
+        context.waitTicks(40);
+        return t;
+    }
+
+    private void repeaterLineTiming() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            for (int i = 1; i <= 4; i++) {
+                level.setBlock(c.east(i), Blocks.REPEATER.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.RepeaterBlock.FACING, Direction.WEST), 3);
+            }
+            level.setBlock(c.east(5), Blocks.REDSTONE_LAMP.defaultBlockState(), 3);
+        });
+        context.waitTicks(5);
+        int normal = repeaterLine(c);
+        int[] results = new int[2];
+        double[] scales = {0.5, 2.0};
+        for (int i = 0; i < 2; i++) {
+            double scale = scales[i];
+            server((level, player) -> ChronoFieldManager.get(level).createSphereField("ft_rep", Vec3.atCenterOf(c.east(3)), 5.0,
+                    TimeMode.DILATION, scale, true).setExemptionMode(ExemptionMode.ALL_PLAYERS));
+            context.waitTicks(5);
+            results[i] = repeaterLine(c);
+            server((level, player) -> ChronoFieldManager.get(level).removeField("ft_rep"));
+            context.waitTicks(5);
+        }
+        ChronoFieldMod.LOGGER.info("[FeatureTest] repeater line: normal {} ticks, 0.5x {} ticks, 2x {} ticks", normal, results[0], results[1]);
+        check(normal >= 7 && normal <= 9, "normal " + normal);
+        check(results[0] >= normal * 2 - 2 && results[0] <= normal * 2 + 2, "0.5x took " + results[0] + " ticks");
+        check(results[1] >= normal / 2 - 1 && results[1] <= normal / 2 + 1, "2x took " + results[1] + " ticks");
+    }
+
+    private void dispensers() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            for (int i = 0; i < 2; i++) {
+                BlockPos at = c.offset(i * 6 - 3, 0, -6);
+                level.setBlock(at, Blocks.DISPENSER.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.DispenserBlock.FACING, Direction.SOUTH), 3);
+                ((Container) level.getBlockEntity(at)).setItem(0, new ItemStack(i == 0 ? ModRegistry.CHRONO_ARROW_ITEM : ModRegistry.CHRONO_ORB_ITEM));
+                level.setBlock(at.below(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+            }
+        });
+        context.waitTicks(4);
+        server((level, player) -> {
+            List<AbstractArrow> arrows = level.getEntitiesOfClass(AbstractArrow.class, new AABB(c).inflate(16));
+            check(arrows.size() == 1 && arrows.getFirst().getPickupItemStackOrigin().is(ModRegistry.CHRONO_ARROW_ITEM),
+                    "the dispenser did not shoot the chrono arrow (" + arrows.size() + " arrows, "
+                            + items(level, c, 16) + " items lying around)");
+            check(((Container) level.getBlockEntity(c.offset(-3, 0, -6))).isEmpty(), "the arrow is still in the dispenser");
+        });
+        context.waitTicks(30);
+        server((level, player) -> {
+            check(((Container) level.getBlockEntity(c.offset(3, 0, -6))).isEmpty(), "the orb is still in the dispenser");
+            long orbFields = ChronoFieldManager.get(level).getAllFields().stream()
+                    .filter(f -> f.isTemporary() && f.getCenter().distanceTo(Vec3.atCenterOf(c)) < 16).count();
+            check(orbFields >= 2, "bubbles from the dispensed arrow and orb: " + orbFields);
+            level.getEntitiesOfClass(AbstractArrow.class, new AABB(c).inflate(16)).forEach(Entity::discard);
+            for (ChronoField f : List.copyOf(ChronoFieldManager.get(level).getAllFields())) {
+                if (f.isTemporary()) ChronoFieldManager.get(level).removeField(f.getId());
+            }
         });
     }
 

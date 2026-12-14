@@ -238,6 +238,9 @@ public class RestorationSealBlockEntity extends BlockEntity {
         var list = output.list("Pending", Pending.CODEC);
         for (Pending p : pending) list.add(p);
         output.putLong("RestoreAt", restoreAt);
+        // Blocks already back that still have to tell their neighbours, once the rest is done
+        var done = output.list("Restored", BlockPos.CODEC);
+        for (BlockPos p : restored) done.add(p);
     }
 
     @Override
@@ -248,5 +251,9 @@ public class RestorationSealBlockEntity extends BlockEntity {
             if (pending.size() < MAX_PENDING) pending.add(p);
         }
         restoreAt = input.getLongOr("RestoreAt", 0L);
+        restored.clear();
+        for (BlockPos p : input.listOrEmpty("Restored", BlockPos.CODEC)) {
+            if (restored.size() < MAX_PENDING) restored.add(p);
+        }
     }
 }

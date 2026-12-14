@@ -28,7 +28,7 @@ import java.util.function.Consumer;
  *   Slow-Motion (0.15x, 8s), or Accelerate (2.5x, 8s) sphere at the impact point, exempting the thrower.
  * - Sneak + Right-Click: cycles STASIS -> SLOW-MO -> ACCELERATE.
  */
-public class ChronoOrbItem extends Item {
+public class ChronoOrbItem extends Item implements net.minecraft.world.item.ProjectileItem {
     public static final String KEY_ORB_MODE = "OrbMode";
     public static final String MODE_STASIS = "stasis";
     public static final String MODE_SLOW = "slow";
@@ -154,6 +154,13 @@ public class ChronoOrbItem extends Item {
             stack.consume(1, player);
         }
         return InteractionResult.SUCCESS;
+    }
+
+    /** Dispensers throw orbs too: the bubble then exempts nobody. */
+    @Override
+    public net.minecraft.world.entity.projectile.Projectile asProjectile(Level level, net.minecraft.core.Position pos,
+                                                                        ItemStack stack, net.minecraft.core.Direction direction) {
+        return new ChronoOrbEntity(level, pos.x(), pos.y(), pos.z(), stack.copyWithCount(1), getOrbMode(stack));
     }
 
     @Override

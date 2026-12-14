@@ -185,7 +185,8 @@ public final class ModRegistry {
         CHRONO_LENS_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_LENS_ITEM_KEY,
                 new ChronoLensItem(new Item.Properties().setId(CHRONO_LENS_ITEM_KEY).stacksTo(1)));
         CHRONO_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_ARROW_ITEM_KEY,
-                new ChronoArrowItem(new Item.Properties().setId(CHRONO_ARROW_ITEM_KEY)));
+                new ChronoArrowItem(new Item.Properties().setId(CHRONO_ARROW_ITEM_KEY)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
 
         CHRONO_ANCHOR_ITEM = Registry.register(
                 BuiltInRegistries.ITEM,
@@ -216,7 +217,8 @@ public final class ModRegistry {
                 CHRONO_ORB_ITEM_KEY,
                 new ChronoOrbItem(new Item.Properties()
                         .setId(CHRONO_ORB_ITEM_KEY)
-                        .stacksTo(16))
+                        .stacksTo(16)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE))
         );
 
         POCKET_WATCH_ITEM = Registry.register(
