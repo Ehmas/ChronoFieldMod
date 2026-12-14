@@ -111,6 +111,8 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("worker arrows never hurt players", this::echoArrowSparesPlayer);
 
             scenario("chrono lens remembers breaking, placing and explosions", this::lensHistory);
+            scenario("visual: anchor screen tabs and the new blocks", this::visualCheck);
+            scenario("real clicks: wand, lens and recorder", this::realClicks);
 
             scenario("regression: observer pulse in a 2x field", this::observerInFastField);
             scenario("regression: repeater line timing in dilation", this::repeaterLineTiming);
@@ -1082,6 +1084,159 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             level.setBlock(c.above(), Blocks.AIR.defaultBlockState(), 3);
             level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
         });
+    }
+
+    private void look(float yRot, float xRot) {
+        context.runOnClient(client -> {
+            client.player.setYRot(yRot);
+            client.player.setXRot(xRot);
+        });
+        context.waitTicks(3);
+    }
+
+    private void anchorTabs(BlockPos anchorPos, String suffix, String... labels) {
+        look(0.0f, 30.0f);
+        context.getInput().holdKeyFor(options -> options.keyUse, 2);
+        context.waitForScreen(com.chronofield.client.screen.ChronoAnchorScreen.class);
+        context.waitTicks(3);
+        context.takeScreenshot("visual_anchor_" + labels[0].toLowerCase(java.util.Locale.ROOT) + suffix);
+        for (int i = 1; i < 3; i++) {
+            context.clickScreenButton(labels[i]);
+            context.waitTicks(3);
+            context.takeScreenshot("visual_anchor_" + i + suffix);
+        }
+        context.clickScreenButton(labels[3]);
+        context.waitTicks(5);
+    }
+
+    private void visualCheck() {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(0, 0, 0);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            ((com.chronofield.block.ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).initializeField(level, player);
+            player.teleportTo(level, c.getX() + 0.5, c.getY(), c.getZ() - 1.6, java.util.Set.of(), 0.0f, 30.0f, true);
+        });
+        context.waitTicks(10);
+        anchorTabs(anchorPos, "_en", "General", "Rewind", "Loop", "Done");
+        context.runOnClient(client -> {
+            client.getLanguageManager().setSelected("tr_tr");
+            client.options.languageCode = "tr_tr";
+            client.reloadResourcePacks();
+        });
+        context.waitTicks(60);
+        anchorTabs(anchorPos, "_tr", "Genel", "Geri Sarma", "Döngü", "Tamam");
+        // The new blocks and items in the world
+        server((level, player) -> {
+            ChronoFieldManager.get(level).removeField(com.chronofield.block.ChronoAnchorBlockEntity.defaultFieldId(anchorPos));
+            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+            BlockPos row = c.offset(-3, 0, 3);
+            level.setBlock(row, ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.setBlock(row.east(2), ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState()
+                    .setValue(ChronoRecorderBlock.MODE, ChronoRecorderBlock.PLAYING), 3);
+            level.setBlock(row.east(4), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
+            level.setBlock(row.east(6), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.TemporalSensorBlock.POWER, 15), 3);
+            player.getInventory().setItem(0, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+            player.getInventory().setItem(1, new ItemStack(ModRegistry.AGING_WAND_ITEM));
+            player.getInventory().setItem(2, new ItemStack(ModRegistry.CHRONO_LENS_ITEM));
+            player.getInventory().setItem(3, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM, 16));
+            player.getInventory().setItem(4, new ItemStack(ModRegistry.RESTORATION_SEAL_ITEM));
+            player.getInventory().setItem(5, new ItemStack(ModRegistry.CHRONO_RECORDER_ITEM));
+            player.getInventory().setItem(6, new ItemStack(ModRegistry.TEMPORAL_SENSOR_ITEM));
+            player.getInventory().setSelectedSlot(1);
+            player.teleportTo(level, c.getX() + 0.5, c.getY() + 1.5, c.getZ() - 2.5, java.util.Set.of(), 0.0f, 25.0f, true);
+        });
+        context.waitTicks(20);
+        context.takeScreenshot("visual_blocks_tr");
+        context.runOnClient(client -> {
+            client.getLanguageManager().setSelected("en_us");
+            client.options.languageCode = "en_us";
+            client.reloadResourcePacks();
+        });
+        context.waitTicks(60);
+    }
+
+    /** Puts the item in the hotbar and looks straight down at the block in front of the player's feet. */
+    private void holdAndFace(Item item, BlockPos target) {
+        server((level, player) -> {
+            player.getInventory().setSelectedSlot(0);
+            player.getInventory().setItem(0, item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item));
+            if (item != Items.AIR) clearCooldown(player, player.getInventory().getItem(0));
+            player.teleportTo(level, target.getX() + 0.5, target.getY(), target.getZ() - 1.6, java.util.Set.of(), 0.0f, 45.0f, true);
+        });
+        context.waitTicks(5);
+    }
+
+    /** A real right-click (optionally sneaking) aimed at the top of {@code target}. */
+    private void click(BlockPos target, boolean sneak) {
+        if (sneak) {
+            context.getInput().holdKey(options -> options.keyShift);
+            context.waitTicks(3);
+        }
+        context.runOnClient(client -> {
+            Vec3 eye = client.player.getEyePosition();
+            Vec3 to = Vec3.atBottomCenterOf(target).add(0, 0.08, 0).subtract(eye);
+            client.player.setYRot((float) Math.toDegrees(Math.atan2(-to.x, to.z)));
+            client.player.setXRot((float) Math.toDegrees(-Math.atan2(to.y, to.horizontalDistance())));
+        });
+        context.waitTicks(2);
+        String aim = context.computeOnClient(client -> String.valueOf(client.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
+                ? hit.getBlockPos().immutable() : client.hitResult));
+        check(aim.equals(String.valueOf(target)), "precondition: aimed at " + aim + " instead of " + target);
+        context.getInput().holdKeyFor(options -> options.keyUse, 2);
+        context.waitTicks(3);
+        if (sneak) {
+            context.getInput().releaseKey(options -> options.keyShift);
+            context.waitTicks(3);
+        }
+    }
+
+    private void realClicks() {
+        BlockPos c = arena();
+        BlockPos wheat = c.offset(0, 0, 0);
+        server((level, player) -> {
+            level.setBlock(wheat.below(), Blocks.FARMLAND.defaultBlockState().setValue(FarmlandBlock.MOISTURE, 7), 3);
+            level.setBlock(wheat, Blocks.WHEAT.defaultBlockState(), 3);
+            level.setBlock(wheat.east(4), Blocks.CRACKED_STONE_BRICKS.defaultBlockState(), 3);
+        });
+        holdAndFace(ModRegistry.AGING_WAND_ITEM, wheat);
+        click(wheat, false);
+        server((level, player) -> {
+            check(level.getBlockState(wheat).getValue(CropBlock.AGE) >= 2, "a real click did not grow the wheat: "
+                    + level.getBlockState(wheat));
+            check(player.getMainHandItem().getDamageValue() == 1, "durability after a real click: " + player.getMainHandItem().getDamageValue());
+        });
+        holdAndFace(ModRegistry.AGING_WAND_ITEM, wheat.east(4));
+        click(wheat.east(4), true);
+        server((level, player) -> check(level.getBlockState(wheat.east(4)).is(Blocks.STONE_BRICKS),
+                "a real sneak click did not mend the bricks: " + level.getBlockState(wheat.east(4))));
+
+        // Lens: a real click reads the history of the clicked block
+        holdAndFace(ModRegistry.CHRONO_LENS_ITEM, wheat.east(4));
+        click(wheat.east(4), false);
+        check(compute((level, player) -> player.getCooldowns().isOnCooldown(player.getMainHandItem())),
+                "a real click did not use the lens");
+
+        // Recorder: empty-hand clicks cycle idle -> recording -> playing -> idle
+        BlockPos rec = c.offset(-4, 0, 0);
+        server((level, player) -> level.setBlock(rec, ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState(), 3));
+        holdAndFace(Items.AIR, rec);
+        click(rec, false);
+        check(compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE)) == ChronoRecorderBlock.RECORDING,
+                "a real click did not start recording");
+        context.waitTicks(5);
+        click(rec, false);
+        check(compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE)) == ChronoRecorderBlock.PLAYING,
+                "a second click did not start playing");
+        click(rec, false);
+        check(compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE)) == ChronoRecorderBlock.IDLE,
+                "a third click did not stop");
+        click(rec, true);
+        check(compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE)) == ChronoRecorderBlock.PLAYING,
+                "a sneak click did not replay");
+        server((level, player) -> level.setBlock(rec, Blocks.AIR.defaultBlockState(), 3));
     }
 
     // ---- Chrono Lens ----
