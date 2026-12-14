@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "GGG",
+    "QAQ",
+    "SSS"
+  ],
+  "key": {
+    "G": "minecraft:glass",
+    "Q": "minecraft:quartz",
+    "A": "minecraft:amethyst_shard",
+    "S": "minecraft:smooth_stone_slab"
+  },
+  "result": {
+    "id": "chronofield:temporal_sensor",
+    "count": 1
+  }
+}

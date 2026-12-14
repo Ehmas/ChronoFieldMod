@@ -53,8 +53,6 @@ import java.util.function.Consumer;
  */
 public final class TemporalTickScheduler {
     private static final ThreadLocal<Boolean> IN_EXTRA_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
-    private static final ThreadLocal<Boolean> IN_EXTRA_BLOCK_TICK = ThreadLocal.withInitial(() -> false);
-    private static final ThreadLocal<Boolean> IN_EXTRA_FLUID_TICK = ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> IN_TICK_DEFERRAL = ThreadLocal.withInitial(() -> false);
 
     /**
@@ -209,7 +207,6 @@ public final class TemporalTickScheduler {
      * without disappearing!
      */
     public static int evaluateScheduledBlockTick(ServerLevel level, BlockPos pos, Block block) {
-        if (IN_EXTRA_BLOCK_TICK.get()) return 1;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
         if (block.defaultBlockState().is(ChronoFieldTags.IMMUNE_BLOCKS)) return 1;
@@ -231,34 +228,15 @@ public final class TemporalTickScheduler {
             }
             return 0;
         }
-        if (resolved.primaryField().isOverBudgetRightNow() && ticks > 1) {
-            return 1;
-        }
-        return ticks;
-    }
-
-    public static void runExtraBlockTicks(ServerLevel level, BlockPos pos, Block block, int extraTicks, ChronoField field) {
-        if (extraTicks <= 0) return;
-        IN_EXTRA_BLOCK_TICK.set(true);
-        long start = System.nanoTime();
-        try {
-            for (int i = 0; i < extraTicks; i++) {
-                if (field.isOverBudgetRightNow()) break;
-                BlockState state = level.getBlockState(pos);
-                if (!state.is(block)) break;
-                state.tick(level, pos, level.getRandom());
-            }
-        } finally {
-            field.addNanosSpent(System.nanoTime() - start);
-            IN_EXTRA_BLOCK_TICK.set(false);
-        }
+        // Faster time already shortened the delay this tick was scheduled with (scaleScheduledTickDelay):
+        // running it again now would count the speed-up twice, e.g. an observer would unpower in the same tick
+        return Math.min(ticks, 1);
     }
 
     /**
      * Evaluates scheduled fluid ticks (water & lava flow).
      */
     public static int evaluateScheduledFluidTick(ServerLevel level, BlockPos pos, Fluid fluid) {
-        if (IN_EXTRA_FLUID_TICK.get()) return 1;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) return 1;
 
@@ -277,10 +255,9 @@ public final class TemporalTickScheduler {
             }
             return 0;
         }
-        if (resolved.primaryField().isOverBudgetRightNow() && ticks > 1) {
-            return 1;
-        }
-        return ticks;
+        // Faster time already shortened the delay this tick was scheduled with (scaleScheduledTickDelay):
+        // running it again now would count the speed-up twice, e.g. an observer would unpower in the same tick
+        return Math.min(ticks, 1);
     }
 
     /**
@@ -317,23 +294,6 @@ public final class TemporalTickScheduler {
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
         if (resolved.primaryField() == null) return false;
         return resolved.ticksToRun() <= 0;
-    }
-
-    public static void runExtraFluidTicks(ServerLevel level, BlockPos pos, Fluid fluid, int extraTicks, ChronoField field) {
-        if (extraTicks <= 0) return;
-        IN_EXTRA_FLUID_TICK.set(true);
-        long start = System.nanoTime();
-        try {
-            for (int i = 0; i < extraTicks; i++) {
-                if (field.isOverBudgetRightNow()) break;
-                BlockState state = level.getBlockState(pos);
-                if (!state.getFluidState().is(fluid)) break;
-                state.getFluidState().tick(level, pos, state);
-            }
-        } finally {
-            field.addNanosSpent(System.nanoTime() - start);
-            IN_EXTRA_FLUID_TICK.set(false);
-        }
     }
 
     /**

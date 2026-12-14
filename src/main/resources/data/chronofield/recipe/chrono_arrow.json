@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " A ",
+    "AXA",
+    " A "
+  ],
+  "key": {
+    "A": "minecraft:arrow",
+    "X": "minecraft:amethyst_shard"
+  },
+  "result": {
+    "id": "chronofield:chrono_arrow",
+    "count": 4
+  }
+}

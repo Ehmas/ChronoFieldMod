@@ -62,6 +62,9 @@ import java.util.List;
 public final class WorkerExecutor {
     private static final double ATTACK_REACH = 4.5;
 
+    /** Marks arrows a worker shot: they spare players, pets and named creatures (see AbstractArrowMixin). */
+    public static final String ECHO_ARROW_TAG = "chronofield_echo_arrow";
+
     private WorkerExecutor() {}
 
     /**
@@ -327,6 +330,7 @@ public final class WorkerExecutor {
                 ? new SpectralArrow(level, origin.x, origin.y, origin.z, pickupStack, bowSnapshot)
                 : new Arrow(level, origin.x, origin.y, origin.z, pickupStack, bowSnapshot);
         projectile.pickup = AbstractArrow.Pickup.ALLOWED;
+        projectile.addTag(ECHO_ARROW_TAG);
 
         Vec3 clampedVel = velocity.length() > 3.2 ? velocity.normalize().scale(3.2) : velocity;
         projectile.setDeltaMovement(clampedVel);

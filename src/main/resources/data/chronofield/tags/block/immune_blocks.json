@@ -9,6 +9,8 @@
     "minecraft:end_portal_frame",
     "minecraft:end_portal",
     "chronofield:chrono_anchor",
-    "chronofield:temporal_capacitor"
+    "chronofield:temporal_capacitor",
+    "chronofield:restoration_seal",
+    "chronofield:temporal_sensor"
   ]
 }

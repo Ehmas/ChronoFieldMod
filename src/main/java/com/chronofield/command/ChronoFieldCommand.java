@@ -265,7 +265,7 @@ public final class ChronoFieldCommand {
         }
         ctx.getSource().sendSuccess(() -> Component.literal(
                 "Created box ChronoField '" + field.getId() + "' [" + field.getMode().getSerializedName()
-                        + " @ " + String.format("%.2fx", field.getConfiguredTimeScale()) + "]"), true);
+                        + " @ " + String.format(java.util.Locale.ROOT, "%.2fx", field.getConfiguredTimeScale()) + "]"), true);
         return 1;
     }
 
@@ -288,7 +288,7 @@ public final class ChronoFieldCommand {
         }
         ctx.getSource().sendSuccess(() -> Component.literal(
                 "Created sphere ChronoField '" + field.getId() + "' r=" + radius + " [" + field.getMode().getSerializedName()
-                        + " @ " + String.format("%.2fx", field.getConfiguredTimeScale()) + "]"), true);
+                        + " @ " + String.format(java.util.Locale.ROOT, "%.2fx", field.getConfiguredTimeScale()) + "]"), true);
         return 1;
     }
 
@@ -315,7 +315,7 @@ public final class ChronoFieldCommand {
                     " - " + f.getId()
                             + " | " + f.getShape().getSerializedName()
                             + " | " + f.getMode().getSerializedName()
-                            + " (" + String.format("%.2fx", f.getEffectiveTimeScale()) + ")"
+                            + " (" + String.format(java.util.Locale.ROOT, "%.2fx", f.getEffectiveTimeScale()) + ")"
                             + (f.isOverloaded() ? " [OVERLOADED]" : "")
                             + (f.isPausedUnloadedChunk() ? " [PAUSED:UNLOADED]" : "")
             ), false);
@@ -330,13 +330,13 @@ public final class ChronoFieldCommand {
         int followers = mgr.countLinkedFollowers(f.getId());
         ctx.getSource().sendSuccess(() -> Component.literal(
                 "ChronoField '" + f.getId() + "':\n"
-                        + "  Shape: " + f.getShape().getSerializedName() + " | Center: " + String.format("(%.1f, %.1f, %.1f)", f.getCenter().x, f.getCenter().y, f.getCenter().z) + " | Radius: " + String.format("%.1f", f.getRadius()) + " | Border: " + f.getVisibility().getSerializedName() + "\n"
-                        + "  Mode: " + f.getMode().getSerializedName() + " | Scale: " + String.format("%.2fx", f.getEffectiveTimeScale()) + " (acc=" + String.format("%.2f", f.getTickAccumulator()) + ")\n"
+                        + "  Shape: " + f.getShape().getSerializedName() + " | Center: " + String.format(java.util.Locale.ROOT, "(%.1f, %.1f, %.1f)", f.getCenter().x, f.getCenter().y, f.getCenter().z) + " | Radius: " + String.format(java.util.Locale.ROOT, "%.1f", f.getRadius()) + " | Border: " + f.getVisibility().getSerializedName() + "\n"
+                        + "  Mode: " + f.getMode().getSerializedName() + " | Scale: " + String.format(java.util.Locale.ROOT, "%.2fx", f.getEffectiveTimeScale()) + " (acc=" + String.format(java.util.Locale.ROOT, "%.2f", f.getTickAccumulator()) + ")\n"
                         + "  Exempt: " + f.getExemptionMode().getSerializedName() + " (" + f.getExemptPlayers().size() + " listed) | Filter: " + f.getFilterMode().getSerializedName() + " (" + f.getFilteredEntityTypes().size() + " mobs)\n"
                         + "  Causality Buffer: " + f.getCausalityRecorder().recordedTickCount() + "/" + f.getMaxRewindTicks() + " ticks (" + (f.getCausalityRecorder().estimatedBytes() / 1024) + " KB) | Auto-Rewind: " + (f.isAutoRewindOnExplosion() ? "ON" : "OFF") + "\n"
                         + "  Loop State: " + f.getLoopRecorder().getState() + " (" + f.getLoopRecorder().getCursorTick() + "/" + f.getLoopRecorder().getDurationTicks() + "t, echoes " + f.getLoopRecorder().getRecordedLayerCount() + "/" + f.getLoopRecorder().getMaxLayers() + ")\n"
                         + "  Chain: " + (f.getLinkedRedstoneFieldId() != null ? "follows '" + f.getLinkedRedstoneFieldId() + "'" : "independent") + (followers > 0 ? " | master of " + followers + " field(s)" : "") + "\n"
-                        + "  TPS Budget: " + String.format("%.3f ms/t", f.getLastTickMs()) + (f.isOverloaded() ? " [OVERLOADED]" : " [OK]")
+                        + "  TPS Budget: " + String.format(java.util.Locale.ROOT, "%.3f ms/t", f.getLastTickMs()) + (f.isOverloaded() ? " [OVERLOADED]" : " [OK]")
         ), false);
         return 1;
     }
@@ -354,7 +354,7 @@ public final class ChronoFieldCommand {
         f.setConfiguredTimeScale(scale);
         mgr.markDirtyAndSync(f);
         mgr.propagateChainModeAndStatus(f);
-        ctx.getSource().sendSuccess(() -> Component.literal("Set '" + f.getId() + "' to Dilation " + String.format("%.2fx", f.getConfiguredTimeScale())), true);
+        ctx.getSource().sendSuccess(() -> Component.literal("Set '" + f.getId() + "' to Dilation " + String.format(java.util.Locale.ROOT, "%.2fx", f.getConfiguredTimeScale())), true);
         return 1;
     }
 
@@ -389,7 +389,7 @@ public final class ChronoFieldCommand {
         int chainCount = mgr.propagateChainRewind(f, ticks, speed);
         int finalBuffered = f.getCausalityRecorder().recordedTickCount();
         ctx.getSource().sendSuccess(() -> Component.literal(
-                "Started Rewind on '" + f.getId() + "' for " + ticks + " ticks @ " + String.format("%.2fx", speed)
+                "Started Rewind on '" + f.getId() + "' for " + ticks + " ticks @ " + String.format(java.util.Locale.ROOT, "%.2fx", speed)
                         + " (" + finalBuffered + "t buffered" + (chainCount > 0 ? ", +" + chainCount + " chained" : "") + ")"), true);
         return 1;
     }

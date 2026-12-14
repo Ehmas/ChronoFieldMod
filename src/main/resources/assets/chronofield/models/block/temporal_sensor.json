@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "chronofield:block/temporal_sensor_top_off",
+    "bottom": "chronofield:block/temporal_sensor_side",
+    "side": "chronofield:block/temporal_sensor_side"
+  }
+}

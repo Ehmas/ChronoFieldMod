@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "GGG",
+    "SAS",
+    "GGG"
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "S": "minecraft:sand",
+    "A": "minecraft:amethyst_shard"
+  },
+  "result": {
+    "id": "chronofield:hourglass",
+    "count": 1
+  }
+}

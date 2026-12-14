@@ -388,6 +388,13 @@ public final class ClientFieldCache {
         return findPrimaryMatching(x, y, z, null, true, false);
     }
 
+    private static boolean carriesLocalPlayer(Entity vehicle) {
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (passenger instanceof Player rider && rider.isLocalPlayer()) return true;
+        }
+        return false;
+    }
+
     @Nullable
     private static ClientField findPrimaryMatching(
             double x, double y, double z, @Nullable Entity entity, boolean blockQuery, boolean skipLocalPlayerExempt
@@ -397,7 +404,11 @@ public final class ClientFieldCache {
         for (ClientField f : FIELDS.values()) {
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
             if (skipLocalPlayerExempt && f.localPlayerExempt) continue;
-            if (entity != null && !(entity instanceof Player) && !f.affectsEntity(entity)) continue;
+            if (entity != null && !(entity instanceof Player)) {
+                if (!f.affectsEntity(entity)) continue;
+                // The vehicle carrying this player is exempt wherever the player is
+                if (f.localPlayerExempt && entity.isVehicle() && carriesLocalPlayer(entity)) continue;
+            }
             if (blockQuery && !f.affectsBlocks()) continue;
             if (chosen == null) {
                 chosen = f;
@@ -459,6 +470,13 @@ public final class ClientFieldCache {
         }
         if (LOCAL_STASIS_ENTITIES.containsKey(entity.getId())) {
             return ClientTickDecision.STASIS;
+        }
+        // Another player's horse, boat or minecart: this client cannot tell whether that player is exempt, and
+        // it only follows the server's positions anyway, so let it follow them
+        if (entity.isVehicle() && !carriesLocalPlayer(entity)) {
+            for (Entity passenger : entity.getPassengers()) {
+                if (passenger instanceof Player) return ClientTickDecision.NORMAL;
+            }
         }
         ClientField field = findPrimaryAtForEntity(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
         if (field == null) {

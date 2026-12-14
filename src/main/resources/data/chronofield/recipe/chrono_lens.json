@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " G ",
+    "GAG",
+    " S "
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "A": "minecraft:glass_pane",
+    "S": "minecraft:stick"
+  },
+  "result": {
+    "id": "chronofield:chrono_lens",
+    "count": 1
+  }
+}

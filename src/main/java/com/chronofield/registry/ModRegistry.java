@@ -3,6 +3,16 @@ package com.chronofield.registry;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlock;
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoRecorderBlock;
+import com.chronofield.block.ChronoRecorderBlockEntity;
+import com.chronofield.block.RestorationSealBlock;
+import com.chronofield.block.RestorationSealBlockEntity;
+import com.chronofield.block.TemporalSensorBlock;
+import com.chronofield.block.TemporalSensorBlockEntity;
+import com.chronofield.item.AgingWandItem;
+import com.chronofield.item.ChronoArrowItem;
+import com.chronofield.item.ChronoLensItem;
+import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.entity.ChronoOrbEntity;
@@ -39,6 +49,17 @@ public final class ModRegistry {
     public static final ResourceKey<Block> TEMPORAL_CAPACITOR_BLOCK_KEY = blockKey("temporal_capacitor");
     public static final ResourceKey<Item> TEMPORAL_CAPACITOR_ITEM_KEY = itemKey("temporal_capacitor");
 
+    public static final ResourceKey<Block> RESTORATION_SEAL_BLOCK_KEY = blockKey("restoration_seal");
+    public static final ResourceKey<Item> RESTORATION_SEAL_ITEM_KEY = itemKey("restoration_seal");
+    public static final ResourceKey<Block> CHRONO_RECORDER_BLOCK_KEY = blockKey("chrono_recorder");
+    public static final ResourceKey<Item> CHRONO_RECORDER_ITEM_KEY = itemKey("chrono_recorder");
+    public static final ResourceKey<Block> TEMPORAL_SENSOR_BLOCK_KEY = blockKey("temporal_sensor");
+    public static final ResourceKey<Item> TEMPORAL_SENSOR_ITEM_KEY = itemKey("temporal_sensor");
+    public static final ResourceKey<Item> HOURGLASS_ITEM_KEY = itemKey("hourglass");
+    public static final ResourceKey<Item> AGING_WAND_ITEM_KEY = itemKey("aging_wand");
+    public static final ResourceKey<Item> CHRONO_LENS_ITEM_KEY = itemKey("chrono_lens");
+    public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
+
     public static final ResourceKey<Item> PHASE_CALIPER_ITEM_KEY = itemKey("phase_caliper");
     public static final ResourceKey<Item> CHRONO_ORB_ITEM_KEY = itemKey("chrono_orb");
     public static final ResourceKey<Item> POCKET_WATCH_ITEM_KEY = itemKey("pocket_watch");
@@ -51,6 +72,21 @@ public final class ModRegistry {
 
     public static Block TEMPORAL_CAPACITOR_BLOCK;
     public static Item TEMPORAL_CAPACITOR_ITEM;
+
+    public static Block RESTORATION_SEAL_BLOCK;
+    public static Item RESTORATION_SEAL_ITEM;
+    public static Block CHRONO_RECORDER_BLOCK;
+    public static Item CHRONO_RECORDER_ITEM;
+    public static Block TEMPORAL_SENSOR_BLOCK;
+    public static Item TEMPORAL_SENSOR_ITEM;
+    public static Item HOURGLASS_ITEM;
+    public static Item AGING_WAND_ITEM;
+    public static Item CHRONO_LENS_ITEM;
+    public static Item CHRONO_ARROW_ITEM;
+
+    public static BlockEntityType<RestorationSealBlockEntity> RESTORATION_SEAL_BE;
+    public static BlockEntityType<ChronoRecorderBlockEntity> CHRONO_RECORDER_BE;
+    public static BlockEntityType<TemporalSensorBlockEntity> TEMPORAL_SENSOR_BE;
 
     public static Item PHASE_CALIPER_ITEM;
     public static Item CHRONO_ORB_ITEM;
@@ -110,7 +146,48 @@ public final class ModRegistry {
                         .lightLevel(state -> state.getValue(TemporalCapacitorBlock.CHARGED) ? 8 : 1))
         );
 
+        RESTORATION_SEAL_BLOCK = Registry.register(BuiltInRegistries.BLOCK, RESTORATION_SEAL_BLOCK_KEY,
+                new RestorationSealBlock(BlockBehaviour.Properties.of()
+                        .setId(RESTORATION_SEAL_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_LIGHT_BLUE)
+                        .strength(5.0f, 3600000.0f)
+                        .pushReaction(PushReaction.IMMOVEABLE)
+                        .requiresCorrectToolForDrops()
+                        .sound(BlockSoundSets.AMETHYST_BLOCK)
+                        .lightLevel(state -> 6)));
+        CHRONO_RECORDER_BLOCK = Registry.register(BuiltInRegistries.BLOCK, CHRONO_RECORDER_BLOCK_KEY,
+                new ChronoRecorderBlock(BlockBehaviour.Properties.of()
+                        .setId(CHRONO_RECORDER_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_RED)
+                        .strength(2.0f, 6.0f)
+                        .pushReaction(PushReaction.IMMOVEABLE)
+                        .sound(BlockSoundSets.COPPER)));
+        TEMPORAL_SENSOR_BLOCK = Registry.register(BuiltInRegistries.BLOCK, TEMPORAL_SENSOR_BLOCK_KEY,
+                new TemporalSensorBlock(BlockBehaviour.Properties.of()
+                        .setId(TEMPORAL_SENSOR_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_PURPLE)
+                        .strength(2.0f, 6.0f)
+                        .pushReaction(PushReaction.IMMOVEABLE)
+                        .sound(BlockSoundSets.AMETHYST_BLOCK)
+                        .lightLevel(state -> state.getValue(TemporalSensorBlock.POWER) > 0 ? 5 : 0)));
+
         // 2. Items
+        RESTORATION_SEAL_ITEM = Registry.register(BuiltInRegistries.ITEM, RESTORATION_SEAL_ITEM_KEY,
+                new BlockItem(RESTORATION_SEAL_BLOCK, new Item.Properties().setId(RESTORATION_SEAL_ITEM_KEY).useBlockDescriptionPrefix()));
+        CHRONO_RECORDER_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_RECORDER_ITEM_KEY,
+                new BlockItem(CHRONO_RECORDER_BLOCK, new Item.Properties().setId(CHRONO_RECORDER_ITEM_KEY).useBlockDescriptionPrefix()));
+        TEMPORAL_SENSOR_ITEM = Registry.register(BuiltInRegistries.ITEM, TEMPORAL_SENSOR_ITEM_KEY,
+                new BlockItem(TEMPORAL_SENSOR_BLOCK, new Item.Properties().setId(TEMPORAL_SENSOR_ITEM_KEY).useBlockDescriptionPrefix()));
+        HOURGLASS_ITEM = Registry.register(BuiltInRegistries.ITEM, HOURGLASS_ITEM_KEY,
+                new HourglassItem(new Item.Properties().setId(HOURGLASS_ITEM_KEY).stacksTo(1)));
+        AGING_WAND_ITEM = Registry.register(BuiltInRegistries.ITEM, AGING_WAND_ITEM_KEY,
+                new AgingWandItem(new Item.Properties().setId(AGING_WAND_ITEM_KEY).durability(128)));
+        CHRONO_LENS_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_LENS_ITEM_KEY,
+                new ChronoLensItem(new Item.Properties().setId(CHRONO_LENS_ITEM_KEY).stacksTo(1)));
+        CHRONO_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_ARROW_ITEM_KEY,
+                new ChronoArrowItem(new Item.Properties().setId(CHRONO_ARROW_ITEM_KEY)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
+
         CHRONO_ANCHOR_ITEM = Registry.register(
                 BuiltInRegistries.ITEM,
                 CHRONO_ANCHOR_ITEM_KEY,
@@ -140,7 +217,8 @@ public final class ModRegistry {
                 CHRONO_ORB_ITEM_KEY,
                 new ChronoOrbItem(new Item.Properties()
                         .setId(CHRONO_ORB_ITEM_KEY)
-                        .stacksTo(16))
+                        .stacksTo(16)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE))
         );
 
         POCKET_WATCH_ITEM = Registry.register(
@@ -171,6 +249,13 @@ public final class ModRegistry {
                 id("temporal_capacitor"),
                 FabricBlockEntityTypeBuilder.create(TemporalCapacitorBlockEntity::new, TEMPORAL_CAPACITOR_BLOCK).build()
         );
+
+        RESTORATION_SEAL_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("restoration_seal"),
+                FabricBlockEntityTypeBuilder.create(RestorationSealBlockEntity::new, RESTORATION_SEAL_BLOCK).build());
+        CHRONO_RECORDER_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("chrono_recorder"),
+                FabricBlockEntityTypeBuilder.create(ChronoRecorderBlockEntity::new, CHRONO_RECORDER_BLOCK).build());
+        TEMPORAL_SENSOR_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("temporal_sensor"),
+                FabricBlockEntityTypeBuilder.create(TemporalSensorBlockEntity::new, TEMPORAL_SENSOR_BLOCK).build());
 
         // 4. EntityType (Echo Phantom for Loop mode)
         ECHO_PHANTOM_ENTITY = Registry.register(
@@ -210,6 +295,13 @@ public final class ModRegistry {
                             output.accept(CHRONO_ORB_ITEM);
                             output.accept(POCKET_WATCH_ITEM);
                             output.accept(DEATH_INSURANCE_ITEM);
+                            output.accept(HOURGLASS_ITEM);
+                            output.accept(AGING_WAND_ITEM);
+                            output.accept(CHRONO_LENS_ITEM);
+                            output.accept(CHRONO_ARROW_ITEM);
+                            output.accept(RESTORATION_SEAL_ITEM);
+                            output.accept(CHRONO_RECORDER_ITEM);
+                            output.accept(TEMPORAL_SENSOR_ITEM);
                         })
                         .build()
         );

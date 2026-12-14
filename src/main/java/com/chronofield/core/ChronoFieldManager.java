@@ -55,6 +55,13 @@ public final class ChronoFieldManager {
     private final Map<UUID, Integer> singleEntityStasis = new HashMap<>();
 
     private int syncTickCounter = 0;
+    /** Sync rounds since every field was last sent whether it changed or not (refreshes HUD telemetry). */
+    private int syncRoundsSinceRefresh = 0;
+    private static final int SYNC_REFRESH_ROUNDS = 10;
+    /** What each field looked like to clients when it was last sent in a periodic sync. */
+    private final Map<String, List<Object>> lastSyncSignature = new HashMap<>();
+    /** FieldSync packets sent, for the performance test. */
+    private long fieldSyncPacketsSent;
     private boolean hasOperationalStasis = false;
     private boolean hasRecordingFields = false;
 
@@ -238,11 +245,26 @@ public final class ChronoFieldManager {
             int durationTicks,
             @Nullable UUID exemptPlayerId
     ) {
+        return createTemporarySphereField("orb_", center, radius, mode, scale, durationTicks, exemptPlayerId);
+    }
+
+    /** Hourglass bubbles are never pushed out to make room for orb and arrow bubbles. */
+    public static final String HOURGLASS_PREFIX = "hourglass_";
+
+    public ChronoField createTemporarySphereField(
+            String idPrefix,
+            Vec3 center,
+            double radius,
+            TimeMode mode,
+            double scale,
+            int durationTicks,
+            @Nullable UUID exemptPlayerId
+    ) {
         // Enforce a strict cap on simultaneous temporary orb fields per dimension
         int tempCount = 0;
         ChronoField oldestTemp = null;
         for (ChronoField f : savedData.getFieldsMap().values()) {
-            if (f.isTemporary()) {
+            if (f.isTemporary() && !f.getId().startsWith(HOURGLASS_PREFIX)) {
                 tempCount++;
                 if (oldestTemp == null || f.getCreatedOrder() < oldestTemp.getCreatedOrder()) {
                     oldestTemp = f;
@@ -254,7 +276,7 @@ public final class ChronoFieldManager {
         }
 
         long order = savedData.allocateOrder();
-        String id = "orb_" + order;
+        String id = idPrefix + order;
         ChronoField field = ChronoField.createSphere(id, order, center, radius, mode, scale);
         field.setCreativeMode(true);
         field.setTemporaryTicksRemaining(Math.max(20, durationTicks));
@@ -405,6 +427,14 @@ public final class ChronoFieldManager {
         }
     }
 
+    /** Moves a sphere field (the Hourglass bubble follows its user), telling clients only when it really moved. */
+    public void moveSphereField(ChronoField field, Vec3 center) {
+        if (field.getCenter().distanceToSqr(center) < 1.0e-4) return;
+        field.setSphereBounds(center, field.getRadius());
+        spatialIndex.indexField(field);
+        broadcastFieldSync(field);
+    }
+
     public void reindexField(ChronoField field) {
         spatialIndex.indexField(field);
         savedData.setDirty();
@@ -473,6 +503,13 @@ public final class ChronoFieldManager {
         public static final ResolvedFieldState NORMAL = new ResolvedFieldState(null, TimeMode.DILATION, 1.0, 1);
     }
 
+    private static boolean carriesExemptPlayer(Entity vehicle, ChronoField field) {
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (passenger instanceof Player rider && field.isPlayerExempt(rider)) return true;
+        }
+        return false;
+    }
+
     /**
      * Resolves the effective temporal state at (x, y, z), respecting overlapping field rules,
      * player exemptions, and TargetFilterMode (for entities and blocks).
@@ -502,6 +539,8 @@ public final class ChronoFieldManager {
                 if (f.isPlayerExempt(p)) continue;
             } else if (subjectEntity != null) {
                 if (!f.affectsEntity(subjectEntity)) continue;
+                // A horse, boat or minecart carrying an exempt player is exempt too, or it would hold its rider still
+                if (subjectEntity.isVehicle() && carriesExemptPlayer(subjectEntity, f)) continue;
             } else {
                 if (!f.affectsBlocks()) continue;
             }
@@ -776,12 +815,59 @@ public final class ChronoFieldManager {
                         followerCounts.merge(linked, 1, Integer::sum);
                     }
                 }
+                // A field that looks the same as last time is not sent again: most anchors sit unchanged for hours.
+                // Every SYNC_REFRESH_ROUNDS rounds all of them go out anyway, for the tick-time telemetry.
+                boolean refresh = ++syncRoundsSinceRefresh >= SYNC_REFRESH_ROUNDS;
+                if (refresh) syncRoundsSinceRefresh = 0;
                 for (ChronoField field : allFields) {
                     int followers = followerCounts != null ? followerCounts.getOrDefault(field.getId(), 0) : 0;
-                    broadcastFieldSync(field, followers);
+                    // Running slow or fractional Dilation keeps the tight resync: clients step its tick
+                    // accumulator themselves and would drift. At 1x, 2x, 3x... the accumulator stays at zero.
+                    double scale = field.getEffectiveTimeScale();
+                    boolean clientsStepIt = field.getMode() == TimeMode.DILATION && field.isOperational()
+                            && Math.abs(scale - Math.rint(scale)) > 1.0E-6;
+                    List<Object> signature = syncSignature(field, followers);
+                    List<Object> previous = lastSyncSignature.put(field.getId(), signature);
+                    if (refresh || clientsStepIt || !signature.equals(previous)) {
+                        broadcastFieldSync(field, followers);
+                    }
+                }
+                if (lastSyncSignature.size() > allFields.size()) {
+                    lastSyncSignature.keySet().retainAll(savedData.getFieldsMap().keySet());
                 }
             }
         }
+    }
+
+    /**
+     * Everything a client sees of a field, except the per-tick telemetry: tick time, flux noise below one
+     * unit, and the rewind history only to the second (it grows every tick while it fills up). Includes which nearby players are exempt: becoming a spectator changes that.
+     */
+    private List<Object> syncSignature(ChronoField field, int followers) {
+        LoopRecorder loop = field.getLoopRecorder();
+        Vec3 c = field.getCenter();
+        List<Object> sig = new ArrayList<>(40);
+        Collections.addAll(sig, c.x, c.y, c.z, field.getRadius(), field.getShape(), field.getBoundingBox(), field.getMode(),
+                field.getConfiguredTimeScale(), field.getEffectiveTimeScale(), field.getTickAccumulator(),
+                field.isActive(), field.isPausedUnloadedChunk(), field.isStarvedOfFlux(), field.isOverloaded(),
+                Math.round(field.getLastReportedFlux()), Math.round(field.getLastReportedMaxFlux()),
+                field.getCausalityRecorder().recordedTickCount() / 20, field.getMaxRewindTicks(), field.getRewindSpeed(),
+                field.isAutoRewindOnExplosion(), field.getRewindRemainingTicks(), field.getPriority(),
+                loop.getState(), loop.getProgress(), loop.getRecordedLayerCount(), loop.getMaxLayers(),
+                field.getExemptionMode(), field.isCreativeMode(), field.getVisibility(), field.getFilterMode(),
+                field.getFilteredEntityTypes().size(), field.getFilteredEntityTypes().hashCode(),
+                field.getLinkedRedstoneFieldId(), followers);
+        double maxDist = field.getRadius() + 128.0;
+        for (ServerPlayer player : level.players()) {
+            if (player.position().distanceToSqr(c) <= maxDist * maxDist && field.isPlayerExempt(player)) {
+                sig.add(player.getUUID());
+            }
+        }
+        return sig;
+    }
+
+    public long getFieldSyncPacketsSent() {
+        return fieldSyncPacketsSent;
     }
 
     private void emitRewindFx(ChronoField field, TickSnapshot restored) {
@@ -852,6 +938,7 @@ public final class ChronoFieldManager {
         for (ServerPlayer player : level.players()) {
             if (player.position().distanceToSqr(field.getCenter()) <= maxDistSq) {
                 ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, field.isPlayerExempt(player), followers));
+                fieldSyncPacketsSent++;
             }
         }
     }

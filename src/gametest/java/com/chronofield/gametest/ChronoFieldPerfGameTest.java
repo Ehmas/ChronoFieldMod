@@ -1,0 +1,289 @@
+package com.chronofield.gametest;
+
+import com.chronofield.ChronoFieldMod;
+import com.chronofield.block.ChronoRecorderBlock;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.TimeMode;
+import com.chronofield.feature.HourglassBubbles;
+import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.BlockHistoryLog;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+
+/**
+ * Measures what the mod costs a server: tick time with and without many fields over a crowded area,
+ * FieldSync traffic, field lookups, explosions next to a Restoration Seal and the block history log.
+ * Prints the numbers and fails only on clearly bad ones, so a slow test machine does not fail it.
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class ChronoFieldPerfGameTest implements FabricClientGameTest {
+    private static final int MOBS = 240;
+    private static final int ITEMS = 120;
+    private static final int FIELDS_PER_KIND = 10;
+
+    private ClientGameTestContext context;
+    private TestSingleplayerContext sp;
+    private final List<String> failures = new ArrayList<>();
+    private final List<String> report = new ArrayList<>();
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        String filter = System.getProperty("chronofield.testFilter", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!filter.isEmpty() && !"performance".contains(filter) && !filter.contains("perf")) return;
+        this.context = context;
+        try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            this.sp = world;
+            context.waitTicks(40);
+            run();
+        }
+        report.forEach(line -> ChronoFieldMod.LOGGER.info("[PerfTest] {}", line));
+        if (!failures.isEmpty()) {
+            throw new AssertionError("ChronoFieldPerfGameTest FAILED:\n - " + String.join("\n - ", failures));
+        }
+        ChronoFieldMod.LOGGER.info("[PerfTest] ALL CHECKS PASSED");
+    }
+
+    private void server(BiConsumer<ServerLevel, ServerPlayer> action) {
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            action.accept(player.level(), player);
+        });
+    }
+
+    private <T> T compute(BiFunction<ServerLevel, ServerPlayer, T> action) {
+        return sp.getServer().computeOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            return action.apply(player.level(), player);
+        });
+    }
+
+    /** Mean and worst server tick time (ms) over the last 100 ticks. */
+    private double[] tickTimes() {
+        context.waitTicks(100);
+        long[] nanos = compute((level, player) -> level.getServer().getTickTimesNanos().clone());
+        double sum = 0, max = 0;
+        for (long n : nanos) {
+            sum += n / 1.0e6;
+            max = Math.max(max, n / 1.0e6);
+        }
+        return new double[]{sum / nanos.length, max};
+    }
+
+    private void check(boolean ok, String message) {
+        if (!ok) failures.add(message);
+    }
+
+    private void run() {
+        BlockPos c = compute((level, player) -> player.blockPosition().offset(300, 0, 300));
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(c.getX() + 0.5, c.getY() + 12, c.getZ() - 30.5);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+        });
+        context.waitTicks(40);
+        // A walled 48 x 48 pen full of animals, monsters and items
+        server((level, player) -> {
+            for (int dx = -26; dx <= 26; dx++) {
+                for (int dz = -26; dz <= 26; dz++) {
+                    level.setBlock(c.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+                    boolean wall = Math.abs(dx) == 26 || Math.abs(dz) == 26;
+                    for (int dy = 0; dy <= 6; dy++) {
+                        level.setBlock(c.offset(dx, dy, dz), wall && dy <= 2 ? Blocks.GLASS.defaultBlockState()
+                                : Blocks.AIR.defaultBlockState(), 2);
+                    }
+                }
+            }
+            Random random = new Random(42);
+            for (int i = 0; i < MOBS; i++) {
+                Mob mob = (i % 3 == 0 ? EntityTypes.ZOMBIE : i % 3 == 1 ? EntityTypes.COW : EntityTypes.SHEEP)
+                        .create(level, EntitySpawnReason.COMMAND);
+                mob.setPos(c.getX() + random.nextInt(48) - 23.5, c.getY(), c.getZ() + random.nextInt(48) - 23.5);
+                mob.setPersistenceRequired();
+                level.addFreshEntity(mob);
+            }
+            for (int i = 0; i < ITEMS; i++) {
+                ItemEntity item = new ItemEntity(level, c.getX() + random.nextInt(48) - 23.5, c.getY() + 1,
+                        c.getZ() + random.nextInt(48) - 23.5, new ItemStack(i % 2 == 0 ? Items.COBBLESTONE : Items.WHEAT_SEEDS));
+                item.setUnlimitedLifetime();
+                level.addFreshEntity(item);
+            }
+        });
+        context.waitTicks(200);
+
+        double[] baseline = tickTimes();
+        report.add(String.format("baseline, %d mobs + %d items, no fields: %.2f ms/tick mean, %.2f ms worst",
+                MOBS, ITEMS, baseline[0], baseline[1]));
+
+        // 40 fields over the pen: Stasis, slow, fast and plain 1x Dilation, plus sensors and recorders
+        long syncBefore = compute((level, player) -> {
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            Random random = new Random(7);
+            TimeMode[] modes = {TimeMode.STASIS, TimeMode.DILATION, TimeMode.DILATION, TimeMode.DILATION};
+            double[] scales = {0.0, 0.5, 2.0, 1.0};
+            for (int k = 0; k < modes.length; k++) {
+                for (int i = 0; i < FIELDS_PER_KIND; i++) {
+                    Vec3 at = new Vec3(c.getX() + random.nextInt(40) - 20, c.getY() + 1, c.getZ() + random.nextInt(40) - 20);
+                    manager.createSphereField("perf_" + k + "_" + i, at, 5.0, modes[k], scales[k], true)
+                            .setExemptionMode(ExemptionMode.ALL_PLAYERS);
+                }
+            }
+            for (int i = 0; i < 30; i++) {
+                level.setBlock(c.offset(-24 + i, 0, 24), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
+            }
+            return manager.getFieldSyncPacketsSent();
+        });
+        // Ten recorders taping a clock and playing it back
+        server((level, player) -> {
+            for (int i = 0; i < 10; i++) {
+                BlockPos at = c.offset(-24 + i * 3, 0, -24);
+                level.setBlock(at, ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState()
+                        .setValue(ChronoRecorderBlock.FACING, Direction.NORTH), 3);
+                level.getBlockState(at).useWithoutItem(level, player,
+                        new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(at), Direction.UP, at, false));
+                level.setBlock(at.north(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+            }
+        });
+        context.waitTicks(30);
+        server((level, player) -> {
+            for (int i = 0; i < 10; i++) {
+                BlockPos at = c.offset(-24 + i * 3, 0, -24);
+                level.getBlockState(at).useWithoutItem(level, player,
+                        new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(at), Direction.UP, at, false));
+            }
+        });
+        context.waitTicks(40);
+
+        double[] withFields = tickTimes();
+        long syncAfter = compute((level, player) -> ChronoFieldManager.get(level).getFieldSyncPacketsSent());
+        report.add(String.format("with %d fields, 30 sensors, 10 recorders: %.2f ms/tick mean, %.2f ms worst (+%.2f ms)",
+                FIELDS_PER_KIND * 4, withFields[0], withFields[1], withFields[0] - baseline[0]));
+        check(withFields[0] < 30.0, String.format("mean tick %.2f ms with fields", withFields[0]));
+        check(withFields[0] - baseline[0] < 15.0, String.format("fields add %.2f ms a tick", withFields[0] - baseline[0]));
+
+        // FieldSync traffic over 200 ticks: only the 20 running Dilation fields go out every 2 ticks
+        long syncStart = compute((level, player) -> ChronoFieldManager.get(level).getFieldSyncPacketsSent());
+        context.waitTicks(200);
+        long syncs = compute((level, player) -> ChronoFieldManager.get(level).getFieldSyncPacketsSent()) - syncStart;
+        long oldScheme = (long) FIELDS_PER_KIND * 4 * 100;
+        // Slow fields every round, the rest once a second plus once a second while their rewind history fills
+        long expected = (long) FIELDS_PER_KIND * 100 + (long) FIELDS_PER_KIND * 3 * 10 + (long) FIELDS_PER_KIND * 2 * 10;
+        report.add(String.format("FieldSync packets in 200 ticks, 1 player: %d (sending every field every 2 ticks: %d)",
+                syncs, oldScheme));
+        check(syncs <= expected + 40, "FieldSync traffic was not reduced: " + syncs + ", expected about " + expected);
+        check(syncAfter > syncBefore, "no FieldSync at all");
+
+        // Field lookups: what every entity, block tick and sensor pays
+        double nsPerLookup = compute((level, player) -> {
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            Random random = new Random(1);
+            int n = 200_000;
+            int found = 0;
+            long start = System.nanoTime();
+            for (int i = 0; i < n; i++) {
+                double x = c.getX() + random.nextDouble() * 64 - 32;
+                double z = c.getZ() + random.nextDouble() * 64 - 32;
+                if (manager.resolveAt(x, c.getY() + 1.0, z, null).primaryField() != null) found++;
+            }
+            long took = System.nanoTime() - start;
+            return found >= 0 ? took / (double) n : 0;
+        });
+        report.add(String.format("field lookup among %d fields: %.0f ns", FIELDS_PER_KIND * 4, nsPerLookup));
+        check(nsPerLookup < 5000, String.format("field lookup takes %.0f ns", nsPerLookup));
+
+        server((level, player) -> {
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            for (int k = 0; k < 4; k++) {
+                for (int i = 0; i < FIELDS_PER_KIND; i++) manager.removeField("perf_" + k + "_" + i);
+            }
+        });
+        context.waitTicks(60);
+        double[] baseline2 = tickTimes();
+        report.add(String.format("baseline again after removing the fields: %.2f ms/tick mean, %.2f ms worst",
+                baseline2[0], baseline2[1]));
+
+        // Hourglass: a field moved every tick
+        double[] hourglass = new double[1];
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            HourglassBubbles.start(player);
+        });
+        hourglass[0] = tickTimes()[0];
+        server((level, player) -> {
+            HourglassBubbles.stop(level.getServer(), player.getUUID());
+            player.setGameMode(GameType.CREATIVE);
+        });
+        report.add(String.format("hourglass bubble over the crowd: %.2f ms/tick mean", hourglass[0]));
+
+        // Explosions: 40 TNT blasts in a stone block guarded by a Restoration Seal, against 40 without
+        double[] blast = new double[2];
+        for (int sealed = 0; sealed < 2; sealed++) {
+            int s = sealed;
+            BlockPos at = c.offset(sealed == 0 ? -400 : -460, 0, 0);
+            server((level, player) -> player.teleportTo(at.getX() + 0.5, at.getY() + 20, at.getZ() - 20.5));
+            context.waitTicks(30);
+            blast[s] = compute((level, player) -> {
+                for (BlockPos p : BlockPos.betweenClosed(at.offset(-12, -8, -12), at.offset(12, 8, 12))) {
+                    level.setBlock(p, Blocks.STONE.defaultBlockState(), 2);
+                }
+                if (s == 1) level.setBlock(at.offset(0, -8, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+                long start = System.nanoTime();
+                for (int i = 0; i < 40; i++) {
+                    level.explode(null, at.getX() + (i % 5) * 4 - 8, at.getY() + (i / 5 % 4) * 4 - 6,
+                            at.getZ() + (i / 20) * 6 - 3, 4.0f, Level.ExplosionInteraction.TNT);
+                }
+                return (System.nanoTime() - start) / 40.0 / 1.0e6;
+            });
+            server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(30)).forEach(Entity::discard));
+        }
+        report.add(String.format("TNT explosion in stone: %.2f ms plain, %.2f ms next to a Restoration Seal", blast[0], blast[1]));
+        check(blast[1] < blast[0] * 3 + 2.0, String.format("the seal makes explosions slow: %.2f ms", blast[1]));
+
+        // Let the seal rebuild and time those ticks
+        double[] rebuild = tickTimes();
+        report.add(String.format("ticks while the seal rebuilds: %.2f ms mean, %.2f ms worst", rebuild[0], rebuild[1]));
+        check(rebuild[1] < 100.0, String.format("a rebuilding tick took %.2f ms", rebuild[1]));
+
+        // Block history: 50k breaks and places
+        double usPerEntry = compute((level, player) -> {
+            long start = System.nanoTime();
+            for (int i = 0; i < 50_000; i++) {
+                BlockPos p = c.offset(i % 200, 100, i / 200);
+                if (i % 2 == 0) BlockHistoryLog.onPlaced(level, p, Blocks.STONE.defaultBlockState(), "Perf");
+                else BlockHistoryLog.onBroken(level, p, Blocks.STONE.defaultBlockState(), "Perf");
+            }
+            return (System.nanoTime() - start) / 50_000.0 / 1000.0;
+        });
+        report.add(String.format("block history entry: %.2f us", usPerEntry));
+        check(usPerEntry < 20.0, String.format("block history entry takes %.2f us", usPerEntry));
+
+        server((level, player) -> level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(40), e -> !(e instanceof ServerPlayer))
+                .forEach(Entity::discard));
+    }
+}

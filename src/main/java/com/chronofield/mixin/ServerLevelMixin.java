@@ -32,11 +32,6 @@ public abstract class ServerLevelMixin {
     @Unique
     private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_ENTITY_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
     @Unique
-    private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
-    @Unique
-    private static final ThreadLocal<Integer> CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS = ThreadLocal.withInitial(() -> 0);
-
-    @Unique
     private static final ThreadLocal<StasisEdge.Flight> CHRONOFIELD$FLIGHT = new ThreadLocal<>();
     @Unique
     private boolean chronofield$currentChunkHasFields = false;
@@ -81,23 +76,7 @@ public abstract class ServerLevelMixin {
         ServerLevel self = (ServerLevel) (Object) this;
         int ticks = TemporalTickScheduler.evaluateScheduledBlockTick(self, pos, block);
         if (ticks <= 0) {
-            CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.set(0);
             ci.cancel();
-            return;
-        }
-        CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.set(ticks - 1);
-    }
-
-    @Inject(method = "tickBlock", at = @At("RETURN"))
-    private void chronofield$onTickBlockReturn(BlockPos pos, Block block, CallbackInfo ci) {
-        int extra = CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.get();
-        if (extra > 0) {
-            CHRONOFIELD$PENDING_BLOCK_EXTRA_TICKS.set(0);
-            ServerLevel self = (ServerLevel) (Object) this;
-            ChronoField field = ChronoFieldManager.get(self).resolveAtBlock(pos).primaryField();
-            if (field != null) {
-                TemporalTickScheduler.runExtraBlockTicks(self, pos, block, extra, field);
-            }
         }
     }
 
@@ -106,23 +85,7 @@ public abstract class ServerLevelMixin {
         ServerLevel self = (ServerLevel) (Object) this;
         int ticks = TemporalTickScheduler.evaluateScheduledFluidTick(self, pos, fluid);
         if (ticks <= 0) {
-            CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.set(0);
             ci.cancel();
-            return;
-        }
-        CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.set(ticks - 1);
-    }
-
-    @Inject(method = "tickFluid", at = @At("RETURN"))
-    private void chronofield$onTickFluidReturn(BlockPos pos, Fluid fluid, CallbackInfo ci) {
-        int extra = CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.get();
-        if (extra > 0) {
-            CHRONOFIELD$PENDING_FLUID_EXTRA_TICKS.set(0);
-            ServerLevel self = (ServerLevel) (Object) this;
-            ChronoField field = ChronoFieldManager.get(self).resolveAtBlock(pos).primaryField();
-            if (field != null) {
-                TemporalTickScheduler.runExtraFluidTicks(self, pos, fluid, extra, field);
-            }
         }
     }
 

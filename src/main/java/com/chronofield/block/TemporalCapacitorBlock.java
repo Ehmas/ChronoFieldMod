@@ -81,15 +81,26 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
         if (level.isClientSide()) {
             return InteractionResult.SUCCESS;
         }
-        BlockEntity be = level.getBlockEntity(pos);
-        if (be instanceof TemporalCapacitorBlockEntity cap && level instanceof ServerLevel serverLevel) {
+        return feed((ServerLevel) level, pos, player, stack, false);
+    }
+
+    /**
+     * Feeds fuel into the capacitor: one item, or with {@code bulk} as many as it has room for.
+     * Bulk feeding comes from Sneak + Right-Click, which vanilla never hands to a block while the
+     * player holds an item, so ChronoFieldMod catches it first.
+     */
+    public static InteractionResult feed(ServerLevel serverLevel, BlockPos pos, Player player, ItemStack stack, boolean bulk) {
+        double fluxPerItem = getFuelFlux(stack.getItem());
+        if (fluxPerItem <= 0.0) return InteractionResult.PASS;
+        BlockEntity be = serverLevel.getBlockEntity(pos);
+        if (be instanceof TemporalCapacitorBlockEntity cap) {
             double room = cap.getMaxFlux() - cap.getStoredFlux();
             if (room <= 0.0) {
                 player.sendOverlayMessage(Component.translatable("message.chronofield.capacitor_full"));
                 return InteractionResult.CONSUME;
             }
             int maxNeeded = Math.max(1, (int) Math.ceil(room / fluxPerItem));
-            int toConsume = player.isShiftKeyDown() ? Math.min(stack.getCount(), maxNeeded) : 1;
+            int toConsume = bulk ? Math.min(stack.getCount(), maxNeeded) : 1;
             double added = cap.addFlux(toConsume * fluxPerItem);
             if (added > 0.0) {
                 if (!player.isCreative()) {
@@ -101,9 +112,9 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
                 int pct = (int) Math.round(cap.getFillRatio() * 100.0);
                 player.sendOverlayMessage(Component.translatable(
                         "message.chronofield.capacitor_fed",
-                        String.format("%.0f", added),
-                        String.format("%.0f", cap.getStoredFlux()),
-                        String.format("%.0f", cap.getMaxFlux()),
+                        String.format(java.util.Locale.ROOT, "%.0f", added),
+                        String.format(java.util.Locale.ROOT, "%.0f", cap.getStoredFlux()),
+                        String.format(java.util.Locale.ROOT, "%.0f", cap.getMaxFlux()),
                         pct
                 ));
             }
@@ -143,8 +154,8 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
             int pct = (int) Math.round(cap.getFillRatio() * 100.0);
             player.sendOverlayMessage(Component.translatable(
                     "message.chronofield.capacitor_status",
-                    String.format("%.0f", cap.getStoredFlux()),
-                    String.format("%.0f", cap.getMaxFlux()),
+                    String.format(java.util.Locale.ROOT, "%.0f", cap.getStoredFlux()),
+                    String.format(java.util.Locale.ROOT, "%.0f", cap.getMaxFlux()),
                     pct
             ));
         }
