@@ -118,6 +118,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("regression: a rewind and a seal never give a block back twice", this::sealAndRewind);
             scenario("regression: a seal hands back a block whose spot was built over", this::sealSpotBuiltOver);
             scenario("regression: an exempt rider's horse is not frozen", this::exemptRider);
+            scenario("regression: sneak-feeding a capacitor feeds a whole stack", this::capacitorBulkFeed);
             save = world.getWorldSave();
         }
         try (TestSingleplayerContext world = save.open()) {
@@ -1053,6 +1054,34 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             ChronoFieldManager.get(level).removeField("ft_ride");
         });
         context.waitTicks(5);
+    }
+
+    private void capacitorBulkFeed() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+            player.getInventory().setSelectedSlot(0);
+            player.getInventory().setItem(0, new ItemStack(Items.REDSTONE, 64));
+            // Stand south of the capacitor looking down at its top
+            player.teleportTo(level, c.getX() + 0.5, c.getY(), c.getZ() + 1.8, java.util.Set.of(), 180.0f, 50.0f, true);
+        });
+        context.waitTicks(5);
+        context.getInput().holdKey(options -> options.keyShift);
+        context.waitTicks(3);
+        check(compute((level, player) -> player.isShiftKeyDown()), "precondition: the server does not see the sneak");
+        context.getInput().holdKeyFor(options -> options.keyUse, 2);
+        context.waitTicks(3);
+        context.getInput().releaseKey(options -> options.keyShift);
+        context.waitTicks(3);
+        server((level, player) -> {
+            int left = player.getInventory().countItem(Items.REDSTONE);
+            var cap = (com.chronofield.block.TemporalCapacitorBlockEntity) level.getBlockEntity(c);
+            check(!level.getBlockState(c.above()).is(Blocks.REDSTONE_WIRE), "the sneak click placed redstone on the capacitor");
+            check(left == 0, "sneak-feeding took " + (64 - left) + " redstone, flux " + cap.getStoredFlux() + "/" + cap.getMaxFlux());
+            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(4)).isEmpty(), "redstone was dropped");
+            level.setBlock(c.above(), Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+        });
     }
 
     // ---- Chrono Lens ----

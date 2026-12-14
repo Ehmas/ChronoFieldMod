@@ -63,6 +63,24 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
         // Hourglass bubbles follow their users before entities move
         ServerTickEvents.START_SERVER_TICK.register(HourglassBubbles::tick);
+
+        // Sneak + Right-Click with fuel fills a capacitor in one go. Vanilla skips the block when a sneaking
+        // player holds an item (the redstone would be placed instead), so this runs before that decision.
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!player.isSecondaryUseActive() || player.isSpectator()) return net.minecraft.world.InteractionResult.PASS;
+            if (!world.getBlockState(hit.getBlockPos()).is(ModRegistry.TEMPORAL_CAPACITOR_BLOCK)) {
+                return net.minecraft.world.InteractionResult.PASS;
+            }
+            net.minecraft.world.item.ItemStack stack = player.getItemInHand(hand);
+            if (com.chronofield.block.TemporalCapacitorBlock.getFuelFlux(stack.getItem()) <= 0.0) {
+                return net.minecraft.world.InteractionResult.PASS;
+            }
+            if (!(world instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+            if (!serverLevel.mayInteract(player, hit.getBlockPos())) return net.minecraft.world.InteractionResult.PASS;
+            return com.chronofield.block.TemporalCapacitorBlock.feed(serverLevel, hit.getBlockPos(), player, stack, true);
+        });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var playerId = handler.getPlayer().getUUID();
             HourglassBubbles.stop(server, playerId);
