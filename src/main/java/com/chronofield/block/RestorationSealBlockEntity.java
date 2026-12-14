@@ -23,7 +23,13 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.tags.BlockTags;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
@@ -48,10 +54,22 @@ public class RestorationSealBlockEntity extends BlockEntity {
         ).apply(i, Pending::new));
     }
 
+    /**
+     * Every position a loaded seal holds, per dimension. When something else puts a block there (a Rewind
+     * or Loop putting the old world back, a player filling the crater), the seal lets that position go:
+     * otherwise it would later hand the same block out a second time.
+     */
+    private static final Map<ResourceKey<Level>, Long2ObjectOpenHashMap<RestorationSealBlockEntity>> HELD = new HashMap<>();
+    /** True while a seal changes blocks itself. */
+    private static boolean editing;
+
     private final List<Pending> pending = new ArrayList<>();
     private final List<BlockPos> restored = new ArrayList<>();
+    /** Held blocks whose spot was filled with something else: dropped as items on the next tick. */
+    private final List<Pending> toDrop = new ArrayList<>();
     private long restoreAt;
     private int waited;
+    private boolean registered;
 
     public RestorationSealBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.RESTORATION_SEAL_BE, pos, state);
@@ -99,10 +117,11 @@ public class RestorationSealBlockEntity extends BlockEntity {
             if (state.getBlock() instanceof LiquidBlock || seal.pending.size() >= MAX_PENDING) continue;
             taken.add(pos);
             seal.pending.add(new Pending(pos.immutable(), state));
+            seal.hold(level, pos);
             seal.restoreAt = now + ChronoFieldConfig.get().restorationSealDelayTicks;
             seal.waited = 0;
             // No neighbour updates: torches and doors stay put until their support is back
-            level.setBlock(pos, state.getFluidState().createLegacyBlock(),
+            setBlockQuietly(level, pos, state.getFluidState().createLegacyBlock(),
                     Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
         }
         for (RestorationSealBlockEntity seal : seals) {
@@ -142,10 +161,84 @@ public class RestorationSealBlockEntity extends BlockEntity {
         return seals;
     }
 
+    // ---- Held positions ----
+
+    private static void setBlockQuietly(ServerLevel level, BlockPos pos, BlockState state, int flags) {
+        boolean was = editing;
+        editing = true;
+        try {
+            level.setBlock(pos, state, flags);
+        } finally {
+            editing = was;
+        }
+    }
+
+    private void hold(ServerLevel level, BlockPos pos) {
+        HELD.computeIfAbsent(level.dimension(), k -> new Long2ObjectOpenHashMap<>()).put(pos.asLong(), this);
+    }
+
+    private void letGo(BlockPos pos) {
+        if (level == null) return;
+        Long2ObjectOpenHashMap<RestorationSealBlockEntity> held = HELD.get(level.dimension());
+        if (held != null && held.get(pos.asLong()) == this) {
+            held.remove(pos.asLong());
+            if (held.isEmpty()) HELD.remove(level.dimension());
+        }
+    }
+
+    private void letGoOfAll() {
+        for (Pending p : pending) letGo(p.pos());
+        registered = false;
+    }
+
+    /** Called before every block change on the server. */
+    public static void onSetBlock(ServerLevel level, BlockPos pos, BlockState newState) {
+        if (editing || HELD.isEmpty()) return;
+        Long2ObjectOpenHashMap<RestorationSealBlockEntity> held = HELD.get(level.dimension());
+        if (held == null) return;
+        RestorationSealBlockEntity seal = held.get(pos.asLong());
+        if (seal == null) return;
+        // Water flowing in or fire catching does not count: the seal puts the block back over those
+        if (newState.isAir() || newState.is(BlockTags.FIRE) || newState.getBlock() instanceof LiquidBlock) return;
+        seal.release(pos, newState);
+    }
+
+    private void release(BlockPos pos, BlockState newState) {
+        letGo(pos);
+        for (Iterator<Pending> it = pending.iterator(); it.hasNext(); ) {
+            Pending p = it.next();
+            if (!p.pos().equals(pos)) continue;
+            it.remove();
+            // The same block came back by other means: nothing is owed. Something else went there: hand ours back
+            if (!newState.is(p.state().getBlock())) toDrop.add(p);
+            setChanged();
+            return;
+        }
+    }
+
+    public static void clearHeld() {
+        HELD.clear();
+    }
+
+    @Override
+    public void setRemoved() {
+        letGoOfAll();
+        super.setRemoved();
+    }
+
     // ---- Rebuilding ----
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, RestorationSealBlockEntity seal) {
         if (!(level instanceof ServerLevel serverLevel)) return;
+        if (!seal.registered) {
+            seal.registered = true;
+            for (Pending p : seal.pending) seal.hold(serverLevel, p.pos());
+        }
+        if (!seal.toDrop.isEmpty()) {
+            for (Pending p : seal.toDrop) Block.dropResources(p.state(), serverLevel, p.pos());
+            seal.toDrop.clear();
+            seal.setChanged();
+        }
         if (seal.pending.isEmpty()) {
             if (!seal.restored.isEmpty()) seal.finish(serverLevel);
             return;
@@ -159,6 +252,7 @@ public class RestorationSealBlockEntity extends BlockEntity {
                 i++;
                 continue;
             }
+            seal.letGo(next.pos());
             seal.pending.remove(i);
             done++;
         }
@@ -167,6 +261,7 @@ public class RestorationSealBlockEntity extends BlockEntity {
             for (Pending stuck : seal.pending) {
                 Block.dropResources(stuck.state(), serverLevel, stuck.pos());
             }
+            seal.letGoOfAll();
             seal.pending.clear();
         } else if (done > 0) {
             seal.waited = 0;
@@ -191,7 +286,7 @@ public class RestorationSealBlockEntity extends BlockEntity {
                 EntitySelector.NO_SPECTATORS.and(e -> e.isAlive() && !e.isSpectator() && e.isPickable())).isEmpty()) {
             return Outcome.WAIT;
         }
-        level.setBlock(pos, pending.state(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        setBlockQuietly(level, pos, pending.state(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         restored.add(pos);
         level.sendParticles(ParticleTypes.REVERSE_PORTAL, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
                 3, 0.3, 0.3, 0.3, 0.01);
@@ -220,15 +315,18 @@ public class RestorationSealBlockEntity extends BlockEntity {
     public void preRemoveSideEffects(BlockPos pos, BlockState state) {
         super.preRemoveSideEffects(pos, state);
         if (!(level instanceof ServerLevel serverLevel)) return;
+        letGoOfAll();
+        for (Pending p : toDrop) Block.dropResources(p.state(), serverLevel, p.pos());
         for (Pending p : List.copyOf(pending)) {
             BlockState current = serverLevel.getBlockState(p.pos());
             if (current.isAir() || current.canBeReplaced()) {
-                serverLevel.setBlock(p.pos(), p.state(), Block.UPDATE_ALL);
+                setBlockQuietly(serverLevel, p.pos(), p.state(), Block.UPDATE_ALL);
             } else {
                 Block.dropResources(p.state(), serverLevel, p.pos());
             }
         }
         pending.clear();
+        toDrop.clear();
         restored.clear();
     }
 
@@ -237,6 +335,10 @@ public class RestorationSealBlockEntity extends BlockEntity {
         super.saveAdditional(output);
         var list = output.list("Pending", Pending.CODEC);
         for (Pending p : pending) list.add(p);
+        if (!toDrop.isEmpty()) {
+            var owed = output.list("Owed", Pending.CODEC);
+            for (Pending p : toDrop) owed.add(p);
+        }
         output.putLong("RestoreAt", restoreAt);
         // Blocks already back that still have to tell their neighbours, once the rest is done
         var done = output.list("Restored", BlockPos.CODEC);
@@ -249,6 +351,10 @@ public class RestorationSealBlockEntity extends BlockEntity {
         pending.clear();
         for (Pending p : input.listOrEmpty("Pending", Pending.CODEC)) {
             if (pending.size() < MAX_PENDING) pending.add(p);
+        }
+        toDrop.clear();
+        for (Pending p : input.listOrEmpty("Owed", Pending.CODEC)) {
+            if (toDrop.size() < MAX_PENDING) toDrop.add(p);
         }
         restoreAt = input.getLongOr("RestoreAt", 0L);
         restored.clear();

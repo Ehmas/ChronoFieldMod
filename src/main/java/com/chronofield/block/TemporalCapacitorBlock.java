@@ -101,9 +101,9 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
                 int pct = (int) Math.round(cap.getFillRatio() * 100.0);
                 player.sendOverlayMessage(Component.translatable(
                         "message.chronofield.capacitor_fed",
-                        String.format("%.0f", added),
-                        String.format("%.0f", cap.getStoredFlux()),
-                        String.format("%.0f", cap.getMaxFlux()),
+                        String.format(java.util.Locale.ROOT, "%.0f", added),
+                        String.format(java.util.Locale.ROOT, "%.0f", cap.getStoredFlux()),
+                        String.format(java.util.Locale.ROOT, "%.0f", cap.getMaxFlux()),
                         pct
                 ));
             }
@@ -143,8 +143,8 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
             int pct = (int) Math.round(cap.getFillRatio() * 100.0);
             player.sendOverlayMessage(Component.translatable(
                     "message.chronofield.capacitor_status",
-                    String.format("%.0f", cap.getStoredFlux()),
-                    String.format("%.0f", cap.getMaxFlux()),
+                    String.format(java.util.Locale.ROOT, "%.0f", cap.getStoredFlux()),
+                    String.format(java.util.Locale.ROOT, "%.0f", cap.getMaxFlux()),
                     pct
             ));
         }

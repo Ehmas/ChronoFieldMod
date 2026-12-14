@@ -22,10 +22,12 @@
 6. [Anchor Hedef Filtresi](#anchor-hedef-filtresi)
 7. [Senkronize Anchor Zinciri (Chrono-Link)](#senkronize-anchor-zinciri-chrono-link)
 8. [Zaman Küresi (Chrono Orb) ve Hayatta Kalma Enerjisi](#zaman-küresi-chrono-orb-ve-hayatta-kalma-enerjisi)
-9. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
-10. [Yapılandırma (`config/chronofield.json`)](#yapılandırma-configchronofieldjson)
-11. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
-12. [Özgür Kullanım](#özgür-kullanım)
+9. [Zaman Aletleri: Kum Saati, Yaşlandırma Asası, Kronoklu Ok, Zaman Merceği](#zaman-aletleri)
+10. [Zaman Blokları: Onarım Mührü, Kronokayıtçı, Zamansal Sensör](#zaman-blokları)
+11. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
+12. [Yapılandırma (`config/chronofield.json`)](#yapılandırma-configchronofieldjson)
+13. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
+14. [Özgür Kullanım](#özgür-kullanım)
 
 ---
 
@@ -235,11 +237,68 @@ Birden fazla odayı veya bölgeyi tek bir ana Anchor'dan kontrol etmek için:
 
 - **Zaman Küresi (`Chrono Orb`):**
   - **Sağ Tık:** Fırlatır; çarptığı yerde geçici bir cep alanı açar.
-  - **Eğil + Sağ Tık:** Modu değiştirir — **STASIS** (`0.0x`, 6 sn) veya **SLOW-MO** (`0.15x`, 8 sn).
+  - **Eğil + Sağ Tık:** Modu değiştirir — **STASIS** (`0.0x`, 6 sn), **SLOW-MO** (`0.15x`, 8 sn) veya **ACCELERATE** (`2.5x`, 8 sn).
   - Kendini atan oyuncu o cep alanından otomatik muaf tutulur. Süresi dolunca alan kendiliğinden kaybolur.
+  - Fırlatıcıya (dispenser) konan küreler de fırlatılır; o zaman kimse muaf olmaz.
 - **Zamansal Kapasitör (`Temporal Capacitor`):**
   - Creative modda yerleştirilen veya `/chronofield` komutuyla açılan alanlar sınırsız Flux kullanır.
   - Survival modda Anchor'ın bitişiğine (6 yönden herhangi birine) bir veya daha fazla **Zamansal Kapasitör** koyarak Flux sağlayabilirsin. Kapasitöre sağ tıklayarak anlık doluluğunu görebilir veya XP aktarabilirsin; Redstone sinyali pasif şarj hızını artırır.
+
+---
+
+## Zaman Aletleri
+
+### Kum Saati (`Hourglass`)
+**Sağ Tık:** 6 saniyeliğine etrafındaki 6 blokluk küreyi `0.25x` hıza düşürür. Küre seninle birlikte hareket eder, sen ise tam hızda kalırsın: oklar, moblar, düşen bloklar ağır çekimde geçer. Survival'da 45 sn bekleme süresi vardır. Ölürsen, oyundan çıkarsan ya da boyut değiştirirsen küre kapanır.
+
+Tarif: üst ve alt sırada Altın Külçesi, ortada Kum – Ametist Parçası – Kum.
+
+### Yaşlandırma Asası (`Aging Wand`)
+- **Sağ Tık (blok):** blok, birkaç dakikalık beklemeyi bir anda yaşar: ekin büyür, bakır oksitlenir, fidan ağaç olabilir.
+- **Eğil + Sağ Tık (blok):** zamanı geri alır. Çatlak ve yosunlu taş tuğlalar düzelir, hasarlı örs onarılır, bakırın pası bir kademe çözülür, bitkiler bir evre küçülür.
+- **Sağ Tık (yavru hayvan):** büyütür. **Eğil + Sağ Tık (yetişkin):** yavru yapar.
+- Her başarılı kullanım 1 dayanıklılık harcar (128). Sandık gibi içi dolu bloklara ve zaman alanlarından etkilenmeyen bloklara işlemez.
+
+Tarif: çapraz olarak Çubuk, Kemik Tozu, Ametist Parçası.
+
+### Kronoklu Ok (`Chrono Arrow`)
+Yayla, arbaletle veya fırlatıcıyla atılır. Vurduğu canlıyı 3 saniye dondurur (oyuncular ve boss'lar hariç). Bir bloğa saplanırsa orada 3 saniyelik, 2.5 blokluk küçük bir Stasis balonu açar; oku atan oyuncu o balondan muaftır.
+
+Tarif: ortada Ametist Parçası, dört yanında Ok → 4 Kronoklu Ok.
+
+### Zaman Merceği (`Chrono Lens`)
+**Sağ Tık (blok):** o konumda son olanları gösterir: kim ne zaman hangi bloğu kırdı, koydu ya da hangi patlama götürdü; ayrıca oradaki zaman alanının durumu. **Eğil + Sağ Tık:** tıkladığın yüzün önündeki boş konumu inceler (kırılmış bir bloğun yeri gibi). Konum başına son 4 olay, boyut başına 16.384 konum hatırlanır; sunucu kapanınca geçmiş silinir.
+
+Tarif: üstte ve iki yanda Altın Külçesi, ortada Cam Panel, altta Çubuk.
+
+---
+
+## Zaman Blokları
+
+### Onarım Mührü (`Restoration Seal`)
+8 blok yarıçapındaki patlama hasarını 3 saniye sonra geri yapar: bloklar en alttan başlayarak saniyede 80 blok hızla yerine gelir. Patlama bu bloklardan eşya düşürmez, yani çoğaltma yoktur. Sandık, fırın gibi içi dolu bloklar patlamaya hiç girmez. Birisi bir bloğun yerinde duruyorsa o blok bekler (1 dakikadan uzun sürerse eşya olarak düşer). Bu arada çukura başka bir blok koyulursa mühür o bloğu eşya olarak geri verir; aynı blok başka yoldan geri geldiyse (örneğin bir Rewind ile) bir şey vermez. Mühür kırılırsa bekleyen bloklar hemen yerine konur.
+
+Tarif: köşelerde Obsidyen, kenarlarda Yankı Parçası, ortada Zaman Çapası.
+
+### Kronokayıtçı (`Chrono Recorder`)
+Arkasından gelen redstone sinyalini kaydeder (en çok 60 sn) ve önüne döngü halinde çalar. Yerleştirirken baktığın yön çıkış yönüdür.
+- **Sağ Tık:** boşta → kayıt → çalma → boşta. **Eğil + Sağ Tık (boşta):** eski kaydı yeniden çalar.
+- Kayıt, sunucu yeniden başlasa da saklanır. Zaman alanındaki kayıtçı yerel zamana uyar: `2x` alanda iki kat hızlı çalar, Stasis'te durur.
+
+Tarif: üstte Redstone – Saat – Redstone, ortada Taş – Kuvars – Taş, altta 3 Taş.
+
+### Zamansal Sensör (`Temporal Sensor`)
+Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanlarından kendisi etkilenmez, Stasis içinde de okumaya devam eder.
+
+| Durum | Sinyal |
+|---|---|
+| alan yok | 0 |
+| Dilation `0.25x` / `1x` / `2x` / `4x` | 2 / 3 / 6 / 11 |
+| Loop | 13 |
+| Rewind | 14 |
+| Stasis | 15 |
+
+**Sağ Tık:** anlık okumayı gösterir. Tarif: üstte 3 Cam, ortada Kuvars – Ametist Parçası – Kuvars, altta 3 Düz Taş Basamak.
 
 ---
 
@@ -294,6 +353,10 @@ Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 | `maxSurvivalRadius` / `maxCreativeRadius` | `16` / `64` | Maksimum alan yarıçapı |
 | `requireFluxInSurvival` | `true` | Hayatta kalma modunda Flux zorunluluğu |
 | `caliperEntityStasisTicks` | `100` (5 sn) | Faz Kumpası tekil varlık dondurma süresi |
+| `hourglassCooldownTicks` / `hourglassDurationTicks` | `900` / `120` | Kum Saati bekleme süresi ve balon süresi |
+| `hourglassRadius` / `hourglassTimeScale` | `6.0` / `0.25` | Kum Saati balonunun yarıçapı ve hızı |
+| `restorationSealRadius` / `restorationSealDelayTicks` | `8` / `60` | Onarım Mührü yarıçapı ve onarıma başlama gecikmesi |
+| `chronoArrowStasisTicks` | `60` | Kronoklu Ok'un vurduğu canlıyı dondurma süresi |
 
 ---
 
@@ -331,9 +394,13 @@ build/libs/chronofield-1.0.0.jar
   ```powershell
   .\gradlew.bat test --no-daemon
   ```
-- Uçtan uca canlı Minecraft 26.4 Client GameTest paketi:
+- Uçtan uca canlı Minecraft 26.4 Client GameTest paketi (özellik, hata ve performans testleri):
   ```powershell
   .\gradlew.bat runClientGameTest --no-daemon
+  ```
+- Yalnızca adında belirli bir kelime geçen senaryolar (örneğin performans testi):
+  ```powershell
+  .\gradlew.bat runClientGameTest --no-daemon -PtestFilter=perf
   ```
 
 ### 4. Oyuna Kurulum (Prism Launcher / Resmi Launcher)

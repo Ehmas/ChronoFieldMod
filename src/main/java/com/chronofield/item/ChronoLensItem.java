@@ -39,6 +39,8 @@ public class ChronoLensItem extends Item {
                 ? context.getClickedPos().relative(context.getClickedFace())
                 : context.getClickedPos();
         show(level, player, pos);
+        // Holding the button down would otherwise print the same history five times a second
+        player.getCooldowns().addCooldown(context.getItemInHand(), 10);
         return InteractionResult.SUCCESS;
     }
 
@@ -64,7 +66,7 @@ public class ChronoLensItem extends Item {
         if (state.primaryField() != null) {
             player.sendSystemMessage(Component.translatable("message.chronofield.lens_field",
                     state.primaryField().getId(), state.effectiveMode().name(),
-                    String.format("%.2fx", state.effectiveScale())).withStyle(ChatFormatting.DARK_AQUA));
+                    String.format(java.util.Locale.ROOT, "%.2fx", state.effectiveScale())).withStyle(ChatFormatting.DARK_AQUA));
         }
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.SPYGLASS_USE, SoundSource.PLAYERS, 0.8f, 1.2f);

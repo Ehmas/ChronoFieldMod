@@ -57,6 +57,7 @@ public abstract class LevelMixin {
         if (!((Object) this instanceof ServerLevel serverLevel)) return;
 
         BlockActionCapture.onSetBlock(serverLevel, pos);
+        com.chronofield.block.RestorationSealBlockEntity.onSetBlock(serverLevel, pos, newState);
 
         Deque<PendingMutation> stack = CHRONOFIELD$MUTATION_STACK.get();
 

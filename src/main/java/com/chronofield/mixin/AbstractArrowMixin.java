@@ -16,7 +16,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -39,13 +38,12 @@ public abstract class AbstractArrowMixin {
         return ((AbstractArrow) (Object) this).getPickupItemStackOrigin().is(ModRegistry.CHRONO_ARROW_ITEM);
     }
 
-    @Inject(method = "onHitEntity", at = @At("RETURN"))
-    private void chronofield$freezeTarget(EntityHitResult hit, CallbackInfo ci) {
+    /** Only after a hit that did harm: an arrow an enderman dodged or a shield stopped freezes nothing. */
+    @Inject(method = "doPostHurtEffects", at = @At("HEAD"))
+    private void chronofield$freezeTarget(LivingEntity living, CallbackInfo ci) {
         AbstractArrow self = (AbstractArrow) (Object) this;
         if (!(self.level() instanceof ServerLevel level) || !chronofield$isChronoArrow()) return;
-        Entity target = hit.getEntity();
-        if (!(target instanceof LivingEntity living) || living instanceof Player || !living.isAlive()
-                || living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
+        if (living instanceof Player || !living.isAlive() || living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
             return;
         }
         ChronoFieldManager.get(level).applyLocalEntityStasis(living.getUUID(), ChronoFieldConfig.get().chronoArrowStasisTicks);

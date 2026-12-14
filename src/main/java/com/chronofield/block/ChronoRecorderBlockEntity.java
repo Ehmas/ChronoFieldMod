@@ -112,13 +112,13 @@ public class ChronoRecorderBlockEntity extends BlockEntity {
     }
 
     /** One hexadecimal digit per tick: compact and robust against hand-edited saves. */
-    static String encode(byte[] tape, int length) {
+    public static String encode(byte[] tape, int length) {
         StringBuilder out = new StringBuilder(length);
         for (int i = 0; i < length; i++) out.append(Character.forDigit(tape[i] & 15, 16));
         return out.toString();
     }
 
-    static byte[] decode(String text, int length) {
+    public static byte[] decode(String text, int length) {
         int n = Math.min(Math.min(length, text.length()), MAX_TICKS);
         byte[] tape = new byte[n];
         for (int i = 0; i < n; i++) {

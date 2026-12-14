@@ -141,6 +141,7 @@ public class ChronoFieldMod implements ModInitializer {
             PocketWatchRewinder.clearAll();
             BlockActionCapture.clear();
             BlockHistoryLog.clear();
+            com.chronofield.block.RestorationSealBlockEntity.clearHeld();
             HourglassBubbles.clearAll();
             ModNetworking.clearRateLimits();
         });

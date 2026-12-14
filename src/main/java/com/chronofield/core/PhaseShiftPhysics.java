@@ -241,7 +241,7 @@ public final class PhaseShiftPhysics {
         if (striker != null) {
             striker.sendOverlayMessage(Component.translatable(
                     "message.chronofield.kinetic_charge",
-                    state.kineticCharges, MAX_KINETIC_CHARGES, String.format("%.1fx", multiplier)
+                    state.kineticCharges, MAX_KINETIC_CHARGES, String.format(java.util.Locale.ROOT, "%.1fx", multiplier)
             ));
         }
         return state.kineticCharges;

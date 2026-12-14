@@ -503,6 +503,13 @@ public final class ChronoFieldManager {
         public static final ResolvedFieldState NORMAL = new ResolvedFieldState(null, TimeMode.DILATION, 1.0, 1);
     }
 
+    private static boolean carriesExemptPlayer(Entity vehicle, ChronoField field) {
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (passenger instanceof Player rider && field.isPlayerExempt(rider)) return true;
+        }
+        return false;
+    }
+
     /**
      * Resolves the effective temporal state at (x, y, z), respecting overlapping field rules,
      * player exemptions, and TargetFilterMode (for entities and blocks).
@@ -532,6 +539,8 @@ public final class ChronoFieldManager {
                 if (f.isPlayerExempt(p)) continue;
             } else if (subjectEntity != null) {
                 if (!f.affectsEntity(subjectEntity)) continue;
+                // A horse, boat or minecart carrying an exempt player is exempt too, or it would hold its rider still
+                if (subjectEntity.isVehicle() && carriesExemptPlayer(subjectEntity, f)) continue;
             } else {
                 if (!f.affectsBlocks()) continue;
             }

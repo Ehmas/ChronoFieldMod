@@ -106,6 +106,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
 
             scenario("chrono arrow freezes what it hits", this::arrowFreezesMob);
             scenario("chrono arrow opens a bubble where it lands", this::arrowOpensBubble);
+            scenario("regression: a chrono arrow an enderman dodges freezes nothing", this::arrowDodged);
             scenario("a bow shoots chrono arrows", this::bowShootsChronoArrows);
             scenario("worker arrows never hurt players", this::echoArrowSparesPlayer);
 
@@ -114,6 +115,9 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("regression: observer pulse in a 2x field", this::observerInFastField);
             scenario("regression: repeater line timing in dilation", this::repeaterLineTiming);
             scenario("regression: dispensers shoot chrono arrows and throw orbs", this::dispensers);
+            scenario("regression: a rewind and a seal never give a block back twice", this::sealAndRewind);
+            scenario("regression: a seal hands back a block whose spot was built over", this::sealSpotBuiltOver);
+            scenario("regression: an exempt rider's horse is not frozen", this::exemptRider);
             save = world.getWorldSave();
         }
         try (TestSingleplayerContext world = save.open()) {
@@ -745,6 +749,30 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         });
     }
 
+    private void arrowDodged() {
+        BlockPos c = arena();
+        AtomicReference<Entity> enderman = new AtomicReference<>();
+        server((level, player) -> {
+            var entity = EntityTypes.ENDERMAN.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            entity.setNoAi(true);
+            level.addFreshEntity(entity);
+            enderman.set(entity);
+            chronoArrow(level, new Vec3(c.getX() + 0.5, c.getY() + 1.5, c.getZ() - 3.5), new Vec3(0, 0, 1.5));
+        });
+        context.waitTicks(6);
+        server((level, player) -> {
+            var entity = (net.minecraft.world.entity.LivingEntity) enderman.get();
+            check(entity.getHealth() == entity.getMaxHealth(), "precondition: the enderman was hurt");
+            check(!ChronoFieldManager.get(level).isEntityInLocalStasis(entity.getUUID()), "a dodged arrow froze the enderman");
+            entity.discard();
+            level.getEntitiesOfClass(AbstractArrow.class, new AABB(c).inflate(12)).forEach(Entity::discard);
+            for (ChronoField f : List.copyOf(ChronoFieldManager.get(level).getAllFields())) {
+                if (f.isTemporary()) ChronoFieldManager.get(level).removeField(f.getId());
+            }
+        });
+    }
+
     private void arrowOpensBubble() {
         BlockPos c = arena();
         server((level, player) -> {
@@ -917,6 +945,114 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                 if (f.isTemporary()) ChronoFieldManager.get(level).removeField(f.getId());
             }
         });
+    }
+
+    private void sealAndRewind() {
+        BlockPos c = arena();
+        int[] before = new int[1];
+        server((level, player) -> {
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 11.5);
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dy = 0; dy <= 2; dy++) level.setBlock(c.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
+            }
+            level.setBlock(c.offset(0, -1, 5), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            before[0] = count(level, c, Blocks.COBBLESTONE, 3);
+            ChronoFieldManager.get(level).createSphereField("ft_rew", Vec3.atCenterOf(c), 6.0, TimeMode.DILATION, 1.0, true)
+                    .setExemptionMode(ExemptionMode.ALL_PLAYERS);
+        });
+        context.waitTicks(20);
+        server((level, player) -> level.explode(null, c.getX() + 0.5, c.getY() + 1.0, c.getZ() - 0.5, 4.0f,
+                Level.ExplosionInteraction.TNT));
+        context.waitTicks(5);
+        String after = compute((level, player) -> count(level, c, Blocks.COBBLESTONE, 3) + " of " + before[0] + ", held "
+                + ((RestorationSealBlockEntity) level.getBlockEntity(c.offset(0, -1, 5))).pendingCount() + ", items " + items(level, c, 12));
+        check(compute((level, player) -> count(level, c, Blocks.COBBLESTONE, 3)) < before[0] - 5, "precondition: nothing blew up: " + after);
+        server((level, player) -> {
+            ChronoField field = ChronoFieldManager.get(level).getField("ft_rew");
+            field.startRewind(15, -1.0);
+            ChronoFieldManager.get(level).markDirtyAndSync(field);
+        });
+        context.waitTicks(25);
+        server((level, player) -> {
+            check(count(level, c, Blocks.COBBLESTONE, 3) == before[0], "the rewind did not put the wall back");
+            ChronoFieldManager.get(level).removeField("ft_rew");
+            // Mine one of the blocks the rewind put back: the seal must not put it back once more
+            level.destroyBlock(c.offset(0, 2, 0), true);
+        });
+        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 40);
+        server((level, player) -> {
+            int cobble = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(12), e -> e.getItem().is(Items.COBBLESTONE))
+                    .stream().mapToInt(e -> e.getItem().getCount()).sum();
+            check(cobble == 1, "cobblestone lying around: " + cobble + " (only the mined block should be)");
+            check(level.getBlockState(c.offset(0, 2, 0)).isAir(), "the seal put the mined block back");
+            check(count(level, c, Blocks.COBBLESTONE, 3) == before[0] - 1, "wall: " + count(level, c, Blocks.COBBLESTONE, 3));
+            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(0, -1, 5))).pendingCount() == 0, "the seal still holds blocks");
+        });
+    }
+
+    private void sealSpotBuiltOver() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.BRICKS.defaultBlockState(), 3);
+            level.setBlock(c.offset(4, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(level.getBlockState(c).isAir(), "precondition: the bricks were not blown up");
+            level.setBlock(c, Blocks.WATER.defaultBlockState(), 3);
+            level.setBlock(c.above(), Blocks.DIRT.defaultBlockState(), 3);
+        });
+        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 20);
+        server((level, player) -> {
+            check(level.getBlockState(c).is(Blocks.BRICKS), "the bricks were not put back over the water: " + level.getBlockState(c));
+            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6), e -> e.getItem().is(Items.BRICKS)).isEmpty(),
+                    "bricks were also dropped");
+            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(c.above(), Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(c, Blocks.BRICKS.defaultBlockState(), 3);
+            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
+            check(level.getBlockState(c).isAir(), "precondition: the bricks were not blown up again");
+            level.setBlock(c, Blocks.DIRT.defaultBlockState(), 3);
+        });
+        context.waitTicks(3);
+        server((level, player) -> {
+            int bricks = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6), e -> e.getItem().is(Items.BRICKS))
+                    .stream().mapToInt(e -> e.getItem().getCount()).sum();
+            check(bricks == 1, "bricks handed back: " + bricks);
+            check(level.getBlockState(c).is(Blocks.DIRT), "the dirt was replaced");
+            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(4, 0, 0))).pendingCount() == 0, "still held");
+        });
+    }
+
+    private void exemptRider() {
+        BlockPos c = arena();
+        AtomicReference<Entity> horse = new AtomicReference<>();
+        server((level, player) -> {
+            var entity = EntityTypes.HORSE.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(c.getX() + 0.5, c.getY(), c.getZ() - 6.5);
+            entity.setTamed(true);
+            entity.setItemSlot(net.minecraft.world.entity.EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+            entity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED).setBaseValue(0.3);
+            level.addFreshEntity(entity);
+            horse.set(entity);
+            ChronoFieldManager.get(level).createSphereField("ft_ride", Vec3.atCenterOf(c), 9.0, TimeMode.STASIS, 0.0, true)
+                    .setExemptionMode(ExemptionMode.ALL_PLAYERS);
+            player.teleportTo(level, c.getX() + 0.5, c.getY(), c.getZ() - 6.5, java.util.Set.of(), 0.0f, 0.0f, true);
+            check(player.startRiding(entity), "could not mount");
+        });
+        context.waitTicks(10);
+        double startZ = compute((level, player) -> horse.get().getZ());
+        context.getInput().holdKeyFor(options -> options.keyUp, 30);
+        context.waitTicks(5);
+        server((level, player) -> {
+            double moved = horse.get().getZ() - startZ;
+            check(moved > 2.0, "the exempt rider's horse moved " + moved + " blocks in Stasis");
+            player.stopRiding();
+            horse.get().discard();
+            ChronoFieldManager.get(level).removeField("ft_ride");
+        });
+        context.waitTicks(5);
     }
 
     // ---- Chrono Lens ----
