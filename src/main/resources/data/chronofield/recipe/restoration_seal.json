@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "OEO",
+    "EAE",
+    "OEO"
+  ],
+  "key": {
+    "O": "minecraft:obsidian",
+    "E": "minecraft:echo_shard",
+    "A": "chronofield:chrono_anchor"
+  },
+  "result": {
+    "id": "chronofield:restoration_seal",
+    "count": 1
+  }
+}

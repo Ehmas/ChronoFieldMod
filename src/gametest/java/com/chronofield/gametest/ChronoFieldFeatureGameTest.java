@@ -1,0 +1,843 @@
+package com.chronofield.gametest;
+
+import com.chronofield.ChronoFieldMod;
+import com.chronofield.block.ChronoRecorderBlock;
+import com.chronofield.block.RestorationSealBlockEntity;
+import com.chronofield.block.TemporalSensorBlock;
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.TimeMode;
+import com.chronofield.feature.HourglassBubbles;
+import com.chronofield.item.AgingWandItem;
+import com.chronofield.loop.WorkerExecutor;
+import com.chronofield.registry.ModRegistry;
+import com.chronofield.watch.BlockHistoryLog;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.animal.cow.Cow;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.FarmlandBlock;
+import net.minecraft.world.level.block.RedstoneLampBlock;
+import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+
+/**
+ * The seven newer features, each used the way a player would, plus the edge cases found while fixing them.
+ */
+@SuppressWarnings("UnstableApiUsage")
+public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
+    private final List<String> failures = new ArrayList<>();
+    private final String testFilter = System.getProperty("chronofield.testFilter", "").trim().toLowerCase(java.util.Locale.ROOT);
+    private ClientGameTestContext context;
+    private TestSingleplayerContext sp;
+    private BlockPos origin;
+    private int arenas;
+
+    private interface Scenario {
+        void run() throws Exception;
+    }
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        this.context = context;
+        TestWorldSave save;
+        AtomicReference<BlockPos> sealAt = new AtomicReference<>();
+        AtomicReference<BlockPos> recorderAt = new AtomicReference<>();
+        try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            this.sp = world;
+            context.waitTicks(30);
+            server((level, player) -> origin = player.blockPosition().offset(-200, 0, 200));
+
+            scenario("hourglass slows the world around its user", this::hourglassSlows);
+            scenario("hourglass bubble follows and then ends", this::hourglassFollowsAndEnds);
+            scenario("hourglass ends when its user dies", this::hourglassEndsOnDeath);
+            scenario("hourglass bubbles survive many orb bubbles", this::hourglassSurvivesOrbs);
+            scenario("right-clicking the hourglass starts it", this::hourglassRealClick);
+
+            scenario("aging wand grows crops", this::wandGrowsCrops);
+            scenario("aging wand turns time back for blocks", this::wandTurnsBack);
+            scenario("aging wand grows and shrinks animals", this::wandAnimals);
+            scenario("aging wand leaves containers and anchors alone", this::wandSparesContainers);
+
+            scenario("restoration seal rebuilds an explosion without drops", this::sealRebuilds);
+            scenario("restoration seal waits for whoever stands in the way", this::sealWaitsForPlayer);
+            scenario("restoration seal gives blocks back when broken mid-repair", this::sealBrokenMidRepair);
+            scenario("wind charges near a seal do not delete blocks", this::sealIgnoresWindCharge);
+            scenario("seal keeps its work over a restart", c -> sealAt.set(sealBeforeRestart()));
+
+            scenario("chrono recorder records and plays a signal", this::recorderPlays);
+            scenario("chrono recorder plays twice as fast in a 2x field", this::recorderFollowsTime);
+            scenario("recorder keeps its tape over a restart", c -> recorderAt.set(recorderBeforeRestart()));
+
+            scenario("temporal sensor reads the flow of time", this::sensorReads);
+
+            scenario("chrono arrow freezes what it hits", this::arrowFreezesMob);
+            scenario("chrono arrow opens a bubble where it lands", this::arrowOpensBubble);
+            scenario("a bow shoots chrono arrows", this::bowShootsChronoArrows);
+            scenario("worker arrows never hurt players", this::echoArrowSparesPlayer);
+
+            scenario("chrono lens remembers breaking, placing and explosions", this::lensHistory);
+            save = world.getWorldSave();
+        }
+        try (TestSingleplayerContext world = save.open()) {
+            this.sp = world;
+            context.waitTicks(20);
+            scenario("seal finishes its work after a restart", c -> sealAfterRestart(sealAt.get()));
+            scenario("recorder plays its tape after a restart", c -> recorderAfterRestart(recorderAt.get()));
+        }
+        if (!failures.isEmpty()) {
+            throw new AssertionError("ChronoFieldFeatureGameTest FAILED:\n - " + String.join("\n - ", failures));
+        }
+        ChronoFieldMod.LOGGER.info("[FeatureTest] ALL SCENARIOS PASSED");
+    }
+
+    // ---- Framework ----
+
+    private interface Body {
+        void run(Object unused) throws Exception;
+    }
+
+    private void scenario(String name, Scenario body) {
+        scenario(name, c -> body.run());
+    }
+
+    private void scenario(String name, Body body) {
+        if (!testFilter.isEmpty() && !name.toLowerCase(java.util.Locale.ROOT).contains(testFilter)) return;
+        try {
+            body.run(null);
+            ChronoFieldMod.LOGGER.info("[FeatureTest] PASS {}", name);
+        } catch (Throwable t) {
+            failures.add(name + ": " + t.getMessage());
+            ChronoFieldMod.LOGGER.error("[FeatureTest] FAIL {}", name, t);
+        }
+    }
+
+    private void server(BiConsumer<ServerLevel, ServerPlayer> action) {
+        sp.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            action.accept(player.level(), player);
+        });
+    }
+
+    private <T> T compute(java.util.function.BiFunction<ServerLevel, ServerPlayer, T> action) {
+        return sp.getServer().computeOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            return action.apply(player.level(), player);
+        });
+    }
+
+    /** A fresh stone floor with air above; the player stands south of it in survival. */
+    private BlockPos arena() {
+        int index = arenas++;
+        BlockPos c = origin.offset((index % 6) * 32, 0, (index / 6) * 32);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 10.5);
+        });
+        context.waitTicks(10);
+        server((level, player) -> {
+            for (int dx = -12; dx <= 12; dx++) {
+                for (int dz = -12; dz <= 12; dz++) {
+                    level.setBlock(c.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 3);
+                    for (int dy = 0; dy <= 8; dy++) {
+                        level.setBlock(c.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+                    }
+                }
+            }
+            level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(14.0), e -> !(e instanceof ServerPlayer))
+                    .forEach(Entity::discard);
+            player.setGameMode(GameType.SURVIVAL);
+            player.getInventory().clearContent();
+            clearCooldown(player, ModRegistry.HOURGLASS_ITEM.getDefaultInstance());
+            player.setHealth(20.0f);
+            player.getFoodData().setFoodLevel(20);
+            player.setDeltaMovement(Vec3.ZERO);
+        });
+        context.waitTicks(3);
+        return c;
+    }
+
+    private static void clearCooldown(ServerPlayer player, ItemStack stack) {
+        player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(stack));
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static ChronoField hourglassField(ServerLevel level) {
+        for (ChronoField f : ChronoFieldManager.get(level).getAllFields()) {
+            if (f.getId().startsWith(ChronoFieldManager.HOURGLASS_PREFIX)) return f;
+        }
+        return null;
+    }
+
+    private static int items(ServerLevel level, BlockPos c, double range) {
+        return level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(range)).stream()
+                .mapToInt(e -> e.getItem().getCount()).sum();
+    }
+
+    private static BlockHitResult hitTop(BlockPos pos) {
+        return new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false);
+    }
+
+    // ---- Hourglass ----
+
+    private void hourglassSlows() {
+        BlockPos c = arena();
+        AtomicReference<Arrow> inside = new AtomicReference<>();
+        AtomicReference<Arrow> outside = new AtomicReference<>();
+        server((level, player) -> {
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+            check(player.getMainHandItem().use(level, player, InteractionHand.MAIN_HAND).consumesAction(), "the hourglass refused");
+            check(hourglassField(level) != null, "no bubble opened");
+            check(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "no cooldown in survival");
+            check(!player.getMainHandItem().use(level, player, InteractionHand.MAIN_HAND).consumesAction(), "a second bubble opened");
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            for (int i = 0; i < 2; i++) {
+                Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+                double z = i == 0 ? c.getZ() + 0.5 : c.getZ() + 0.5;
+                double x = i == 0 ? c.getX() + 2.5 : c.getX() + 11.5;
+                arrow.setPos(x, c.getY() + 4.0, z);
+                arrow.setNoGravity(true);
+                arrow.setDeltaMovement(0.0, 0.0, 0.4);
+                level.addFreshEntity(arrow);
+                (i == 0 ? inside : outside).set(arrow);
+            }
+        });
+        double[] start = compute((level, player) -> new double[]{inside.get().getZ(), outside.get().getZ()});
+        context.waitTicks(8);
+        server((level, player) -> {
+            double slow = inside.get().getZ() - start[0];
+            double fast = outside.get().getZ() - start[1];
+            check(fast > 2.5, "the arrow outside did not move normally: " + fast);
+            check(slow < fast * 0.5 && slow > 0.1, "the arrow inside was not slowed: " + slow + " vs " + fast);
+            check(Math.abs(player.getDeltaMovement().horizontalDistance()) < 1.0, "player moved oddly");
+            inside.get().discard();
+            outside.get().discard();
+        });
+    }
+
+    private void hourglassFollowsAndEnds() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+            clearCooldown(player, player.getMainHandItem());
+            HourglassBubbles.stop(level.getServer(), player.getUUID());
+            check(player.getMainHandItem().use(level, player, InteractionHand.MAIN_HAND).consumesAction(), "refused");
+            player.teleportTo(c.getX() + 6.5, c.getY(), c.getZ() + 3.5);
+        });
+        context.waitTicks(3);
+        server((level, player) -> {
+            ChronoField field = hourglassField(level);
+            check(field != null, "bubble missing");
+            check(field.getCenter().distanceTo(player.position()) < 1.5, "the bubble did not follow: " + field.getCenter() + " vs " + player.position());
+            check(field.isPlayerExempt(player), "user is not exempt");
+        });
+        context.waitTicks(ChronoFieldConfig.get().hourglassDurationTicks + 5);
+        server((level, player) -> {
+            check(hourglassField(level) == null, "the bubble outlived its time");
+            check(!HourglassBubbles.isActive(player.getUUID()), "still marked active");
+        });
+    }
+
+    private void hourglassEndsOnDeath() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+            clearCooldown(player, player.getMainHandItem());
+            check(player.getMainHandItem().use(level, player, InteractionHand.MAIN_HAND).consumesAction(), "refused");
+            player.kill(level);
+        });
+        context.waitTicks(3);
+        server((level, player) -> {
+            check(hourglassField(level) == null, "the bubble survived its user's death");
+            check(!HourglassBubbles.isActive(player.getUUID()), "still marked active after death");
+        });
+        server((level, player) -> player.connection.handleClientCommand(
+                new net.minecraft.network.protocol.game.ServerboundClientCommandPacket(
+                        net.minecraft.network.protocol.game.ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)));
+        context.waitTicks(20);
+        context.runOnClient(client -> {
+            if (client.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen) client.gui.setScreen(null);
+        });
+        context.waitTicks(5);
+        server((level, player) -> check(player.isAlive(), "the player did not respawn"));
+    }
+
+    private void hourglassSurvivesOrbs() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+            clearCooldown(player, player.getMainHandItem());
+            check(player.getMainHandItem().use(level, player, InteractionHand.MAIN_HAND).consumesAction(), "refused");
+            for (int i = 0; i < 12; i++) {
+                ChronoFieldManager.get(level).createTemporarySphereField(Vec3.atCenterOf(c.offset(i - 6, 2, 6)),
+                        1.0, TimeMode.STASIS, 0.0, 200, null);
+            }
+            check(hourglassField(level) != null, "orb bubbles pushed the hourglass out");
+            HourglassBubbles.stop(level.getServer(), player.getUUID());
+            for (ChronoField f : List.copyOf(ChronoFieldManager.get(level).getAllFields())) {
+                if (f.isTemporary()) ChronoFieldManager.get(level).removeField(f.getId());
+            }
+        });
+    }
+
+    private void hourglassRealClick() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.getInventory().setSelectedSlot(0);
+            player.getInventory().setItem(0, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+            clearCooldown(player, player.getInventory().getItem(0));
+            player.teleportTo(level, c.getX() + 0.5, c.getY(), c.getZ() + 0.5, java.util.Set.of(), 0.0f, -60.0f, true);
+        });
+        context.waitTicks(5);
+        context.getInput().holdKeyFor(options -> options.keyUse, 2);
+        context.waitTicks(4);
+        context.takeScreenshot("feature_hourglass");
+        server((level, player) -> {
+            check(hourglassField(level) != null, "the click opened no bubble");
+            HourglassBubbles.stop(level.getServer(), player.getUUID());
+        });
+        context.waitTicks(3);
+        check(context.computeOnClient(client -> com.chronofield.client.ClientFieldCache.getFields().stream()
+                .noneMatch(f -> f.id.startsWith(ChronoFieldManager.HOURGLASS_PREFIX))), "the client still shows the bubble");
+    }
+
+    // ---- Aging Wand ----
+
+    private ItemStack wand(ServerPlayer player) {
+        ItemStack wand = new ItemStack(ModRegistry.AGING_WAND_ITEM);
+        player.setItemInHand(InteractionHand.MAIN_HAND, wand);
+        return wand;
+    }
+
+    private static boolean useWand(ServerLevel level, ServerPlayer player, BlockPos pos, boolean sneak) {
+        player.setShiftKeyDown(sneak);
+        clearCooldown(player, player.getMainHandItem());
+        boolean used = player.getMainHandItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hitTop(pos))).consumesAction();
+        player.setShiftKeyDown(false);
+        return used;
+    }
+
+    private void wandGrowsCrops() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    level.setBlock(c.offset(dx, -1, dz), Blocks.FARMLAND.defaultBlockState().setValue(FarmlandBlock.MOISTURE, 7), 3);
+                    level.setBlock(c.offset(dx, 0, dz), Blocks.WHEAT.defaultBlockState(), 3);
+                }
+            }
+            level.setBlock(c.offset(2, -1, 0), Blocks.WATER.defaultBlockState(), 3);
+            ItemStack wand = wand(player);
+            check(useWand(level, player, c, false), "the wand refused a crop");
+            int age = level.getBlockState(c).getValue(CropBlock.AGE);
+            check(age >= 2, "the wheat barely grew: age " + age);
+            check(wand.getDamageValue() == 1, "no durability spent: " + wand.getDamageValue());
+            check(!useWand(level, player, c.offset(0, -1, 5), false), "the wand aged plain stone");
+            check(wand.getDamageValue() == 1, "durability spent on nothing");
+        });
+    }
+
+    private void wandTurnsBack() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            wand(player);
+            BlockState anvil = Blocks.DAMAGED_ANVIL.defaultBlockState().setValue(net.minecraft.world.level.block.AnvilBlock.FACING, Direction.EAST);
+            level.setBlock(c, Blocks.CRACKED_STONE_BRICKS.defaultBlockState(), 3);
+            level.setBlock(c.east(2), anvil, 3);
+            level.setBlock(c.west(2), Blocks.COPPER_BLOCK.weathering().oxidized().defaultBlockState(), 3);
+            level.setBlock(c.north(2), Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 5), 3);
+            level.setBlock(c.north(2).below(), Blocks.FARMLAND.defaultBlockState(), 3);
+            check(useWand(level, player, c, true), "refused cracked bricks");
+            check(level.getBlockState(c).is(Blocks.STONE_BRICKS), "bricks: " + level.getBlockState(c));
+            check(useWand(level, player, c.east(2), true), "refused the anvil");
+            BlockState mended = level.getBlockState(c.east(2));
+            check(mended.is(Blocks.CHIPPED_ANVIL) && mended.getValue(net.minecraft.world.level.block.AnvilBlock.FACING) == Direction.EAST,
+                    "anvil: " + mended);
+            check(useWand(level, player, c.west(2), true), "refused copper");
+            check(level.getBlockState(c.west(2)).is(Blocks.COPPER_BLOCK.weathering().weathered()), "copper: " + level.getBlockState(c.west(2)));
+            check(useWand(level, player, c.north(2), true), "refused wheat");
+            check(level.getBlockState(c.north(2)).getValue(CropBlock.AGE) == 4, "wheat: " + level.getBlockState(c.north(2)));
+            check(!useWand(level, player, c.south(3).below(), true), "turned plain stone back");
+            check(items(level, c, 6) == 0, "turning back dropped items");
+        });
+    }
+
+    private void wandAnimals() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            ItemStack wand = wand(player);
+            Cow calf = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+            calf.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            calf.setAge(-24000);
+            level.addFreshEntity(calf);
+            check(wand.interactLivingEntity(player, calf, InteractionHand.MAIN_HAND).consumesAction(), "refused the calf");
+            check(!calf.isBaby(), "the calf did not grow up");
+            player.setShiftKeyDown(true);
+            clearCooldown(player, wand);
+            check(wand.interactLivingEntity(player, calf, InteractionHand.MAIN_HAND).consumesAction(), "refused the cow");
+            check(calf.isBaby(), "the cow did not become a calf");
+            clearCooldown(player, wand);
+            check(!wand.interactLivingEntity(player, calf, InteractionHand.MAIN_HAND).consumesAction(), "a calf was made younger still");
+            player.setShiftKeyDown(false);
+            check(wand.getDamageValue() == 2, "durability: " + wand.getDamageValue());
+            calf.discard();
+        });
+    }
+
+    private void wandSparesContainers() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            wand(player);
+            level.setBlock(c, Blocks.CHEST.defaultBlockState(), 3);
+            ((Container) level.getBlockEntity(c)).setItem(0, new ItemStack(Items.DIAMOND));
+            level.setBlock(c.east(2), ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            check(!useWand(level, player, c, false) && !useWand(level, player, c, true), "the wand worked on a chest");
+            check(!useWand(level, player, c.east(2), true), "the wand worked on an anchor");
+            check(((Container) level.getBlockEntity(c)).getItem(0).is(Items.DIAMOND), "the chest lost its diamond");
+            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(c.east(2), Blocks.AIR.defaultBlockState(), 3);
+            ChronoFieldManager.get(level).removeField(com.chronofield.block.ChronoAnchorBlockEntity.defaultFieldId(c.east(2)));
+        });
+    }
+
+    // ---- Restoration Seal ----
+
+    /** A little stone house with a chest of diamonds and a torch on its wall. */
+    private void buildHouse(ServerLevel level, BlockPos c) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int dy = 0; dy <= 2; dy++) {
+                    boolean wall = Math.abs(dx) == 2 || Math.abs(dz) == 2 || dy == 2;
+                    if (wall) level.setBlock(c.offset(dx, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
+                }
+            }
+        }
+        level.setBlock(c.offset(-1, 0, -1), Blocks.CHEST.defaultBlockState(), 3);
+        ((Container) level.getBlockEntity(c.offset(-1, 0, -1))).setItem(0, new ItemStack(Items.DIAMOND, 5));
+        level.setBlock(c.offset(0, 1, -3), Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.NORTH), 3);
+    }
+
+    private static int count(ServerLevel level, BlockPos c, Block block, int r) {
+        int n = 0;
+        for (BlockPos p : BlockPos.betweenClosed(c.offset(-r, 0, -r), c.offset(r, r, r))) {
+            if (level.getBlockState(p).is(block)) n++;
+        }
+        return n;
+    }
+
+    private void sealRebuilds() {
+        BlockPos c = arena();
+        int[] before = new int[1];
+        server((level, player) -> {
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 11.5);
+            buildHouse(level, c);
+            level.setBlock(c.below(2), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            before[0] = count(level, c, Blocks.COBBLESTONE, 3);
+            level.explode(null, c.getX() + 0.5, c.getY() + 1.0, c.getZ() + 0.5, 5.0f, Level.ExplosionInteraction.TNT);
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            int left = count(level, c, Blocks.COBBLESTONE, 3);
+            check(left < before[0] - 10, "precondition: the explosion took too little (" + left + "/" + before[0] + ")");
+            check(items(level, c, 10) == 0, "the explosion dropped items near the seal: " + items(level, c, 10));
+            var chest = (Container) level.getBlockEntity(c.offset(-1, 0, -1));
+            check(chest != null && chest.getItem(0).getCount() == 5, "the chest was not spared");
+            var seal = (RestorationSealBlockEntity) level.getBlockEntity(c.below(2));
+            check(seal.pendingCount() > 10, "the seal kept " + seal.pendingCount());
+        });
+        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 60);
+        server((level, player) -> {
+            check(count(level, c, Blocks.COBBLESTONE, 3) == before[0],
+                    "rebuilt " + count(level, c, Blocks.COBBLESTONE, 3) + " of " + before[0]);
+            check(level.getBlockState(c.offset(0, 1, -3)).is(Blocks.WALL_TORCH), "the torch is gone");
+            check(items(level, c, 10) == 0, "rebuilding dropped items: " + items(level, c, 10));
+            check(((RestorationSealBlockEntity) level.getBlockEntity(c.below(2))).pendingCount() == 0, "work left");
+        });
+    }
+
+    private void sealWaitsForPlayer() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(c.above(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(c.offset(4, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            player.setGameMode(GameType.CREATIVE);
+            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(level.getBlockState(c).isAir(), "precondition: the block was not blown up");
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+        });
+        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 20);
+        server((level, player) -> {
+            check(level.noCollision(player, player.getBoundingBox().deflate(0.01)), "a block was rebuilt inside the player");
+            check(!level.getBlockState(c).is(Blocks.STONE) || !level.getBlockState(c.above()).is(Blocks.STONE),
+                    "precondition: everything was rebuilt although the player stands there");
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 6.5);
+        });
+        context.waitTicks(10);
+        server((level, player) -> {
+            check(level.getBlockState(c).is(Blocks.STONE) && level.getBlockState(c.above()).is(Blocks.STONE),
+                    "not rebuilt after the player left");
+            player.setGameMode(GameType.SURVIVAL);
+        });
+    }
+
+    private void sealBrokenMidRepair() {
+        BlockPos c = arena();
+        BlockPos sealPos = c.offset(5, 0, 0);
+        server((level, player) -> {
+            for (int dx = -1; dx <= 1; dx++) level.setBlock(c.offset(dx, 0, 0), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+            level.setBlock(sealPos, ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.TNT);
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(count(level, c, Blocks.OAK_PLANKS, 2) < 3, "precondition: no planks were blown up");
+            level.destroyBlock(sealPos, true);
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(count(level, c, Blocks.OAK_PLANKS, 2) == 3, "the planks were lost with the seal");
+            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(8), e -> e.getItem().is(Items.OAK_PLANKS)).isEmpty(),
+                    "planks were both put back and dropped");
+        });
+    }
+
+    private void sealIgnoresWindCharge() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(c.offset(0, 0, 1), Blocks.OAK_BUTTON.defaultBlockState(), 3);
+            level.setBlock(c.offset(4, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.explode(null, c.getX() + 0.5, c.getY() + 1.5, c.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.TRIGGER);
+        });
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(level.getBlockState(c).is(Blocks.STONE), "a wind charge removed a block near the seal");
+            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(4, 0, 0))).pendingCount() == 0, "the seal took work");
+        });
+    }
+
+    private BlockPos sealBeforeRestart() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            for (int dx = -1; dx <= 1; dx++) level.setBlock(c.offset(dx, 0, 0), Blocks.BRICKS.defaultBlockState(), 3);
+            level.setBlock(c.offset(5, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
+            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.TNT);
+            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(5, 0, 0))).pendingCount() > 0, "nothing kept");
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 8.5);
+        });
+        return c;
+    }
+
+    private void sealAfterRestart(BlockPos c) {
+        check(c != null, "no seal from before the restart");
+        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 40);
+        server((level, player) -> check(count(level, c, Blocks.BRICKS, 2) == 3,
+                "the seal forgot its work: " + count(level, c, Blocks.BRICKS, 2) + " bricks"));
+    }
+
+    // ---- Chrono Recorder ----
+
+    /** Recorder facing north: input from the north (z-1), output to the south (z+1) into a lamp. */
+    private BlockPos placeRecorder(ServerLevel level, BlockPos at) {
+        level.setBlock(at, ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState().setValue(ChronoRecorderBlock.FACING, Direction.NORTH), 3);
+        level.setBlock(at.south(), Blocks.REDSTONE_LAMP.defaultBlockState(), 3);
+        return at;
+    }
+
+    private static void click(ServerLevel level, ServerPlayer player, BlockPos pos, boolean sneak) {
+        player.setShiftKeyDown(sneak);
+        level.getBlockState(pos).useWithoutItem(level, player, hitTop(pos));
+        player.setShiftKeyDown(false);
+    }
+
+    private void recordPattern(BlockPos rec) {
+        server((level, player) -> click(level, player, rec, false));
+        for (int i = 0; i < 2; i++) {
+            server((level, player) -> level.setBlock(rec.north(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 3));
+            context.waitTicks(10);
+            server((level, player) -> level.setBlock(rec.north(), Blocks.AIR.defaultBlockState(), 3));
+            context.waitTicks(10);
+        }
+        server((level, player) -> {
+            check(level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE) == ChronoRecorderBlock.RECORDING, "not recording");
+            click(level, player, rec, false);
+            check(level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE) == ChronoRecorderBlock.PLAYING, "not playing");
+        });
+    }
+
+    private int[] watchLamp(BlockPos rec, int ticks) {
+        int[] litTicks = new int[2];
+        for (int t = 0; t < ticks; t++) {
+            context.waitTicks(1);
+            boolean lit = compute((level, player) -> level.getBlockState(rec.south()).getValue(RedstoneLampBlock.LIT));
+            litTicks[lit ? 1 : 0]++;
+        }
+        return litTicks;
+    }
+
+    private void recorderPlays() {
+        BlockPos c = arena();
+        BlockPos rec = c;
+        server((level, player) -> placeRecorder(level, rec));
+        recordPattern(rec);
+        int[] lamp = watchLamp(rec, 40);
+        check(lamp[1] >= 10 && lamp[0] >= 6, "the lamp did not follow the tape: lit " + lamp[1] + ", dark " + lamp[0]);
+        server((level, player) -> {
+            click(level, player, rec, false);
+            check(level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE) == ChronoRecorderBlock.IDLE, "did not stop");
+        });
+        context.waitTicks(6);
+        server((level, player) -> {
+            check(!level.getBlockState(rec.south()).getValue(RedstoneLampBlock.LIT), "the lamp stayed lit after stopping");
+            check(level.getBlockState(rec).getValue(ChronoRecorderBlock.POWER) == 0, "power left on");
+            click(level, player, rec, true);
+            check(level.getBlockState(rec).getValue(ChronoRecorderBlock.MODE) == ChronoRecorderBlock.PLAYING, "replay refused");
+            click(level, player, rec, false);
+            level.setBlock(rec, Blocks.AIR.defaultBlockState(), 3);
+        });
+        context.waitTicks(4);
+        server((level, player) -> check(!level.getBlockState(rec.south()).getValue(RedstoneLampBlock.LIT), "lamp lit after removal"));
+    }
+
+    private void recorderFollowsTime() {
+        BlockPos c = arena();
+        BlockPos rec = c;
+        server((level, player) -> placeRecorder(level, rec));
+        recordPattern(rec);
+        AtomicInteger toggles = new AtomicInteger();
+        server((level, player) -> ChronoFieldManager.get(level).createSphereField("ft_fast", Vec3.atCenterOf(rec), 4.0, TimeMode.DILATION, 2.0, true)
+                .setExemptionMode(ExemptionMode.ALL_PLAYERS));
+        context.waitTicks(2);
+        boolean last = compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.POWER) > 0);
+        for (int t = 0; t < 40; t++) {
+            context.waitTicks(1);
+            boolean now = compute((level, player) -> level.getBlockState(rec).getValue(ChronoRecorderBlock.POWER) > 0);
+            if (now != last) toggles.incrementAndGet();
+            last = now;
+        }
+        server((level, player) -> {
+            ChronoFieldManager.get(level).removeField("ft_fast");
+            level.setBlock(rec, Blocks.AIR.defaultBlockState(), 3);
+        });
+        // 40 ticks at 2x is 80 ticks of tape: 8 changes (normal speed would give 4)
+        check(toggles.get() >= 7, "the recorder ignored the 2x field: " + toggles.get() + " changes");
+    }
+
+    private BlockPos recorderBeforeRestart() {
+        BlockPos c = arena();
+        server((level, player) -> placeRecorder(level, c));
+        recordPattern(c);
+        server((level, player) -> player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 6.5));
+        return c;
+    }
+
+    private void recorderAfterRestart(BlockPos rec) {
+        check(rec != null, "no recorder from before the restart");
+        int[] lamp = watchLamp(rec, 40);
+        check(lamp[1] >= 10 && lamp[0] >= 6, "the tape was lost on restart: lit " + lamp[1] + ", dark " + lamp[0]);
+    }
+
+    // ---- Temporal Sensor ----
+
+    private void sensorReads() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
+            level.setBlock(c.east(), Blocks.REDSTONE_LAMP.defaultBlockState(), 3);
+        });
+        context.waitTicks(4);
+        check(compute((level, player) -> level.getBlockState(c).getValue(TemporalSensorBlock.POWER)) == 0, "signal without a field");
+        Object[][] cases = {
+                {TimeMode.STASIS, 0.0, 15},
+                {TimeMode.DILATION, 2.0, 6},
+                {TimeMode.DILATION, 0.25, 2},
+                {TimeMode.DILATION, 1.0, 3},
+        };
+        for (Object[] row : cases) {
+            server((level, player) -> ChronoFieldManager.get(level).createSphereField("ft_sensor", Vec3.atCenterOf(c), 4.0,
+                    (TimeMode) row[0], (double) row[1], true));
+            context.waitTicks(4);
+            int power = compute((level, player) -> level.getBlockState(c).getValue(TemporalSensorBlock.POWER));
+            check(power == (int) row[2], row[0] + " " + row[1] + " read " + power + ", expected " + row[2]);
+        }
+        check(compute((level, player) -> level.getBlockState(c.east()).getValue(RedstoneLampBlock.LIT)), "the lamp next to it is dark");
+        server((level, player) -> ChronoFieldManager.get(level).removeField("ft_sensor"));
+        context.waitTicks(4);
+        check(compute((level, player) -> level.getBlockState(c).getValue(TemporalSensorBlock.POWER)) == 0, "signal stayed on");
+    }
+
+    // ---- Chrono Arrow ----
+
+    private Arrow chronoArrow(ServerLevel level, Vec3 at, Vec3 velocity) {
+        Arrow arrow = new Arrow(level, at.x, at.y, at.z, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM), null);
+        arrow.setDeltaMovement(velocity);
+        level.addFreshEntity(arrow);
+        return arrow;
+    }
+
+    private void arrowFreezesMob() {
+        BlockPos c = arena();
+        AtomicReference<Cow> cow = new AtomicReference<>();
+        server((level, player) -> {
+            Cow entity = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+            entity.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            entity.setNoAi(true);
+            level.addFreshEntity(entity);
+            cow.set(entity);
+            chronoArrow(level, new Vec3(c.getX() + 0.5, c.getY() + 0.8, c.getZ() - 3.5), new Vec3(0, 0, 1.5));
+        });
+        context.waitTicks(6);
+        server((level, player) -> {
+            check(cow.get().getHealth() < cow.get().getMaxHealth(), "precondition: the arrow missed");
+            check(ChronoFieldManager.get(level).isEntityInLocalStasis(cow.get().getUUID()), "the cow is not frozen");
+        });
+        context.waitTicks(ChronoFieldConfig.get().chronoArrowStasisTicks + 5);
+        server((level, player) -> {
+            check(!ChronoFieldManager.get(level).isEntityInLocalStasis(cow.get().getUUID()), "the cow stayed frozen");
+            cow.get().discard();
+        });
+    }
+
+    private void arrowOpensBubble() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
+            chronoArrow(level, new Vec3(c.getX() + 0.5, c.getY() + 3.5, c.getZ() + 0.5), new Vec3(0, -1.5, 0));
+        });
+        context.waitTicks(5);
+        server((level, player) -> {
+            long bubbles = ChronoFieldManager.get(level).getAllFields().stream()
+                    .filter(f -> f.isTemporary() && f.getMode() == TimeMode.STASIS && f.contains(c.above())).count();
+            check(bubbles == 1, "bubbles at the impact: " + bubbles);
+        });
+        context.waitTicks(15);
+        server((level, player) -> {
+            long bubbles = ChronoFieldManager.get(level).getAllFields().stream()
+                    .filter(f -> f.isTemporary() && f.getMode() == TimeMode.STASIS && f.contains(c.above())).count();
+            check(bubbles == 1, "the arrow opened more bubbles while stuck: " + bubbles);
+            level.getEntitiesOfClass(AbstractArrow.class, new AABB(c).inflate(4)).forEach(Entity::discard);
+        });
+        context.waitTicks(60);
+        server((level, player) -> check(ChronoFieldManager.get(level).getAllFields().stream().noneMatch(ChronoField::isTemporary),
+                "the bubble did not expire"));
+    }
+
+    private void bowShootsChronoArrows() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.getInventory().setSelectedSlot(0);
+            player.getInventory().setItem(0, new ItemStack(Items.BOW));
+            player.getInventory().setItem(5, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM, 3));
+            player.teleportTo(level, c.getX() + 0.5, c.getY(), c.getZ() - 6.5, java.util.Set.of(), 0.0f, 25.0f, true);
+        });
+        context.waitTicks(5);
+        context.getInput().holdKeyFor(options -> options.keyUse, 25);
+        context.waitTicks(10);
+        server((level, player) -> {
+            check(player.getInventory().countItem(ModRegistry.CHRONO_ARROW_ITEM) == 2, "no chrono arrow was used: "
+                    + player.getInventory().countItem(ModRegistry.CHRONO_ARROW_ITEM));
+            List<AbstractArrow> arrows = level.getEntitiesOfClass(AbstractArrow.class, new AABB(c).inflate(40));
+            check(arrows.size() == 1 && arrows.getFirst().getPickupItemStackOrigin().is(ModRegistry.CHRONO_ARROW_ITEM),
+                    "the bow did not shoot a chrono arrow: " + arrows.size());
+            arrows.forEach(Entity::discard);
+            for (ChronoField f : List.copyOf(ChronoFieldManager.get(level).getAllFields())) {
+                if (f.isTemporary()) ChronoFieldManager.get(level).removeField(f.getId());
+            }
+        });
+    }
+
+    private void echoArrowSparesPlayer() {
+        BlockPos c = arena();
+        AtomicReference<Arrow> arrow = new AtomicReference<>();
+        server((level, player) -> {
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            Arrow shot = new Arrow(level, c.getX() + 0.5, c.getY() + 1.0, c.getZ() - 3.5, new ItemStack(Items.ARROW), new ItemStack(Items.BOW));
+            shot.addTag(WorkerExecutor.ECHO_ARROW_TAG);
+            shot.setDeltaMovement(0, 0, 2.0);
+            level.addFreshEntity(shot);
+            arrow.set(shot);
+        });
+        context.waitTicks(6);
+        server((level, player) -> {
+            check(player.getHealth() == 20.0f, "a worker arrow hurt the player: " + player.getHealth());
+            check(arrow.get().getZ() > c.getZ() + 1.0 || arrow.get().isRemoved(), "the arrow stopped at the player");
+            arrow.get().discard();
+        });
+    }
+
+    // ---- Chrono Lens ----
+
+    private void lensHistory() {
+        BlockPos c = arena();
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            level.setBlock(c, Blocks.DIRT.defaultBlockState(), 3);
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 2.5);
+            check(player.gameMode.destroyBlock(c), "could not break the dirt");
+            List<BlockHistoryLog.Entry> broken = BlockHistoryLog.history(level, c);
+            check(broken.size() == 1 && broken.getFirst().kind() == BlockHistoryLog.Kind.BROKEN
+                    && broken.getFirst().block() == Blocks.DIRT
+                    && player.getGameProfile().name().equals(broken.getFirst().actor()), "break not logged: " + broken);
+
+            ItemStack planks = new ItemStack(Items.OAK_PLANKS);
+            player.setItemInHand(InteractionHand.MAIN_HAND, planks);
+            planks.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(c.below()).add(0, 0.5, 0), Direction.UP, c.below(), false)));
+            check(level.getBlockState(c).is(Blocks.OAK_PLANKS), "precondition: the planks were not placed");
+            List<BlockHistoryLog.Entry> placed = BlockHistoryLog.history(level, c);
+            check(placed.size() == 2 && placed.getFirst().kind() == BlockHistoryLog.Kind.PLACED
+                    && placed.getFirst().block() == Blocks.OAK_PLANKS, "place not logged: " + placed);
+
+            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
+            List<BlockHistoryLog.Entry> exploded = BlockHistoryLog.history(level, c);
+            check(exploded.getFirst().kind() == BlockHistoryLog.Kind.EXPLODED, "explosion not logged: " + exploded);
+
+            ItemStack lens = new ItemStack(ModRegistry.CHRONO_LENS_ITEM);
+            player.setItemInHand(InteractionHand.MAIN_HAND, lens);
+            check(lens.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hitTop(c.below()))).consumesAction(), "the lens refused");
+        });
+    }
+}

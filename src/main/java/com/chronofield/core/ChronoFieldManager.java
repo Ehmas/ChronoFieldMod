@@ -238,11 +238,26 @@ public final class ChronoFieldManager {
             int durationTicks,
             @Nullable UUID exemptPlayerId
     ) {
+        return createTemporarySphereField("orb_", center, radius, mode, scale, durationTicks, exemptPlayerId);
+    }
+
+    /** Hourglass bubbles are never pushed out to make room for orb and arrow bubbles. */
+    public static final String HOURGLASS_PREFIX = "hourglass_";
+
+    public ChronoField createTemporarySphereField(
+            String idPrefix,
+            Vec3 center,
+            double radius,
+            TimeMode mode,
+            double scale,
+            int durationTicks,
+            @Nullable UUID exemptPlayerId
+    ) {
         // Enforce a strict cap on simultaneous temporary orb fields per dimension
         int tempCount = 0;
         ChronoField oldestTemp = null;
         for (ChronoField f : savedData.getFieldsMap().values()) {
-            if (f.isTemporary()) {
+            if (f.isTemporary() && !f.getId().startsWith(HOURGLASS_PREFIX)) {
                 tempCount++;
                 if (oldestTemp == null || f.getCreatedOrder() < oldestTemp.getCreatedOrder()) {
                     oldestTemp = f;
@@ -254,7 +269,7 @@ public final class ChronoFieldManager {
         }
 
         long order = savedData.allocateOrder();
-        String id = "orb_" + order;
+        String id = idPrefix + order;
         ChronoField field = ChronoField.createSphere(id, order, center, radius, mode, scale);
         field.setCreativeMode(true);
         field.setTemporaryTicksRemaining(Math.max(20, durationTicks));
@@ -403,6 +418,14 @@ public final class ChronoFieldManager {
             follower.getCausalityRecorder().clear();
             broadcastFieldSync(follower);
         }
+    }
+
+    /** Moves a sphere field (the Hourglass bubble follows its user), telling clients only when it really moved. */
+    public void moveSphereField(ChronoField field, Vec3 center) {
+        if (field.getCenter().distanceToSqr(center) < 1.0e-4) return;
+        field.setSphereBounds(center, field.getRadius());
+        spatialIndex.indexField(field);
+        broadcastFieldSync(field);
     }
 
     public void reindexField(ChronoField field) {

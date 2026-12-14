@@ -11,7 +11,6 @@
   "entity.chronofield.echo_label": "Eko #%s: %s",
   "screen.chronofield.chrono_anchor": "Zaman Çapası Yapılandırması",
   "screen.chronofield.anchor_filter": "Çapa Hedef Filtresi",
-
   "tooltip.chronofield.phase_caliper.desc1": "Köşe seç, Çapaları bağla, alanları incele, dondur veya donmuş mermileri yönlendir.",
   "tooltip.chronofield.phase_caliper.desc2": "Sağ Tık: Köşe 1 / Dondur / Tekli Yönlendir | Eğil+Sağ Tık: Köşe 2 / Bağla / Toplu Yönlendir",
   "tooltip.chronofield.chrono_orb.desc1": "Çarptığı yerde geçici bir cep ChronoField açar.",
@@ -21,7 +20,6 @@
   "tooltip.chronofield.pocket_watch.desc3": "Eğil+Sağ Tık: Zaman Kilidi (%s sn içinde geri dön)",
   "tooltip.chronofield.death_insurance.desc1": "Elindeyken ölümcül darbe seni 10 saniye geri sarar.",
   "tooltip.chronofield.death_insurance.desc2": "%s sn bekleme süresi. /kill komutuna karşı işlemez.",
-
   "message.chronofield.pos1_set": "Köşe 1 ayarlandı: (%s, %s, %s)",
   "message.chronofield.pos2_set": "Köşe 2 ayarlandı: (%s, %s, %s)",
   "message.chronofield.bounds_applied": "Özel kutu sınırları '%s' alanına uygulandı",
@@ -51,14 +49,12 @@
   "message.chronofield.insurance_triggered": "Ölüm Sigortası: geri sarılıyor!",
   "message.chronofield.anchor_locked": "Bu çapa başkasına ait",
   "message.chronofield.bounds_too_far": "Bu alan çapadan çok uzak",
-
   "status.chronofield.no_depot": "çapanın yanında sandık yok",
   "status.chronofield.no_item": "%s bitti",
   "status.chronofield.no_tool": "uygun alet yok",
   "status.chronofield.no_weapon": "sandıkta %s yok",
   "status.chronofield.depot_full": "sandık dolu",
   "status.chronofield.growing": "ekin büyümesini bekliyor",
-
   "gui.chronofield.on": "AÇIK",
   "gui.chronofield.off": "KAPALI",
   "gui.chronofield.yes": "EVET",
@@ -66,41 +62,32 @@
   "gui.chronofield.done": "Tamam",
   "gui.chronofield.cancel": "İptal",
   "gui.chronofield.back": "Çapaya Dön",
-
   "gui.chronofield.tab.general": "Genel",
   "gui.chronofield.tab.rewind": "Geri Sarma",
   "gui.chronofield.tab.loop": "Döngü",
-
   "gui.chronofield.mode.dilation": "Genleşme",
   "gui.chronofield.mode.stasis": "Stasis",
   "gui.chronofield.mode.loop": "Döngü",
   "gui.chronofield.mode.rewind": "Geri Sarma",
-
   "gui.chronofield.shape.sphere": "Küre",
   "gui.chronofield.shape.box": "Kutu",
-
   "gui.chronofield.border.full": "Tam",
   "gui.chronofield.border.outline": "Çizgi",
   "gui.chronofield.border.hidden": "Gizli",
-
   "gui.chronofield.redstone.ignore": "Yoksay",
   "gui.chronofield.redstone.toggle": "Aç/Kapa",
   "gui.chronofield.redstone.analog": "Analog",
   "gui.chronofield.redstone.rewind_pulse": "Geri Sarma",
-
   "gui.chronofield.exemption.listed": "Liste",
   "gui.chronofield.exemption.all": "Herkes",
   "gui.chronofield.exemption.none": "Yok",
-
   "gui.chronofield.filter.all": "Tümü",
   "gui.chronofield.filter.whitelist": "Sadece",
   "gui.chronofield.filter.blacklist": "Hariç",
   "gui.chronofield.filter.hostiles": "Düşman",
-
   "gui.chronofield.loop_state.idle": "BOŞTA",
   "gui.chronofield.loop_state.recording": "KAYIT",
   "gui.chronofield.loop_state.playing": "OYNAT",
-
   "gui.chronofield.status": "Durum: %s",
   "gui.chronofield.mode": "Mod: %s",
   "gui.chronofield.priority": "Öncelik: %s",
@@ -114,7 +101,6 @@
   "gui.chronofield.filter": "Filtre: %s",
   "gui.chronofield.mobs": "Canlılar (%s)",
   "gui.chronofield.general_hint": "Kaydırıcıları sürükle veya tıkla; değişiklikler Tamam ile uygulanır.",
-
   "gui.chronofield.rewind_max": "Maks. Geçmiş: %s sn",
   "gui.chronofield.rewind_speed": "Geri Sarma Hızı: %sx",
   "gui.chronofield.auto_boom": "Patlamada Otomatik Geri Sar: %s",
@@ -122,7 +108,6 @@
   "gui.chronofield.clear_history": "Geçmişi Temizle",
   "gui.chronofield.clear_pending": "Temizlenecek",
   "gui.chronofield.rewind_buffer_label": "Kayıtlı Tampon: %s sn / %s sn",
-
   "gui.chronofield.loop_duration": "Süre: %s sn",
   "gui.chronofield.echoes": "Ekolar: %s/%s",
   "gui.chronofield.workers": "İşçiler: %s",
@@ -132,12 +117,10 @@
   "gui.chronofield.loop_stop": "Durdur",
   "gui.chronofield.workers_hint_on": "Hayalet İşçiler yan sandıktaki eşyalarla gerçek işlem yapar.",
   "gui.chronofield.workers_hint_off": "Sanal Ekolar hareketleri ve kızıltaşı güvenle tekrarlar.",
-
   "gui.chronofield.subtitle_flux_inf": "SONSUZ",
   "gui.chronofield.subtitle": "ID: %s | Akı: %s",
   "gui.chronofield.subtitle_chain": " | Zincir: %s",
   "gui.chronofield.subtitle_loop": " | Döngü: %s",
-
   "gui.chronofield.filter_search": "Ara",
   "gui.chronofield.filter_search_hint": "Canlı ara...",
   "gui.chronofield.filter_clear": "Sil(%s)",
@@ -148,7 +131,6 @@
   "gui.chronofield.filter_hint.whitelist": "SADECE: yalnızca [+] seçili canlıları etkiler (bloklar normal)",
   "gui.chronofield.filter_hint.blacklist": "HARİÇ: [+] seçili canlılar DIŞINDA her şeyi etkiler",
   "gui.chronofield.filter_hint.hostiles": "DÜŞMAN: yalnızca düşmanları, mermileri ve TNT'yi etkiler",
-
   "hud.chronofield.title": "CHRONOFIELD // FAZ KUMPASI",
   "hud.chronofield.tag_off": " [KAPALI]",
   "hud.chronofield.tag_paused": " [DURAKLATILDI:CHUNK]",
@@ -168,5 +150,38 @@
   "hud.chronofield.target_normal": "Normal (1.00x)",
   "hud.chronofield.target": "Hedef: %s -> %s",
   "hud.chronofield.selection": "Seçim: %s -> %s",
-  "hud.chronofield.link_source": "Bağlantı Kaynağı: %s"
+  "hud.chronofield.link_source": "Bağlantı Kaynağı: %s",
+  "block.chronofield.restoration_seal": "Onarım Mührü",
+  "block.chronofield.chrono_recorder": "Zaman Kaydedici",
+  "block.chronofield.temporal_sensor": "Zaman Sensörü",
+  "item.chronofield.hourglass": "Kum Saati",
+  "item.chronofield.aging_wand": "Zaman Asası",
+  "item.chronofield.chrono_lens": "Zaman Merceği",
+  "item.chronofield.chrono_arrow": "Zaman Oku",
+  "tooltip.chronofield.hourglass.desc1": "Sağ Tık: %s sn boyunca etrafındaki her şey çeyrek hızda akar, sen değil",
+  "tooltip.chronofield.hourglass.desc2": "%s sn bekleme",
+  "tooltip.chronofield.aging_wand.desc1": "Sağ Tık: bir blok için zamanı ilerlet ya da yavru hayvanı büyüt",
+  "tooltip.chronofield.aging_wand.desc2": "Eğil+Sağ Tık: zamanı geri al (bakır, çatlak taş, örs, bitki, hayvan)",
+  "tooltip.chronofield.chrono_lens.desc1": "Bloğa Sağ Tık: kim kırdı, kim koydu, ne patladı",
+  "tooltip.chronofield.chrono_lens.desc2": "Eğil+Sağ Tık: tıklanan yüzün önündeki boşluğa bak",
+  "tooltip.chronofield.chrono_arrow.desc1": "Vurduğu yaratığı %s sn dondurur",
+  "tooltip.chronofield.chrono_arrow.desc2": "Saplandığı yerde küçük bir Stasis balonu açar",
+  "message.chronofield.hourglass_started": "Zaman %s sn boyunca etrafında yavaşlıyor",
+  "message.chronofield.wand_nothing": "Zaman burada hiçbir şeyi değiştirmiyor",
+  "message.chronofield.seal_status": "Onarım Mührü: yarıçap %s, geri gelmeyi bekleyen %s blok",
+  "message.chronofield.recorder_recording": "Arkadan gelen sinyal kaydediliyor...",
+  "message.chronofield.recorder_playing": "%s sn'lik sinyal döngüde çalınıyor",
+  "message.chronofield.recorder_stopped": "Durdu (kaydı yeniden çalmak için Eğil+Sağ Tık)",
+  "message.chronofield.recorder_empty": "Kayıt yok",
+  "message.chronofield.sensor_reading": "Zaman Sensörü: sinyal %s",
+  "message.chronofield.lens_header": "%s, %s, %s konumunun geçmişi:",
+  "message.chronofield.lens_empty": "  Burada yakın zamanda bir şey olmadı",
+  "message.chronofield.lens_broken": "  %s: %s, %s kırdı",
+  "message.chronofield.lens_placed": "  %s: %s, %s koydu",
+  "message.chronofield.lens_exploded": "  %s: %s patlamada gitti",
+  "message.chronofield.lens_seconds": "%s sn önce",
+  "message.chronofield.lens_minutes": "%s dk önce",
+  "message.chronofield.lens_hours": "%s sa önce",
+  "message.chronofield.lens_someone": "biri",
+  "message.chronofield.lens_field": "  Alan %s: %s, %s"
 }

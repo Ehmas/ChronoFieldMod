@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "chronofield:chrono_anchor"
+    "chronofield:chrono_anchor",
+    "chronofield:restoration_seal"
   ]
 }

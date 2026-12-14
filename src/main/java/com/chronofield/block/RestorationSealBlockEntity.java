@@ -1,0 +1,252 @@
+package com.chronofield.block;
+
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.registry.ModRegistry;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySelector;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.List;
+
+/**
+ * Keeps the blocks an explosion took near the seal and puts them back, lowest first, once the dust settles.
+ * Blocks holding items (chests, furnaces...) are simply spared, so nothing can be duplicated.
+ */
+public class RestorationSealBlockEntity extends BlockEntity {
+    /** Blocks put back per tick. */
+    private static final int PER_TICK = 4;
+    /** A block that stays blocked (someone stands there) this long is dropped as an item instead. */
+    private static final int MAX_WAIT_TICKS = 1200;
+    /** Upper bound on what one seal remembers. */
+    private static final int MAX_PENDING = 8192;
+
+    public record Pending(BlockPos pos, BlockState state) {
+        static final Codec<Pending> CODEC = RecordCodecBuilder.create(i -> i.group(
+                BlockPos.CODEC.fieldOf("Pos").forGetter(Pending::pos),
+                BlockState.CODEC.fieldOf("State").forGetter(Pending::state)
+        ).apply(i, Pending::new));
+    }
+
+    private final List<Pending> pending = new ArrayList<>();
+    private final List<BlockPos> restored = new ArrayList<>();
+    private long restoreAt;
+    private int waited;
+
+    public RestorationSealBlockEntity(BlockPos pos, BlockState state) {
+        super(ModRegistry.RESTORATION_SEAL_BE, pos, state);
+    }
+
+    public static int radius() {
+        return ChronoFieldConfig.get().restorationSealRadius;
+    }
+
+    public int pendingCount() {
+        return pending.size();
+    }
+
+    public boolean covers(BlockPos pos) {
+        double r = radius() + 0.5;
+        return worldPosition.distSqr(pos) <= r * r;
+    }
+
+    // ---- Explosion side ----
+
+    /**
+     * Called before an explosion breaks {@code blocks}. Takes the blocks near a seal out of the list: blocks
+     * holding items stay untouched, the others vanish quietly and are kept for rebuilding.
+     */
+    public static void protect(ServerLevel level, List<BlockPos> blocks) {
+        if (blocks.isEmpty()) return;
+        List<RestorationSealBlockEntity> seals = findSeals(level, blocks);
+        if (seals.isEmpty()) return;
+        long now = level.getGameTime();
+        Set<BlockPos> taken = new HashSet<>();
+        for (BlockPos pos : blocks) {
+            RestorationSealBlockEntity seal = null;
+            for (RestorationSealBlockEntity candidate : seals) {
+                if (candidate.covers(pos)) {
+                    seal = candidate;
+                    break;
+                }
+            }
+            if (seal == null) continue;
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir() || state.hasBlockEntity() || state.is(ChronoFieldTags.IMMUNE_BLOCKS)) {
+                taken.add(pos); // spared
+                continue;
+            }
+            if (state.getBlock() instanceof LiquidBlock || seal.pending.size() >= MAX_PENDING) continue;
+            taken.add(pos);
+            seal.pending.add(new Pending(pos.immutable(), state));
+            seal.restoreAt = now + ChronoFieldConfig.get().restorationSealDelayTicks;
+            seal.waited = 0;
+            // No neighbour updates: torches and doors stay put until their support is back
+            level.setBlock(pos, state.getFluidState().createLegacyBlock(),
+                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+        }
+        for (RestorationSealBlockEntity seal : seals) {
+            if (!seal.pending.isEmpty()) {
+                seal.pending.sort(Comparator.<Pending>comparingInt(p -> p.pos().getY())
+                        .thenComparingDouble(p -> p.pos().distSqr(seal.worldPosition)));
+                seal.setChanged();
+            }
+        }
+        if (taken.isEmpty()) return;
+        try {
+            blocks.removeIf(taken::contains);
+        } catch (UnsupportedOperationException e) {
+            // Cannot happen with vanilla lists; the protected blocks are already air, so this is harmless anyway
+        }
+    }
+
+    private static List<RestorationSealBlockEntity> findSeals(ServerLevel level, List<BlockPos> blocks) {
+        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (BlockPos pos : blocks) {
+            minX = Math.min(minX, pos.getX());
+            maxX = Math.max(maxX, pos.getX());
+            minZ = Math.min(minZ, pos.getZ());
+            maxZ = Math.max(maxZ, pos.getZ());
+        }
+        int r = radius();
+        List<RestorationSealBlockEntity> seals = new ArrayList<>(1);
+        for (int cx = (minX - r) >> 4; cx <= (maxX + r) >> 4; cx++) {
+            for (int cz = (minZ - r) >> 4; cz <= (maxZ + r) >> 4; cz++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) continue;
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (be instanceof RestorationSealBlockEntity seal && !seal.isRemoved()) seals.add(seal);
+                }
+            }
+        }
+        return seals;
+    }
+
+    // ---- Rebuilding ----
+
+    public static void serverTick(Level level, BlockPos pos, BlockState state, RestorationSealBlockEntity seal) {
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        if (seal.pending.isEmpty()) {
+            if (!seal.restored.isEmpty()) seal.finish(serverLevel);
+            return;
+        }
+        if (serverLevel.getGameTime() < seal.restoreAt) return;
+        int done = 0;
+        for (int i = 0; i < seal.pending.size() && done < PER_TICK; ) {
+            Pending next = seal.pending.get(i);
+            Outcome outcome = seal.tryRestore(serverLevel, next);
+            if (outcome == Outcome.WAIT) {
+                i++;
+                continue;
+            }
+            seal.pending.remove(i);
+            done++;
+        }
+        if (done == 0 && ++seal.waited > MAX_WAIT_TICKS) {
+            // Someone has been standing in the way for a minute: hand the blocks back as items
+            for (Pending stuck : seal.pending) {
+                Block.dropResources(stuck.state(), serverLevel, stuck.pos());
+            }
+            seal.pending.clear();
+        } else if (done > 0) {
+            seal.waited = 0;
+        }
+        seal.setChanged();
+    }
+
+    private enum Outcome { DONE, WAIT }
+
+    private Outcome tryRestore(ServerLevel level, Pending pending) {
+        BlockPos pos = pending.pos();
+        if (!level.isLoaded(pos)) return Outcome.WAIT;
+        BlockState current = level.getBlockState(pos);
+        boolean free = current.isAir() || current.is(Blocks.FIRE) || current.is(Blocks.SOUL_FIRE)
+                || (current.getBlock() instanceof LiquidBlock && current.canBeReplaced());
+        if (!free) {
+            // Something else was built here in the meantime: give the block back as its drops
+            Block.dropResources(pending.state(), level, pos);
+            return Outcome.DONE;
+        }
+        if (!pending.state().getCollisionShape(level, pos).isEmpty() && !level.getEntities((Entity) null, new AABB(pos),
+                EntitySelector.NO_SPECTATORS.and(e -> e.isAlive() && !e.isSpectator() && e.isPickable())).isEmpty()) {
+            return Outcome.WAIT;
+        }
+        level.setBlock(pos, pending.state(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        restored.add(pos);
+        level.sendParticles(ParticleTypes.REVERSE_PORTAL, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
+                3, 0.3, 0.3, 0.3, 0.01);
+        if (level.getRandom().nextInt(4) == 0) {
+            pending.state().getSounds(level).placeSound().ifPresent(sound ->
+                    level.playSound(null, pos, sound.value(), SoundSource.BLOCKS, 0.5f, 1.2f));
+        }
+        return Outcome.DONE;
+    }
+
+    /** Everything is back: now let the blocks notice each other (redstone, water, gravity). */
+    private void finish(ServerLevel level) {
+        for (BlockPos pos : restored) {
+            if (level.isLoaded(pos)) {
+                BlockState state = level.getBlockState(pos);
+                level.updateNeighborsAt(pos, state.getBlock(), null);
+            }
+        }
+        restored.clear();
+        level.playSound(null, worldPosition, SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.BLOCKS, 1.0f, 1.3f);
+        setChanged();
+    }
+
+    /** The seal was broken with work left: put everything back at once (or drop it if the spot is taken). */
+    @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        super.preRemoveSideEffects(pos, state);
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        for (Pending p : List.copyOf(pending)) {
+            BlockState current = serverLevel.getBlockState(p.pos());
+            if (current.isAir() || current.canBeReplaced()) {
+                serverLevel.setBlock(p.pos(), p.state(), Block.UPDATE_ALL);
+            } else {
+                Block.dropResources(p.state(), serverLevel, p.pos());
+            }
+        }
+        pending.clear();
+        restored.clear();
+    }
+
+    @Override
+    protected void saveAdditional(ValueOutput output) {
+        super.saveAdditional(output);
+        var list = output.list("Pending", Pending.CODEC);
+        for (Pending p : pending) list.add(p);
+        output.putLong("RestoreAt", restoreAt);
+    }
+
+    @Override
+    protected void loadAdditional(ValueInput input) {
+        super.loadAdditional(input);
+        pending.clear();
+        for (Pending p : input.listOrEmpty("Pending", Pending.CODEC)) {
+            if (pending.size() < MAX_PENDING) pending.add(p);
+        }
+        restoreAt = input.getLongOr("RestoreAt", 0L);
+    }
+}

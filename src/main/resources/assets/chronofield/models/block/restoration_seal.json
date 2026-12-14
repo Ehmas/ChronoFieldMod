@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "chronofield:block/restoration_seal_top",
+    "bottom": "chronofield:block/restoration_seal_side",
+    "side": "chronofield:block/restoration_seal_side"
+  }
+}

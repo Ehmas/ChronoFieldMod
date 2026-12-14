@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,mode=0": {
+      "model": "chronofield:block/chrono_recorder_idle"
+    },
+    "facing=north,mode=1": {
+      "model": "chronofield:block/chrono_recorder_rec"
+    },
+    "facing=north,mode=2": {
+      "model": "chronofield:block/chrono_recorder_play"
+    },
+    "facing=east,mode=0": {
+      "model": "chronofield:block/chrono_recorder_idle",
+      "y": 90
+    },
+    "facing=east,mode=1": {
+      "model": "chronofield:block/chrono_recorder_rec",
+      "y": 90
+    },
+    "facing=east,mode=2": {
+      "model": "chronofield:block/chrono_recorder_play",
+      "y": 90
+    },
+    "facing=south,mode=0": {
+      "model": "chronofield:block/chrono_recorder_idle",
+      "y": 180
+    },
+    "facing=south,mode=1": {
+      "model": "chronofield:block/chrono_recorder_rec",
+      "y": 180
+    },
+    "facing=south,mode=2": {
+      "model": "chronofield:block/chrono_recorder_play",
+      "y": 180
+    },
+    "facing=west,mode=0": {
+      "model": "chronofield:block/chrono_recorder_idle",
+      "y": 270
+    },
+    "facing=west,mode=1": {
+      "model": "chronofield:block/chrono_recorder_rec",
+      "y": 270
+    },
+    "facing=west,mode=2": {
+      "model": "chronofield:block/chrono_recorder_play",
+      "y": 270
+    }
+  }
+}

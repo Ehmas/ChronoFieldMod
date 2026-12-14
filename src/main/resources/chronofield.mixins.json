@@ -19,7 +19,9 @@
     "LivingEntityMixin",
     "HopperBlockEntityMixin",
     "LevelAccessorMixin",
-    "BasePressurePlateBlockMixin"
+    "BasePressurePlateBlockMixin",
+    "ServerExplosionMixin",
+    "AbstractArrowMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -9,7 +9,9 @@ import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.watch.BlockActionCapture;
+import com.chronofield.watch.BlockHistoryLog;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -59,8 +61,11 @@ public class ChronoFieldMod implements ModInitializer {
 
         // Pocket Watch history, one sample per player per tick
         ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
+        // Hourglass bubbles follow their users before entities move
+        ServerTickEvents.START_SERVER_TICK.register(HourglassBubbles::tick);
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var playerId = handler.getPlayer().getUUID();
+            HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
@@ -92,6 +97,7 @@ public class ChronoFieldMod implements ModInitializer {
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (world instanceof ServerLevel serverLevel) {
                 TemporalTickScheduler.onPlayerBreakBlock(serverLevel, pos, state, player.getMainHandItem());
+                BlockHistoryLog.onBroken(serverLevel, pos, state, player.getGameProfile().name());
             }
         });
 
@@ -134,6 +140,8 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.clearAll();
             PocketWatchRewinder.clearAll();
             BlockActionCapture.clear();
+            BlockHistoryLog.clear();
+            HourglassBubbles.clearAll();
             ModNetworking.clearRateLimits();
         });
 

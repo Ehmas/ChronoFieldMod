@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "  A",
+    " B ",
+    "S  "
+  ],
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "B": "minecraft:bone_meal",
+    "S": "minecraft:stick"
+  },
+  "result": {
+    "id": "chronofield:aging_wand",
+    "count": 1
+  }
+}

@@ -11,7 +11,6 @@
   "entity.chronofield.echo_label": "Echo #%s: %s",
   "screen.chronofield.chrono_anchor": "Chrono Anchor Configuration",
   "screen.chronofield.anchor_filter": "Anchor Target Filter",
-
   "tooltip.chronofield.phase_caliper.desc1": "Select corners, link Anchors, inspect fields, freeze entities, or redirect frozen projectiles.",
   "tooltip.chronofield.phase_caliper.desc2": "Use: Pos1 / Freeze / Single Redirect | Sneak+Use: Pos2 / Link / Area Redirect",
   "tooltip.chronofield.chrono_orb.desc1": "Throws a temporary pocket ChronoField on impact.",
@@ -21,7 +20,6 @@
   "tooltip.chronofield.pocket_watch.desc3": "Sneak+Right-Click: Time Lock (%ss window) to snap back",
   "tooltip.chronofield.death_insurance.desc1": "Held in a hand, a fatal blow rewinds you 10 seconds instead.",
   "tooltip.chronofield.death_insurance.desc2": "%ss cooldown. Does not work against /kill.",
-
   "message.chronofield.pos1_set": "Corner 1 set to (%s, %s, %s)",
   "message.chronofield.pos2_set": "Corner 2 set to (%s, %s, %s)",
   "message.chronofield.bounds_applied": "Applied custom box bounds to field '%s'",
@@ -51,14 +49,12 @@
   "message.chronofield.insurance_triggered": "Death Insurance: rewinding!",
   "message.chronofield.anchor_locked": "This anchor belongs to someone else",
   "message.chronofield.bounds_too_far": "That area is too far from the anchor",
-
   "status.chronofield.no_depot": "no chest next to the Anchor",
   "status.chronofield.no_item": "out of %s",
   "status.chronofield.no_tool": "no suitable tool",
   "status.chronofield.no_weapon": "no %s in chest",
   "status.chronofield.depot_full": "chest is full",
   "status.chronofield.growing": "waiting for crops",
-
   "gui.chronofield.on": "ON",
   "gui.chronofield.off": "OFF",
   "gui.chronofield.yes": "YES",
@@ -66,41 +62,32 @@
   "gui.chronofield.done": "Done",
   "gui.chronofield.cancel": "Cancel",
   "gui.chronofield.back": "Back to Anchor",
-
   "gui.chronofield.tab.general": "General",
   "gui.chronofield.tab.rewind": "Rewind",
   "gui.chronofield.tab.loop": "Loop",
-
   "gui.chronofield.mode.dilation": "Dilation",
   "gui.chronofield.mode.stasis": "Stasis",
   "gui.chronofield.mode.loop": "Loop",
   "gui.chronofield.mode.rewind": "Rewind",
-
   "gui.chronofield.shape.sphere": "Sphere",
   "gui.chronofield.shape.box": "Box",
-
   "gui.chronofield.border.full": "Full",
   "gui.chronofield.border.outline": "Line",
   "gui.chronofield.border.hidden": "Off",
-
   "gui.chronofield.redstone.ignore": "Ignore",
   "gui.chronofield.redstone.toggle": "Toggle",
   "gui.chronofield.redstone.analog": "Analog",
   "gui.chronofield.redstone.rewind_pulse": "Rewind Pulse",
-
   "gui.chronofield.exemption.listed": "List",
   "gui.chronofield.exemption.all": "All",
   "gui.chronofield.exemption.none": "None",
-
   "gui.chronofield.filter.all": "All",
   "gui.chronofield.filter.whitelist": "Only",
   "gui.chronofield.filter.blacklist": "Excl",
   "gui.chronofield.filter.hostiles": "Host",
-
   "gui.chronofield.loop_state.idle": "IDLE",
   "gui.chronofield.loop_state.recording": "REC",
   "gui.chronofield.loop_state.playing": "PLAY",
-
   "gui.chronofield.status": "Status: %s",
   "gui.chronofield.mode": "Mode: %s",
   "gui.chronofield.priority": "Priority: %s",
@@ -114,7 +101,6 @@
   "gui.chronofield.filter": "Filter: %s",
   "gui.chronofield.mobs": "Mobs (%s)",
   "gui.chronofield.general_hint": "Drag sliders or click buttons; edits apply on Done.",
-
   "gui.chronofield.rewind_max": "Max History: %ss",
   "gui.chronofield.rewind_speed": "Rewind Speed: %sx",
   "gui.chronofield.auto_boom": "Auto-Rewind Explosion: %s",
@@ -122,7 +108,6 @@
   "gui.chronofield.clear_history": "Clear History",
   "gui.chronofield.clear_pending": "Clear (Pending)",
   "gui.chronofield.rewind_buffer_label": "Recorded Buffer: %ss / %ss",
-
   "gui.chronofield.loop_duration": "Duration: %ss",
   "gui.chronofield.echoes": "Echoes: %s/%s",
   "gui.chronofield.workers": "Workers: %s",
@@ -132,12 +117,10 @@
   "gui.chronofield.loop_stop": "Stop",
   "gui.chronofield.workers_hint_on": "Ghost Workers act for real using an adjacent chest.",
   "gui.chronofield.workers_hint_off": "Virtual Echoes replay movement & redstone safely.",
-
   "gui.chronofield.subtitle_flux_inf": "INF",
   "gui.chronofield.subtitle": "ID: %s | Flux: %s",
   "gui.chronofield.subtitle_chain": " | Chain: %s",
   "gui.chronofield.subtitle_loop": " | Loop: %s",
-
   "gui.chronofield.filter_search": "Search",
   "gui.chronofield.filter_search_hint": "Search mob...",
   "gui.chronofield.filter_clear": "Clr(%s)",
@@ -148,7 +131,6 @@
   "gui.chronofield.filter_hint.whitelist": "ONLY: affects ONLY [+] listed mobs (blocks normal)",
   "gui.chronofield.filter_hint.blacklist": "EXCL: affects everything EXCEPT [+] listed mobs",
   "gui.chronofield.filter_hint.hostiles": "HOST: affects hostiles, projectiles & TNT only",
-
   "hud.chronofield.title": "CHRONOFIELD // PHASE CALIPER",
   "hud.chronofield.tag_off": " [OFF]",
   "hud.chronofield.tag_paused": " [PAUSED:CHUNK]",
@@ -168,5 +150,38 @@
   "hud.chronofield.target_normal": "Normal (1.00x)",
   "hud.chronofield.target": "Target: %s -> %s",
   "hud.chronofield.selection": "Sel: %s -> %s",
-  "hud.chronofield.link_source": "Link Source: %s"
+  "hud.chronofield.link_source": "Link Source: %s",
+  "block.chronofield.restoration_seal": "Restoration Seal",
+  "block.chronofield.chrono_recorder": "Chrono Recorder",
+  "block.chronofield.temporal_sensor": "Temporal Sensor",
+  "item.chronofield.hourglass": "Hourglass",
+  "item.chronofield.aging_wand": "Aging Wand",
+  "item.chronofield.chrono_lens": "Chrono Lens",
+  "item.chronofield.chrono_arrow": "Chrono Arrow",
+  "tooltip.chronofield.hourglass.desc1": "Right-click: everything around you moves at quarter speed for %s s, you do not",
+  "tooltip.chronofield.hourglass.desc2": "%s s cooldown",
+  "tooltip.chronofield.aging_wand.desc1": "Right-click: let time pass for a block, or grow a young animal up",
+  "tooltip.chronofield.aging_wand.desc2": "Sneak+Right-click: turn time back (copper, cracked stone, anvils, plants, animals)",
+  "tooltip.chronofield.chrono_lens.desc1": "Right-click a block: who broke or placed it, and what exploded",
+  "tooltip.chronofield.chrono_lens.desc2": "Sneak+Right-click: look at the empty space in front of the face",
+  "tooltip.chronofield.chrono_arrow.desc1": "Freezes the creature it hits for %s s",
+  "tooltip.chronofield.chrono_arrow.desc2": "Leaves a small Stasis bubble where it lands",
+  "message.chronofield.hourglass_started": "Time slows around you for %s s",
+  "message.chronofield.wand_nothing": "Time changes nothing here",
+  "message.chronofield.seal_status": "Restoration Seal: radius %s, %s blocks waiting to return",
+  "message.chronofield.recorder_recording": "Recording the signal at the back...",
+  "message.chronofield.recorder_playing": "Playing %s s of signal in a loop",
+  "message.chronofield.recorder_stopped": "Stopped (sneak+right-click to play the recording again)",
+  "message.chronofield.recorder_empty": "Nothing recorded",
+  "message.chronofield.sensor_reading": "Temporal Sensor: signal %s",
+  "message.chronofield.lens_header": "History of %s, %s, %s:",
+  "message.chronofield.lens_empty": "  Nothing happened here lately",
+  "message.chronofield.lens_broken": "  %s: %s broke %s",
+  "message.chronofield.lens_placed": "  %s: %s placed %s",
+  "message.chronofield.lens_exploded": "  %s: an explosion took %s",
+  "message.chronofield.lens_seconds": "%s s ago",
+  "message.chronofield.lens_minutes": "%s min ago",
+  "message.chronofield.lens_hours": "%s h ago",
+  "message.chronofield.lens_someone": "someone",
+  "message.chronofield.lens_field": "  Field %s: %s at %s"
 }
