@@ -607,10 +607,9 @@ public final class TemporalTickScheduler {
         return false;
     }
 
+    /** Called for arrows just shot: the caller filters out arrows loaded with a chunk. */
     public static void onPlayerShootArrow(ServerLevel level, ServerPlayer player, AbstractArrow arrow) {
         Vec3 origin = arrow.position();
-        // Guard against chunk-loaded arrows: freshly shot arrows always spawn right at the player's eye
-        if (origin.distanceToSqr(player.getEyePosition()) > 9.0) return;
         BlockPos pos = BlockPos.containing(origin);
         if (!hasRecordingWorkerLoopAt(level, pos)) return;
         Vec3 vel = arrow.getDeltaMovement();

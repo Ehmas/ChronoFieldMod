@@ -8,8 +8,12 @@ import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.network.ModNetworking;
+import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
+import com.chronofield.feature.ParadoxEchoes;
+import com.chronofield.feature.RewindMarks;
 import com.chronofield.watch.BlockActionCapture;
 import com.chronofield.watch.BlockHistoryLog;
 import com.chronofield.watch.PocketWatchRewinder;
@@ -25,6 +29,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -63,6 +68,19 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
         // Hourglass bubbles follow their users before entities move
         ServerTickEvents.START_SERVER_TICK.register(HourglassBubbles::tick);
+        ServerTickEvents.END_SERVER_TICK.register(HeldProjectiles::tick);
+        ServerTickEvents.END_SERVER_TICK.register(ParadoxEchoes::tick);
+        ServerTickEvents.END_SERVER_TICK.register(RewindMarks::tick);
+        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) ->
+                ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked));
+        // Raising a Chrono Guard shield throws what it caught
+        UseItemCallback.EVENT.register((player, world, hand) -> {
+            if (player instanceof ServerPlayer sp
+                    && ModEnchantments.has(player.getItemInHand(hand), ModEnchantments.CHRONO_GUARD)) {
+                HeldProjectiles.release(sp, HeldProjectiles.Kind.CAUGHT);
+            }
+            return InteractionResult.PASS;
+        });
 
         // Sneak + Right-Click with fuel fills a capacitor in one go. Vanilla skips the block when a sneaking
         // player holds an item (the redstone would be placed instead), so this runs before that decision.
@@ -85,13 +103,17 @@ public class ChronoFieldMod implements ModInitializer {
             var playerId = handler.getPlayer().getUUID();
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
+            HeldProjectiles.forget(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
 
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             BlockActionCapture.onEntityAdded(entity, level);
-            if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player) {
+            // Freshly shot, not loaded with a chunk: a new arrow starts right at the shooter's eyes
+            if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player
+                    && arrow.tickCount == 0 && arrow.position().distanceToSqr(player.getEyePosition()) <= 9.0) {
                 TemporalTickScheduler.onPlayerShootArrow(level, player, arrow);
+                HeldProjectiles.onArrowShot(level, player, arrow);
             }
         });
         // Nothing can hurt a player while they are being played backwards
@@ -161,6 +183,9 @@ public class ChronoFieldMod implements ModInitializer {
             BlockHistoryLog.clear();
             com.chronofield.block.RestorationSealBlockEntity.clearHeld();
             HourglassBubbles.clearAll();
+            HeldProjectiles.clearAll();
+            ParadoxEchoes.clearAll();
+            RewindMarks.clearAll();
             ModNetworking.clearRateLimits();
         });
 

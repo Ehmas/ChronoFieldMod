@@ -21,7 +21,9 @@
     "LevelAccessorMixin",
     "BasePressurePlateBlockMixin",
     "ServerExplosionMixin",
-    "AbstractArrowMixin"
+    "AbstractArrowMixin",
+    "EntityMixin",
+    "ProjectileAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

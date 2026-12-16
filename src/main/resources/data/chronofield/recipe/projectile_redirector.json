@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CAC",
+    "ADA",
+    "CAC"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "A": "minecraft:amethyst_shard",
+    "D": "minecraft:dispenser"
+  },
+  "result": {
+    "id": "chronofield:projectile_redirector",
+    "count": 1
+  }
+}

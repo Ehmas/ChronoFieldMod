@@ -183,5 +183,14 @@
   "message.chronofield.lens_minutes": "%s min ago",
   "message.chronofield.lens_hours": "%s h ago",
   "message.chronofield.lens_someone": "someone",
-  "message.chronofield.lens_field": "  Field %s: %s at %s"
+  "message.chronofield.lens_field": "  Field %s: %s at %s",
+  "enchantment.chronofield.chrono_guard": "Chrono Guard",
+  "enchantment.chronofield.delay": "Delay",
+  "enchantment.chronofield.paradox": "Paradox",
+  "key.category.chronofield.main": "ChronoField",
+  "key.chronofield.release_delayed": "Release Delayed Arrows",
+  "block.chronofield.projectile_redirector": "Projectile Redirector",
+  "item.chronofield.rewind_arrow": "Rewind Arrow",
+  "tooltip.chronofield.rewind_arrow.desc1": "Puts the creature it hits back after %s s",
+  "tooltip.chronofield.rewind_arrow.desc2": "to where it stood and how healthy it was when hit"
 }

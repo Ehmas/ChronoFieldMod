@@ -183,5 +183,14 @@
   "message.chronofield.lens_minutes": "%s dk önce",
   "message.chronofield.lens_hours": "%s sa önce",
   "message.chronofield.lens_someone": "biri",
-  "message.chronofield.lens_field": "  Alan %s: %s, %s"
+  "message.chronofield.lens_field": "  Alan %s: %s, %s",
+  "enchantment.chronofield.chrono_guard": "Zaman Kalkanı",
+  "enchantment.chronofield.delay": "Gecikme",
+  "enchantment.chronofield.paradox": "Paradoks",
+  "key.category.chronofield.main": "ChronoField",
+  "key.chronofield.release_delayed": "Bekleyen Okları Bırak",
+  "block.chronofield.projectile_redirector": "Mermi Saptırıcı",
+  "item.chronofield.rewind_arrow": "Geri Sarma Oku",
+  "tooltip.chronofield.rewind_arrow.desc1": "Vurduğu yaratığı %s sn sonra geri sarar",
+  "tooltip.chronofield.rewind_arrow.desc2": "vurulduğu yere ve o anki canına"
 }

@@ -9,14 +9,18 @@ import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
+import com.chronofield.network.ReleaseDelayedPayload;
 import com.chronofield.network.RewindEffectPayload;
 import com.chronofield.registry.ModRegistry;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.core.registries.BuiltInClientRegistries;
 import net.minecraft.client.renderer.entity.EntityRenderers;
@@ -64,6 +68,18 @@ public class ChronoFieldClient implements ClientModInitializer {
                 }
             } else {
                 ClientFieldCache.clear();
+            }
+        });
+
+        // Arrows from a Delay bow wait for this key
+        KeyMapping releaseDelayed = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.chronofield.release_delayed", InputConstants.Type.KEYBOARD, InputConstants.KEY_R,
+                KeyMapping.Category.register(Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "main"))));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            boolean pressed = false;
+            while (releaseDelayed.consumeClick()) pressed = true;
+            if (pressed && client.player != null && ClientPlayNetworking.canSend(ReleaseDelayedPayload.TYPE)) {
+                ClientPlayNetworking.send(ReleaseDelayedPayload.INSTANCE);
             }
         });
 
