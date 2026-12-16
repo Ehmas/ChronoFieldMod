@@ -4,11 +4,14 @@ import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.RewindMarks;
 import com.chronofield.item.ChronoArrowItem;
 import com.chronofield.loop.WorkerExecutor;
+import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -16,6 +19,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -38,11 +42,32 @@ public abstract class AbstractArrowMixin {
         return ((AbstractArrow) (Object) this).getPickupItemStackOrigin().is(ModRegistry.CHRONO_ARROW_ITEM);
     }
 
-    /** Only after a hit that did harm: an arrow an enderman dodged or a shield stopped freezes nothing. */
+    /** How the creature a Rewind Arrow is about to hit stands, before the hit changes it. */
+    @Unique
+    private RewindMarks.Snapshot chronofield$beforeHit;
+
+    @Inject(method = "onHitEntity", at = @At("HEAD"))
+    private void chronofield$rememberTarget(EntityHitResult hit, CallbackInfo ci) {
+        AbstractArrow self = (AbstractArrow) (Object) this;
+        chronofield$beforeHit = !self.level().isClientSide() && hit.getEntity() instanceof LivingEntity living
+                && self.getPickupItemStackOrigin().is(ModRegistry.REWIND_ARROW_ITEM)
+                ? RewindMarks.Snapshot.of(living)
+                : null;
+    }
+
+    /** Only after a hit that did harm: an arrow an enderman dodged or a shield stopped does nothing. */
     @Inject(method = "doPostHurtEffects", at = @At("HEAD"))
     private void chronofield$freezeTarget(LivingEntity living, CallbackInfo ci) {
         AbstractArrow self = (AbstractArrow) (Object) this;
-        if (!(self.level() instanceof ServerLevel level) || !chronofield$isChronoArrow()) return;
+        if (!(self.level() instanceof ServerLevel level)) return;
+        if (chronofield$beforeHit != null && !(living instanceof Player) && living.isAlive()
+                && !living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
+            RewindMarks.mark(level, living, chronofield$beforeHit);
+            chronofield$beforeHit = null;
+            if (self.getOwner() instanceof ServerPlayer shooter) ModAdvancements.award(shooter, ModAdvancements.REWIND_ARROW);
+            return;
+        }
+        if (!chronofield$isChronoArrow()) return;
         if (living instanceof Player || !living.isAlive() || living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
             return;
         }

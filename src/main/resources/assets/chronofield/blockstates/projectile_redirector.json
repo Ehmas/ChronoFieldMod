@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "facing=down": {
+      "model": "chronofield:block/projectile_redirector_vertical",
+      "x": 180
+    },
+    "facing=east": {
+      "model": "chronofield:block/projectile_redirector",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "chronofield:block/projectile_redirector"
+    },
+    "facing=south": {
+      "model": "chronofield:block/projectile_redirector",
+      "y": 180
+    },
+    "facing=up": {
+      "model": "chronofield:block/projectile_redirector_vertical"
+    },
+    "facing=west": {
+      "model": "chronofield:block/projectile_redirector",
+      "y": 270
+    }
+  }
+}

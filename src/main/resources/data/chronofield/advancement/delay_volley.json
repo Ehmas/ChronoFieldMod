@@ -1,0 +1,25 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:bow"
+    },
+    "title": {
+      "translate": "advancements.chronofield.delay_volley.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.delay_volley.description"
+    },
+    "frame": "goal"
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

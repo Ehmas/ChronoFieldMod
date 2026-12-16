@@ -1,0 +1,25 @@
+{
+  "parent": "chronofield:paradox",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:trident"
+    },
+    "title": {
+      "translate": "advancements.chronofield.paradox_lightning.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.paradox_lightning.description"
+    },
+    "frame": "challenge"
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

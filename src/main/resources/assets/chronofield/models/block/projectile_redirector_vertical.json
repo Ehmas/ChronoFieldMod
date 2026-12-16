@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/orientable_vertical",
+  "textures": {
+    "front": "chronofield:block/projectile_redirector_front",
+    "side": "chronofield:block/projectile_redirector_side"
+  }
+}

@@ -5,6 +5,7 @@ import com.chronofield.block.ChronoAnchorBlock;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoRecorderBlock;
 import com.chronofield.block.ChronoRecorderBlockEntity;
+import com.chronofield.block.ProjectileRedirectorBlock;
 import com.chronofield.block.RestorationSealBlock;
 import com.chronofield.block.RestorationSealBlockEntity;
 import com.chronofield.block.TemporalSensorBlock;
@@ -16,13 +17,16 @@ import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.entity.ChronoOrbEntity;
+import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.item.PhaseCaliperItem;
 import com.chronofield.item.PocketWatchItem;
+import com.chronofield.item.RewindArrowItem;
 import com.chronofield.loop.EchoPhantomEntity;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
+import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -55,10 +59,13 @@ public final class ModRegistry {
     public static final ResourceKey<Item> CHRONO_RECORDER_ITEM_KEY = itemKey("chrono_recorder");
     public static final ResourceKey<Block> TEMPORAL_SENSOR_BLOCK_KEY = blockKey("temporal_sensor");
     public static final ResourceKey<Item> TEMPORAL_SENSOR_ITEM_KEY = itemKey("temporal_sensor");
+    public static final ResourceKey<Block> PROJECTILE_REDIRECTOR_BLOCK_KEY = blockKey("projectile_redirector");
+    public static final ResourceKey<Item> PROJECTILE_REDIRECTOR_ITEM_KEY = itemKey("projectile_redirector");
     public static final ResourceKey<Item> HOURGLASS_ITEM_KEY = itemKey("hourglass");
     public static final ResourceKey<Item> AGING_WAND_ITEM_KEY = itemKey("aging_wand");
     public static final ResourceKey<Item> CHRONO_LENS_ITEM_KEY = itemKey("chrono_lens");
     public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
+    public static final ResourceKey<Item> REWIND_ARROW_ITEM_KEY = itemKey("rewind_arrow");
 
     public static final ResourceKey<Item> PHASE_CALIPER_ITEM_KEY = itemKey("phase_caliper");
     public static final ResourceKey<Item> CHRONO_ORB_ITEM_KEY = itemKey("chrono_orb");
@@ -66,6 +73,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> DEATH_INSURANCE_ITEM_KEY = itemKey("death_insurance");
     public static final ResourceKey<EntityType<?>> ECHO_PHANTOM_ENTITY_KEY = entityKey("echo_phantom");
     public static final ResourceKey<EntityType<?>> CHRONO_ORB_ENTITY_KEY = entityKey("chrono_orb");
+    public static final ResourceKey<EntityType<?>> CHRONOPHAGE_ENTITY_KEY = entityKey("chronophage");
 
     public static Block CHRONO_ANCHOR_BLOCK;
     public static Item CHRONO_ANCHOR_ITEM;
@@ -79,10 +87,13 @@ public final class ModRegistry {
     public static Item CHRONO_RECORDER_ITEM;
     public static Block TEMPORAL_SENSOR_BLOCK;
     public static Item TEMPORAL_SENSOR_ITEM;
+    public static Block PROJECTILE_REDIRECTOR_BLOCK;
+    public static Item PROJECTILE_REDIRECTOR_ITEM;
     public static Item HOURGLASS_ITEM;
     public static Item AGING_WAND_ITEM;
     public static Item CHRONO_LENS_ITEM;
     public static Item CHRONO_ARROW_ITEM;
+    public static Item REWIND_ARROW_ITEM;
 
     public static BlockEntityType<RestorationSealBlockEntity> RESTORATION_SEAL_BE;
     public static BlockEntityType<ChronoRecorderBlockEntity> CHRONO_RECORDER_BE;
@@ -98,6 +109,7 @@ public final class ModRegistry {
 
     public static EntityType<EchoPhantomEntity> ECHO_PHANTOM_ENTITY;
     public static EntityType<ChronoOrbEntity> CHRONO_ORB_ENTITY;
+    public static EntityType<ChronophageEntity> CHRONOPHAGE_ENTITY;
 
     public static CreativeModeTab CHRONOFIELD_TAB;
 
@@ -171,6 +183,14 @@ public final class ModRegistry {
                         .sound(BlockSoundSets.AMETHYST_BLOCK)
                         .lightLevel(state -> state.getValue(TemporalSensorBlock.POWER) > 0 ? 5 : 0)));
 
+        PROJECTILE_REDIRECTOR_BLOCK = Registry.register(BuiltInRegistries.BLOCK, PROJECTILE_REDIRECTOR_BLOCK_KEY,
+                new ProjectileRedirectorBlock(BlockBehaviour.Properties.of()
+                        .setId(PROJECTILE_REDIRECTOR_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_CYAN)
+                        .strength(3.0f, 6.0f)
+                        .requiresCorrectToolForDrops()
+                        .sound(BlockSoundSets.COPPER)));
+
         // 2. Items
         RESTORATION_SEAL_ITEM = Registry.register(BuiltInRegistries.ITEM, RESTORATION_SEAL_ITEM_KEY,
                 new BlockItem(RESTORATION_SEAL_BLOCK, new Item.Properties().setId(RESTORATION_SEAL_ITEM_KEY).useBlockDescriptionPrefix()));
@@ -178,6 +198,8 @@ public final class ModRegistry {
                 new BlockItem(CHRONO_RECORDER_BLOCK, new Item.Properties().setId(CHRONO_RECORDER_ITEM_KEY).useBlockDescriptionPrefix()));
         TEMPORAL_SENSOR_ITEM = Registry.register(BuiltInRegistries.ITEM, TEMPORAL_SENSOR_ITEM_KEY,
                 new BlockItem(TEMPORAL_SENSOR_BLOCK, new Item.Properties().setId(TEMPORAL_SENSOR_ITEM_KEY).useBlockDescriptionPrefix()));
+        PROJECTILE_REDIRECTOR_ITEM = Registry.register(BuiltInRegistries.ITEM, PROJECTILE_REDIRECTOR_ITEM_KEY,
+                new BlockItem(PROJECTILE_REDIRECTOR_BLOCK, new Item.Properties().setId(PROJECTILE_REDIRECTOR_ITEM_KEY).useBlockDescriptionPrefix()));
         HOURGLASS_ITEM = Registry.register(BuiltInRegistries.ITEM, HOURGLASS_ITEM_KEY,
                 new HourglassItem(new Item.Properties().setId(HOURGLASS_ITEM_KEY).stacksTo(1)));
         AGING_WAND_ITEM = Registry.register(BuiltInRegistries.ITEM, AGING_WAND_ITEM_KEY,
@@ -186,6 +208,9 @@ public final class ModRegistry {
                 new ChronoLensItem(new Item.Properties().setId(CHRONO_LENS_ITEM_KEY).stacksTo(1)));
         CHRONO_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_ARROW_ITEM_KEY,
                 new ChronoArrowItem(new Item.Properties().setId(CHRONO_ARROW_ITEM_KEY)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
+        REWIND_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, REWIND_ARROW_ITEM_KEY,
+                new RewindArrowItem(new Item.Properties().setId(REWIND_ARROW_ITEM_KEY)
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
 
         CHRONO_ANCHOR_ITEM = Registry.register(
@@ -281,6 +306,16 @@ public final class ModRegistry {
                         .build(CHRONO_ORB_ENTITY_KEY)
         );
 
+        CHRONOPHAGE_ENTITY = Registry.register(
+                BuiltInRegistries.ENTITY_TYPE,
+                CHRONOPHAGE_ENTITY_KEY,
+                EntityType.Builder.<ChronophageEntity>of(ChronophageEntity::new, MobCategory.MONSTER)
+                        .sized(0.65f, 0.5f)
+                        .clientTrackingRange(8)
+                        .build(CHRONOPHAGE_ENTITY_KEY)
+        );
+        FabricDefaultAttributeRegistry.register(CHRONOPHAGE_ENTITY, ChronophageEntity.createAttributes());
+
         // 5. Creative Tab
         CHRONOFIELD_TAB = Registry.register(
                 BuiltInRegistries.CREATIVE_MODE_TAB,
@@ -299,9 +334,11 @@ public final class ModRegistry {
                             output.accept(AGING_WAND_ITEM);
                             output.accept(CHRONO_LENS_ITEM);
                             output.accept(CHRONO_ARROW_ITEM);
+                            output.accept(REWIND_ARROW_ITEM);
                             output.accept(RESTORATION_SEAL_ITEM);
                             output.accept(CHRONO_RECORDER_ITEM);
                             output.accept(TEMPORAL_SENSOR_ITEM);
+                            output.accept(PROJECTILE_REDIRECTOR_ITEM);
                         })
                         .build()
         );

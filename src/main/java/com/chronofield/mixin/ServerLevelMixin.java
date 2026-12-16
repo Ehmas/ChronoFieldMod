@@ -2,10 +2,12 @@ package com.chronofield.mixin;
 
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.FrozenExplosions;
 import com.chronofield.core.StasisEdge;
 import com.chronofield.core.TemporalTickScheduler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.particles.ExplosionParticleInfo;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
@@ -20,6 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -136,7 +139,7 @@ public abstract class ServerLevelMixin {
         }
     }
 
-    @Inject(method = "explode", at = @At("HEAD"))
+    @Inject(method = "explode", at = @At("HEAD"), cancellable = true)
     private void chronofield$onExplode(
             Entity source,
             DamageSource damageSource,
@@ -147,10 +150,17 @@ public abstract class ServerLevelMixin {
             Level.ExplosionInteraction explosionInteraction,
             ParticleOptions smallParticle,
             ParticleOptions largeParticle,
-            WeightedList<?> blockParticles,
+            WeightedList<ExplosionParticleInfo> blockParticles,
             Holder<SoundEvent> sound,
             CallbackInfo ci
     ) {
-        TemporalTickScheduler.onExplosion((ServerLevel) (Object) this, x, y, z);
+        ServerLevel level = (ServerLevel) (Object) this;
+        FrozenExplosions.Call call = new FrozenExplosions.Call(new Vec3(x, y, z), radius, fire, explosionInteraction,
+                smallParticle, largeParticle, blockParticles, sound);
+        if (FrozenExplosions.onExplode(level, call)) {
+            ci.cancel();
+            return;
+        }
+        TemporalTickScheduler.onExplosion(level, x, y, z);
     }
 }

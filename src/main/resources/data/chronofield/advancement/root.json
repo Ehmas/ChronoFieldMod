@@ -1,0 +1,38 @@
+{
+  "rewards": {
+    "recipes": [
+      "chronofield:guide_book"
+    ]
+  },
+  "criteria": {
+    "got": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:amethyst_shard"
+          }
+        ]
+      }
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "chronofield:chrono_anchor"
+    },
+    "title": {
+      "translate": "advancements.chronofield.root.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.root.description"
+    },
+    "background": "minecraft:block/calcite",
+    "show_toast": false,
+    "announce_to_chat": false
+  },
+  "requirements": [
+    [
+      "got"
+    ]
+  ]
+}

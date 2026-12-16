@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "chronofield:chrono_arrow"
+    "chronofield:chrono_arrow",
+    "chronofield:rewind_arrow"
   ]
 }

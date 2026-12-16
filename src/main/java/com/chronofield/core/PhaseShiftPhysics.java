@@ -247,6 +247,15 @@ public final class PhaseShiftPhysics {
         return state.kineticCharges;
     }
 
+    /** A frozen entity drops when it is let go, instead of flying on. */
+    public void dropHeldMomentum(UUID entityId) {
+        MomentumState state = tracked.get(entityId);
+        if (state != null) {
+            state.storedVelocity = Vec3.ZERO;
+            state.kineticCharges = 0;
+        }
+    }
+
     public int getKineticCharges(UUID entityId) {
         MomentumState state = tracked.get(entityId);
         return state != null ? state.kineticCharges : 0;

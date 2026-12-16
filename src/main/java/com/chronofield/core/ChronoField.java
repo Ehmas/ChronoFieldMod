@@ -71,6 +71,8 @@ public final class ChronoField {
     // Rewind runtime & per-field settings
     private int rewindRemainingTicks = 0;
     private double rewindAccumulator = 0.0;
+    /** Rewinds since a Chronophage last came for this field, up to five; not saved. */
+    private int rewindsSinceChronophage;
     private int maxRewindTicks = Math.clamp(ChronoFieldConfig.get().maxRingBufferTicks, 100, 3600);
     private double rewindSpeed = -1.0;
     private boolean autoRewindOnExplosion = false;
@@ -537,8 +539,17 @@ public final class ChronoField {
         return Math.max(1, desiredHistory);
     }
 
+    public int getRewindsSinceChronophage() {
+        return rewindsSinceChronophage;
+    }
+
+    public void resetRewindsSinceChronophage() {
+        rewindsSinceChronophage = 0;
+    }
+
     public void startRewind(int durationTicks, double speed) {
         cancelPendingAutoRewind();
+        rewindsSinceChronophage = Math.min(rewindsSinceChronophage + 1, 5);
         if (this.mode != TimeMode.REWIND) {
             if (this.mode == TimeMode.DILATION) {
                 this.postRewindMode = TimeMode.DILATION;

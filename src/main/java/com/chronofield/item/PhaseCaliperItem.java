@@ -299,7 +299,8 @@ public class PhaseCaliperItem extends Item {
         return InteractionResult.PASS;
     }
 
-    private static Vec3 computeAimTargetPoint(ServerLevel level, Player player, Vec3 eye, Vec3 look, double range) {
+    /** The block or creature the player aims at within {@code range}, or a point 32 blocks ahead. */
+    public static Vec3 computeAimTargetPoint(ServerLevel level, Player player, Vec3 eye, Vec3 look, double range) {
         Vec3 farEnd = eye.add(look.scale(range));
         HitResult blockHit = level.clip(new ClipContext(eye, farEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         Vec3 targetPoint = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : eye.add(look.scale(32.0));

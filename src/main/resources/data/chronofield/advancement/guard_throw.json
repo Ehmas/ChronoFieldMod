@@ -1,0 +1,24 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:shield"
+    },
+    "title": {
+      "translate": "advancements.chronofield.guard_throw.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.guard_throw.description"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

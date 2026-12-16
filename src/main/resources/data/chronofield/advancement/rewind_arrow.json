@@ -1,0 +1,24 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "chronofield:rewind_arrow"
+    },
+    "title": {
+      "translate": "advancements.chronofield.rewind_arrow.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.rewind_arrow.description"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

@@ -5,7 +5,9 @@ import com.chronofield.block.ChronoRecorderBlock;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
+import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.BlockHistoryLog;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -13,6 +15,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,6 +24,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -37,7 +41,7 @@ import java.util.function.BiFunction;
 
 /**
  * Measures what the mod costs a server: tick time with and without many fields over a crowded area,
- * FieldSync traffic, field lookups, explosions next to a Restoration Seal and the block history log.
+ * FieldSync traffic, field lookups, explosions next to a Restoration Seal or in Stasis, held arrows and the block history log.
  * Prints the numbers and fails only on clearly bad ones, so a slow test machine does not fail it.
  */
 @SuppressWarnings("UnstableApiUsage")
@@ -269,6 +273,51 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         double[] rebuild = tickTimes();
         report.add(String.format("ticks while the seal rebuilds: %.2f ms mean, %.2f ms worst", rebuild[0], rebuild[1]));
         check(rebuild[1] < 100.0, String.format("a rebuilding tick took %.2f ms", rebuild[1]));
+
+        // The same 40 blasts with half of the block in Stasis: the field's part waits, then goes off in one tick
+        BlockPos frozenAt = c.offset(-520, 0, 0);
+        server((level, player) -> player.teleportTo(frozenAt.getX() + 0.5, frozenAt.getY() + 20, frozenAt.getZ() - 20.5));
+        context.waitTicks(30);
+        double frozenBlast = compute((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(frozenAt.offset(-12, -8, -12), frozenAt.offset(12, 8, 12))) {
+                level.setBlock(p, Blocks.STONE.defaultBlockState(), 2);
+            }
+            ChronoFieldManager.get(level).createSphereField("perf_frozen", Vec3.atCenterOf(frozenAt.offset(6, 0, 0)), 7.0,
+                    TimeMode.STASIS, 0.0, true);
+            long start = System.nanoTime();
+            for (int i = 0; i < 40; i++) {
+                level.explode(null, frozenAt.getX() + (i % 5) * 4 - 8, frozenAt.getY() + (i / 5 % 4) * 4 - 6,
+                        frozenAt.getZ() + (i / 20) * 6 - 3, 4.0f, Level.ExplosionInteraction.TNT);
+            }
+            return (System.nanoTime() - start) / 40.0 / 1.0e6;
+        });
+        int heldBlasts = compute((level, player) -> ChronoFieldManager.get(level).getFrozenExplosions().heldCount());
+        server((level, player) -> ChronoFieldManager.get(level).removeField("perf_frozen"));
+        double[] replay = tickTimes();
+        server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(frozenAt).inflate(30)).forEach(Entity::discard));
+        report.add(String.format("TNT explosion half in Stasis: %.2f ms (%d held); the tick they all go off: %.2f ms worst",
+                frozenBlast, heldBlasts, replay[1]));
+        check(heldBlasts > 0, "Stasis held no part of the blasts");
+        check(frozenBlast < blast[0] * 3 + 2.0, String.format("Stasis makes explosions slow: %.2f ms", frozenBlast));
+        check(replay[1] < 250.0, String.format("the held blasts took %.2f ms in one tick", replay[1]));
+
+        // A player holding the most delayed arrows: what HeldProjectiles costs every tick
+        double usPerHeldTick = compute((level, player) -> {
+            ItemStack bow = new ItemStack(Items.BOW);
+            bow.enchant(level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(ModEnchantments.DELAY), 1);
+            for (int i = 0; i < HeldProjectiles.MAX_PER_KIND; i++) {
+                Arrow arrow = new Arrow(level, player, new ItemStack(Items.ARROW), bow);
+                arrow.setPos(player.getX() + (i % 8) - 4, player.getEyeY() + 3 + i / 8, player.getZ() + 3);
+                level.addFreshEntity(arrow);
+                HeldProjectiles.onArrowShot(level, player, arrow);
+            }
+            long start = System.nanoTime();
+            for (int i = 0; i < 1000; i++) HeldProjectiles.tick(level.getServer());
+            return (System.nanoTime() - start) / 1000.0 / 1000.0;
+        });
+        server((level, player) -> HeldProjectiles.release(player, HeldProjectiles.Kind.DELAYED));
+        report.add(String.format("%d delayed arrows held: %.2f us a tick", HeldProjectiles.MAX_PER_KIND, usPerHeldTick));
+        check(usPerHeldTick < 200.0, String.format("held arrows take %.2f us a tick", usPerHeldTick));
 
         // Block history: 50k breaks and places
         double usPerEntry = compute((level, player) -> {

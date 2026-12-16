@@ -1,0 +1,31 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "got": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "chronofield:projectile_redirector"
+          }
+        ]
+      }
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "chronofield:projectile_redirector"
+    },
+    "title": {
+      "translate": "advancements.chronofield.redirector.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.redirector.description"
+    }
+  },
+  "requirements": [
+    [
+      "got"
+    ]
+  ]
+}

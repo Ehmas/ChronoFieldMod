@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " A ",
+    "AXA",
+    " A "
+  ],
+  "key": {
+    "A": "minecraft:arrow",
+    "X": "minecraft:clock"
+  },
+  "result": {
+    "id": "chronofield:rewind_arrow",
+    "count": 4
+  }
+}

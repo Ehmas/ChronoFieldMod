@@ -1,0 +1,59 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "minecraft:book",
+    "minecraft:amethyst_shard"
+  ],
+  "result": {
+    "id": "minecraft:written_book",
+    "components": {
+      "minecraft:written_book_content": {
+        "title": "ChronoField",
+        "author": "ChronoField",
+        "pages": [
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page1"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page2"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page3"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page4"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page5"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page6"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page7"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page8"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

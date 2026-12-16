@@ -50,6 +50,7 @@ public final class ChronoFieldManager {
     private final ChronoFieldSavedData savedData;
     private final ChunkFieldIndex spatialIndex = new ChunkFieldIndex();
     private final PhaseShiftPhysics phaseShiftPhysics = new PhaseShiftPhysics();
+    private final FrozenExplosions frozenExplosions = new FrozenExplosions();
 
     // Single-entity short local stasis applied by Phase Caliper: entity UUID -> remaining ticks
     private final Map<UUID, Integer> singleEntityStasis = new HashMap<>();
@@ -154,6 +155,7 @@ public final class ChronoFieldManager {
                 field.getCausalityRecorder().releaseRewoundEntities(level);
             }
             mgr.phaseShiftPhysics.clear();
+            mgr.frozenExplosions.clear();
             mgr.spatialIndex.clear();
         }
     }
@@ -182,6 +184,10 @@ public final class ChronoFieldManager {
 
     public ChunkFieldIndex getSpatialIndex() {
         return spatialIndex;
+    }
+
+    public FrozenExplosions getFrozenExplosions() {
+        return frozenExplosions;
     }
 
     public PhaseShiftPhysics getPhaseShiftPhysics() {
@@ -469,6 +475,19 @@ public final class ChronoFieldManager {
         }
     }
 
+    /** Lets an entity go before its local Stasis runs out. */
+    public void releaseLocalEntityStasis(UUID entityId) {
+        if (singleEntityStasis.remove(entityId) != null) endLocalStasis(entityId);
+    }
+
+    private void endLocalStasis(UUID entityId) {
+        Entity e = level.getEntity(entityId);
+        if (e != null) {
+            phaseShiftPhysics.updateBoundaryState(e, 1.0, false);
+            broadcastEntityStasis(e, 0);
+        }
+    }
+
     public boolean isEntityInLocalStasis(UUID entityId) {
         return singleEntityStasis.containsKey(entityId);
     }
@@ -675,12 +694,9 @@ public final class ChronoFieldManager {
                 Map.Entry<UUID, Integer> entry = it.next();
                 int next = entry.getValue() - 1;
                 if (next <= 0) {
-                    Entity e = level.getEntity(entry.getKey());
-                    if (e != null) {
-                        phaseShiftPhysics.updateBoundaryState(e, 1.0, false);
-                        broadcastEntityStasis(e, 0);
-                    }
+                    UUID id = entry.getKey();
                     it.remove();
+                    endLocalStasis(id);
                 } else {
                     entry.setValue(next);
                 }
@@ -799,6 +815,7 @@ public final class ChronoFieldManager {
             }
         }
 
+        frozenExplosions.tick(this, level);
         phaseShiftPhysics.tickCleanup();
 
         // Resync accumulator / telemetry / loop progress tightly (every 2 ticks) to prevent slow-mo drift

@@ -1047,11 +1047,12 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             check(player.startRiding(entity), "could not mount");
         });
         context.waitTicks(10);
-        double startZ = compute((level, player) -> horse.get().getZ());
+        Vec3 start = compute((level, player) -> horse.get().position());
         context.getInput().holdKeyFor(options -> options.keyUp, 30);
         context.waitTicks(5);
         server((level, player) -> {
-            double moved = horse.get().getZ() - startZ;
+            // Distance, not direction: the client may still face the way the last scenario left it
+            double moved = horse.get().position().subtract(start).horizontalDistance();
             check(moved > 2.0, "the exempt rider's horse moved " + moved + " blocks in Stasis");
             player.stopRiding();
             horse.get().discard();
