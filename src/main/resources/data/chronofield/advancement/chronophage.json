@@ -1,0 +1,33 @@
+{
+  "parent": "chronofield:anchor",
+  "criteria": {
+    "killed": {
+      "trigger": "minecraft:player_killed_entity",
+      "conditions": {
+        "entity": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "chronofield:chronophage"
+          }
+        }
+      }
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:amethyst_shard"
+    },
+    "title": {
+      "translate": "advancements.chronofield.chronophage.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.chronophage.description"
+    }
+  },
+  "requirements": [
+    [
+      "killed"
+    ]
+  ]
+}

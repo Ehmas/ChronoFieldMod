@@ -10,6 +10,7 @@ import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.feature.ChronophageSpawner;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
@@ -57,6 +58,7 @@ public class ChronoFieldMod implements ModInitializer {
         // Per-world start & end server tick hooks for accumulators, causality snapshots, Rewind & Loop playback
         ServerTickEvents.START_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onStartServerTick());
         ServerTickEvents.END_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onEndServerTick());
+        ServerTickEvents.END_LEVEL_TICK.register(ChronophageSpawner::tick);
 
         // Chunk load/unload safety: auto-pause fields spanning unloaded chunks
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) ->

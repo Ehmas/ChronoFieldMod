@@ -1,5 +1,6 @@
 package com.chronofield.feature;
 
+import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
@@ -93,6 +94,7 @@ public final class ParadoxEchoes {
             // The echo is the same hit again: the time the first one granted the victim must not stop it
             victim.setInvulnerableTime(0);
             victim.hurtServer(level, echo.source(), echo.amount());
+            ModAdvancements.award(attacker, ModAdvancements.PARADOX);
             if (echo.smash()) smash(level, attacker, victim, echo.heavySmash());
             if (echo.lightning()) {
                 LightningBolt bolt = EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
@@ -100,6 +102,7 @@ public final class ParadoxEchoes {
                     bolt.snapTo(Vec3.atBottomCenterOf(victim.blockPosition()));
                     bolt.setCause(attacker);
                     level.addFreshEntity(bolt);
+                    ModAdvancements.award(attacker, ModAdvancements.PARADOX_LIGHTNING);
                     level.playSound(null, victim.getX(), victim.getY(), victim.getZ(),
                             SoundEvents.TRIDENT_THUNDER, SoundSource.WEATHER, 5.0f, 1.0f);
                 }

@@ -1,0 +1,35 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "found": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "structures": "chronofield:time_rift"
+            }
+          }
+        }
+      }
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:crying_obsidian"
+    },
+    "title": {
+      "translate": "advancements.chronofield.time_rift.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.time_rift.description"
+    }
+  },
+  "requirements": [
+    [
+      "found"
+    ]
+  ]
+}

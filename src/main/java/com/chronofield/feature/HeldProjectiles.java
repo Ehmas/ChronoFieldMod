@@ -4,6 +4,7 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.item.PhaseCaliperItem;
 import com.chronofield.mixin.ProjectileAccessor;
+import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.MinecraftServer;
@@ -133,6 +134,8 @@ public final class HeldProjectiles {
         }
         ids.clear();
         if (released > 0) {
+            if (kind == Kind.CAUGHT) ModAdvancements.award(player, ModAdvancements.GUARD_THROW);
+            else if (released >= 5) ModAdvancements.award(player, ModAdvancements.DELAY_VOLLEY);
             level.playSound(null, player.getX(), player.getEyeY(), player.getZ(),
                     SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.7f, 1.3f);
         }

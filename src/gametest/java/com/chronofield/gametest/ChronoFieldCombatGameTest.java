@@ -3,10 +3,16 @@ package com.chronofield.gametest;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.core.TimeMode;
+import com.chronofield.entity.ChronophageEntity;
+import com.chronofield.feature.ChronophageSpawner;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.RewindMarks;
+import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -16,7 +22,10 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,16 +36,21 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.animal.golem.IronGolem;
+import net.minecraft.world.entity.monster.zombie.Husk;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.WrittenBookContent;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -101,6 +115,13 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             scenario("redirector is solid to players and open to arrows", this::redirectorCollision);
 
             scenario("rewind arrow puts a cow back where and how it was", this::rewindArrow);
+
+            scenario("a chronophage comes to survival players only", this::chronophageSurvivalOnly);
+            scenario("a chronophage eats the anchor's flux", this::chronophageEatsFlux);
+
+            scenario("the time rift places with its chest, husk and frozen arrows", this::timeRift);
+
+            scenario("advancements load, and the guide book crafts with its pages", this::advancementsAndGuide);
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldCombatGameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -571,6 +592,7 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
         server((level, player) -> {
             cow.set(cow(level, home));
             Arrow a = new Arrow(level, home.x, home.y + 0.8, home.z - 3.0, new ItemStack(ModRegistry.REWIND_ARROW_ITEM), null);
+            a.setOwner(player);
             a.setDeltaMovement(0, 0, 1.5);
             level.addFreshEntity(a);
         });
@@ -589,5 +611,167 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             check(victim.getHealth() == victim.getMaxHealth(), "the cow's health is " + victim.getHealth());
             check(!RewindMarks.isMarked(victim.getUUID()), "the mark stayed");
         });
+    }
+
+    // ---- Chronophage ----
+
+    /** An anchor running on flux, with a full capacitor under it; returns the anchor's field. */
+    private static ChronoField fluxAnchor(ServerLevel level, ServerPlayer player, BlockPos anchorPos) {
+        level.setBlock(anchorPos.below(), ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+        TemporalCapacitorBlockEntity capacitor = (TemporalCapacitorBlockEntity) level.getBlockEntity(anchorPos.below());
+        capacitor.addFlux(capacitor.getMaxFlux());
+        level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+        ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+        anchor.initializeField(level, player);
+        ChronoField field = anchor.getOrCreateField(level);
+        field.setCreativeMode(false);
+        field.setMode(TimeMode.DILATION);
+        field.setConfiguredTimeScale(2.0);
+        return field;
+    }
+
+    private void chronophageSurvivalOnly() {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(0, 0, 6);
+        server((level, player) -> fluxAnchor(level, player, anchorPos));
+        context.waitTicks(4);
+        server((level, player) -> {
+            ChronoField field = anchorField(level, anchorPos);
+            check(field != null && field.isOperational(), "precondition: the anchor does not run");
+            player.setGameMode(GameType.CREATIVE);
+            check(ChronophageSpawner.trySpawnFor(level, field) == null, "a chronophage came to a creative player");
+            player.setGameMode(GameType.SURVIVAL);
+            field.setCreativeMode(true);
+            check(ChronophageSpawner.trySpawnFor(level, field) == null, "a chronophage came to a creative-mode field");
+            field.setCreativeMode(false);
+            ChronophageEntity mob = null;
+            for (int i = 0; i < 5 && mob == null; i++) mob = ChronophageSpawner.trySpawnFor(level, field);
+            check(mob != null, "no chronophage came to a survival player");
+            check(anchorPos.equals(mob.getAnchor()), "the chronophage does not know its anchor");
+            check(mob.distanceToSqr(player) >= 16.0, "the chronophage came too close to the player");
+            check(mob.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES), "fields can hold the chronophage");
+            check(field.getRewindsSinceChronophage() == 0, "the rewind count was not reset");
+            field.startRewind(20, 1.0);
+            check(field.getRewindsSinceChronophage() == 1, "a rewind was not counted");
+            check(ChronophageSpawner.chance(1) > ChronophageSpawner.chance(0), "rewinds do not raise the chance");
+            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+        });
+    }
+
+    private void chronophageEatsFlux() {
+        BlockPos c = arena();
+        BlockPos anchorPos = c.offset(0, 0, 6);
+        server((level, player) -> fluxAnchor(level, player, anchorPos));
+        context.waitTicks(4);
+        double[] spent = new double[2];
+        spent[0] = compute((level, player) -> flux(level, anchorPos));
+        context.waitTicks(40);
+        server((level, player) -> {
+            spent[0] -= flux(level, anchorPos);
+            ChronophageEntity mob = ChronophageSpawner.trySpawnFor(level, anchorField(level, anchorPos));
+            check(mob != null, "precondition: no chronophage came");
+            // A creative player is no target, so it stays at its meal
+            player.setGameMode(GameType.CREATIVE);
+            mob.snapTo(anchorPos.getX() + 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
+            spent[1] = flux(level, anchorPos);
+        });
+        context.waitTicks(40);
+        server((level, player) -> {
+            double eaten = spent[1] - flux(level, anchorPos) - spent[0];
+            check(eaten >= ChronophageEntity.FLUX_PER_SECOND, "the chronophage ate " + eaten + " flux in two seconds");
+            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+        });
+    }
+
+    private static ChronoField anchorField(ServerLevel level, BlockPos anchorPos) {
+        return ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+    }
+
+    private static double flux(ServerLevel level, BlockPos anchorPos) {
+        return ((TemporalCapacitorBlockEntity) level.getBlockEntity(anchorPos.below())).getStoredFlux();
+    }
+
+    // ---- Time Rift ----
+
+    private void timeRift() {
+        BlockPos c = arena();
+        java.util.Map<Arrow, Vec3> frozenAt = new java.util.HashMap<>();
+        // A jigsaw start sits at its chunk's corner, turned at random: look around the whole chunk
+        server((level, player) -> level.getServer().getCommands().performPrefixedCommand(
+                level.getServer().createCommandSourceStack().withSuppressedOutput(),
+                "place structure chronofield:time_rift " + c.getX() + " " + c.getY() + " " + c.getZ()));
+        context.waitTicks(5);
+        server((level, player) -> {
+            RandomizableContainerBlockEntity chest = null;
+            for (BlockPos p : BlockPos.betweenClosed(c.offset(-24, -3, -24), c.offset(24, 8, 24))) {
+                if (level.getBlockEntity(p) instanceof RandomizableContainerBlockEntity found) {
+                    chest = found;
+                    break;
+                }
+            }
+            check(level.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET).containsKey(
+                    net.minecraft.resources.Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "time_rift")), "the rift never generates: no structure set");
+            check(chest != null, "no chest in the rift");
+            check(chest.getLootTable() != null && chest.getLootTable().identifier().getPath().equals("chests/time_rift"),
+                    "the chest has no rift loot: " + chest.getLootTable());
+            chest.unpackLootTable(player);
+            boolean book = false;
+            for (int i = 0; i < chest.getContainerSize(); i++) book |= chest.getItem(i).is(Items.ENCHANTED_BOOK);
+            check(book, "the rift chest has no enchanted book");
+
+            AABB area = new AABB(c).inflate(24.0);
+            List<Husk> husks = level.getEntitiesOfClass(Husk.class, area);
+            check(husks.size() == 1 && husks.get(0).isNoAi(), "the frozen husk is missing: " + husks);
+            List<Arrow> arrows = level.getEntitiesOfClass(Arrow.class, area);
+            check(arrows.size() == 3 && arrows.stream().allMatch(Entity::isNoGravity), "the frozen arrows are missing: " + arrows);
+            arrows.forEach(a -> frozenAt.put(a, a.position()));
+        });
+        context.waitTicks(20);
+        server((level, player) -> frozenAt.forEach((a, at) ->
+                check(a.isAlive() && a.position().distanceTo(at) < 1.0E-3, "a frozen arrow moved: " + at + " -> " + a.position())));
+    }
+
+    // ---- Advancements and guide ----
+
+    private static final List<String> ADVANCEMENTS = List.of("root", "anchor", "frozen_explosion", "chronophage", "time_rift",
+            "guard_throw", "delay_volley", "paradox", "paradox_lightning", "redirector", "rewind_arrow");
+
+    private void advancementsAndGuide() {
+        server((level, player) -> {
+            var server = level.getServer();
+            for (String name : ADVANCEMENTS) {
+                check(server.getAdvancements().get(Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, name)) != null,
+                        "advancement " + name + " did not load");
+            }
+            // The scenarios above earned these, when they all ran
+            if (testFilter.isEmpty()) {
+                for (String name : List.of(ModAdvancements.FROZEN_EXPLOSION, ModAdvancements.GUARD_THROW, ModAdvancements.PARADOX,
+                        ModAdvancements.PARADOX_LIGHTNING, ModAdvancements.REWIND_ARROW)) {
+                    check(done(player, name), "the player did not earn " + name);
+                }
+            }
+            player.getAdvancements().revoke(server.getAdvancements().get(
+                    Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, ModAdvancements.DELAY_VOLLEY)), "done");
+            ModAdvancements.award(player, ModAdvancements.DELAY_VOLLEY);
+            check(done(player, ModAdvancements.DELAY_VOLLEY), "awarding from code did nothing");
+
+            var recipe = server.getRecipeManager().byKey(ResourceKey.create(Registries.RECIPE,
+                    Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "guide_book")));
+            check(recipe.isPresent(), "the guide book recipe did not load");
+            ItemStack book = ((CraftingRecipe) recipe.get().value()).assemble(CraftingInput.of(2, 1,
+                    List.of(new ItemStack(Items.BOOK), new ItemStack(Items.AMETHYST_SHARD))));
+            WrittenBookContent content = book.get(DataComponents.WRITTEN_BOOK_CONTENT);
+            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 8,
+                    "the guide book is wrong: " + book + " " + content);
+            for (var page : content.pages()) {
+                String key = ((TranslatableContents) page.raw().getContents()).getKey();
+                check(net.minecraft.locale.Language.getInstance().has(key), "no text for " + key);
+            }
+        });
+    }
+
+    private static boolean done(ServerPlayer player, String name) {
+        var holder = player.level().getServer().getAdvancements().get(Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, name));
+        return holder != null && player.getAdvancements().getOrStartProgress(holder).isDone();
     }
 }

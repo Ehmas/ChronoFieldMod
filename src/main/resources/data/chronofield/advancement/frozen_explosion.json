@@ -1,0 +1,25 @@
+{
+  "parent": "chronofield:anchor",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:tnt"
+    },
+    "title": {
+      "translate": "advancements.chronofield.frozen_explosion.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.frozen_explosion.description"
+    },
+    "frame": "goal"
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

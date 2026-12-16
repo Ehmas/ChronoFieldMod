@@ -1,5 +1,6 @@
 package com.chronofield.core;
 
+import com.chronofield.registry.ModAdvancements;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ExplosionParticleInfo;
@@ -83,6 +84,7 @@ public final class FrozenExplosions {
         ChronoField field = frozenFieldAt(manager, c.x, c.y, c.z, null);
         if (field != null && manager.getFrozenExplosions().hold(field, call, null)) {
             level.sendParticles(ParticleTypes.EXPLOSION, c.x, c.y, c.z, 1, 0.0, 0.0, 0.0, 0.0);
+            ModAdvancements.awardNear(level, c, ModAdvancements.FROZEN_EXPLOSION);
             return true;
         }
         nextContext = new Context(call, null);
@@ -122,6 +124,7 @@ public final class FrozenExplosions {
         for (ChronoField field : context.frozenBy) {
             frozen.hold(field, context.call, field);
         }
+        ModAdvancements.awardNear(level, context.call.center(), ModAdvancements.FROZEN_EXPLOSION);
     }
 
     private static boolean excluded(ChronoFieldManager manager, Context context, double x, double y, double z,

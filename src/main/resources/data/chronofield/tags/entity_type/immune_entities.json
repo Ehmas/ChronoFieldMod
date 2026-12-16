@@ -3,6 +3,7 @@
   "values": [
     "minecraft:ender_dragon",
     "minecraft:wither",
-    "chronofield:echo_phantom"
+    "chronofield:echo_phantom",
+    "chronofield:chronophage"
   ]
 }

@@ -1,0 +1,31 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "got": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "chronofield:chrono_anchor"
+          }
+        ]
+      }
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "chronofield:chrono_anchor"
+    },
+    "title": {
+      "translate": "advancements.chronofield.anchor.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.anchor.description"
+    }
+  },
+  "requirements": [
+    [
+      "got"
+    ]
+  ]
+}

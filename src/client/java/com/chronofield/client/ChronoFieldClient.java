@@ -1,6 +1,7 @@
 package com.chronofield.client;
 
 import com.chronofield.ChronoFieldMod;
+import com.chronofield.client.render.ChronophageRenderer;
 import com.chronofield.client.render.EchoPhantomRenderer;
 import com.chronofield.client.render.PhaseCaliperHud;
 import com.chronofield.client.screen.ChronoAnchorScreen;
@@ -37,6 +38,7 @@ public class ChronoFieldClient implements ClientModInitializer {
         // 1. Register EchoPhantomEntity & ChronoOrbEntity renderers
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.ECHO_PHANTOM_ENTITY, EchoPhantomRenderer::new);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.CHRONO_ORB_ENTITY, ThrownItemRenderer::new);
+        EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.CHRONOPHAGE_ENTITY, ChronophageRenderer::new);
 
         // 2. Register HUD overlay & Phase Caliper telemetry HUD
         HudElementRegistry.attachElementAfter(

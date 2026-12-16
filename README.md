@@ -24,10 +24,12 @@
 8. [Zaman Küresi (Chrono Orb) ve Hayatta Kalma Enerjisi](#zaman-küresi-chrono-orb-ve-hayatta-kalma-enerjisi)
 9. [Zaman Aletleri: Kum Saati, Yaşlandırma Asası, Kronoklu Ok, Zaman Merceği](#zaman-aletleri)
 10. [Zaman Blokları: Onarım Mührü, Kronokayıtçı, Zamansal Sensör](#zaman-blokları)
-11. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
-12. [Yapılandırma (`config/chronofield.json`)](#yapılandırma-configchronofieldjson)
-13. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
-14. [Özgür Kullanım](#özgür-kullanım)
+11. [Zaman Büyüleri ve Mermi Aletleri](#zaman-büyüleri-ve-mermi-aletleri)
+12. [Survival: Kronofaj, Zaman Yarığı, Başarımlar ve Rehber](#survival-kronofaj-zaman-yarığı-başarımlar-ve-rehber)
+13. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
+14. [Yapılandırma (`config/chronofield.json`)](#yapılandırma-configchronofieldjson)
+15. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
+16. [Özgür Kullanım](#özgür-kullanım)
 
 ---
 
@@ -38,6 +40,7 @@
   - **Stasis (`0.0x`):** Alan içindeki her şeyi olduğu yerde tamamen dondurur; oklar, eşyalar, TNT ve düşen bloklar havada asılı kalır, Stasis kapandığında eski momentumlarıyla devam eder.
   - **Causal Rewind (`-0.5x – -2.0x`):** Çapa konulduktan sonra gerçekleşen blok değişikliklerini, patlama kraterlerini, ölen mobları ve mermi yörüngelerini zaman içinde geri sarar. Çıkış noktasına dönen oklar/mermiler temizce yok olur; anti-dupe defteri (Causality Ledger) sayesinde eşya çoğaltma engellenir.
   - **Chrono-Echo Loop (`1 – 4` Hayalet):** Belirlenen süre boyunca yaptığın hareketleri ve etkileşimleri kaydeder; kayıt tekrar oynatılırken üstüne yeni kayıt (`+Rec`) alarak aynı anda 4'e kadar farklı renkli hayalet katmanı oluşturabilirsin.
+- **Donan Patlamalar:** Stasis içinde başlayan patlama bütünüyle bekler. Alanın kenarındaki patlama dışarıda olur, alanın içine düşen payı (bloklar ve canlılar) zaman orada yeniden akınca patlar. Alan başına en fazla 64 patlama bekletilir; bekleyenler bellekte tutulur, sunucu kapanırsa unutulur.
 - **Patlamada Otomatik Geri Sarma (`Auto-Boom`):** Opsiyonel olarak açıldığında, alan içinde TNT/Creeper patlaması olursa ~2 saniye sonra alanı otomatik geri sararak yapıyı onarır.
 - **Kinetik Depolama (Yalnızca Mermiler):** Stasis'te donmuş oklara ve mermilere sol tıkla vurarak kinetik enerji biriktir (en fazla 5 şarj); Stasis kapandığında yüksek hız ve kritik hasarla fırlarlar. Moblara uygulanmaz.
 - **Tekil & Toplu Mermi Yönlendirme:** Faz Kumpası ile donmuş tek bir oku veya 12 blok içindeki tüm donmuş mermileri aynı anda nişan aldığın hedefe çevir.
@@ -299,6 +302,46 @@ Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanl
 | Stasis | 15 |
 
 **Sağ Tık:** anlık okumayı gösterir. Tarif: üstte 3 Cam, ortada Kuvars – Ametist Parçası – Kuvars, altta 3 Düz Taş Basamak.
+
+---
+
+## Zaman Büyüleri ve Mermi Aletleri
+
+### Zaman Kalkanı (`Chrono Guard`) — kalkan büyüsü
+Kalkanı kaldırıp bir mermiyi engellediğinde mermi düşmez: önünde asılı kalır ve sen döndükçe baktığın yöne döner. Kalkanı indirip **yeniden kaldırınca** tuttuğun bütün mermiler baktığın noktaya fırlar; artık senin mermindir. Fırlatmazsan 30 saniye sonra oldukları yere düşerler. En fazla 32 mermi tutulur. Büyü masasında ve köylülerde çıkar.
+
+### Gecikme (`Delay`) — yay ve arbalet büyüsü
+Attığın oklar havada durup emrini bekler. Silah elindeyken **R** (`Bekleyen Okları Bırak`, tuş ayarlarından değiştirilebilir) tuşuna basınca hepsi birden fırlar; basmazsan 30 saniye sonra kendileri gider. En fazla 32 ok bekler; fazlası en eskisini yollar.
+
+### Paradoks (`Paradox`) — nadir silah büyüsü
+Vuruşundan bir saniye sonra aynı vuruş aynı hasarla bir kez daha iner. Topuzla ezme yaptıysan yer ikinci kez sarsılır ve çevredekiler yine savrulur; Kanal Açma (Channeling) yabasıyla yıldırım çağırdıysan ikinci bir yıldırım düşer. Her yankı silahtan 1 dayanıklılık alır, bir canlıya aynı anda tek yankı gelir. Büyü masasında çıkmaz: Zaman Yarığı sandıklarında ve hazine sandıklarında bulunur.
+
+### Mermi Saptırıcı (`Projectile Redirector`)
+Sana ve canlılara karşı katı bir blok, mermilere karşı açıktır. İçine giren ok, ateş topu veya yaba bir an durur, sonra geldiği hızla bloğun **ön yüzünden** çıkar. Koyarken baktığın yöne bakar; zincirleyerek mermiye yol çizebilirsin.
+
+| Sol | Orta | Sağ |
+|---|---|---|
+| Copper Ingot | Amethyst Shard | Copper Ingot |
+| Amethyst Shard | Dispenser | Amethyst Shard |
+| Copper Ingot | Amethyst Shard | Copper Ingot |
+
+### Geri Sarma Oku (`Rewind Arrow`)
+Vurduğu canlıyı (oyuncular ve boss'lar hariç) 5 saniye sonra vurulduğu ana döndürür: aynı yere, aynı bakışa ve o anki canına. Sürekli kayıt tutmaz; yalnızca isabet anının fotoğrafını alır.
+
+Tarif: ortada Saat, dört yanında Ok → 4 Geri Sarma Oku.
+
+---
+
+## Survival: Kronofaj, Zaman Yarığı, Başarımlar ve Rehber
+
+### Kronofaj (`Chronophage`)
+Bükülen zamanın çektiği küçük bir canavar. Yalnızca **Survival'da çalışan, flux ile beslenen** Zaman Çapası alanlarına ve yakınında Survival/Adventure oyuncusu varken gelir; Creative oyunculara ve Creative alanlara hiç gelmez. Çapaya sürünür, yanındaki kapasitörlerin flux'ını saniyede 40 birim yer ve yoluna çıkan oyuncuyu ısırır. Zaman alanları onu tutamaz. Her geri sarma bir sonrakinin gelme ihtimalini artırır (30 saniyede bir yaklaşık %3'ten %63'e kadar); alan başına aynı anda en fazla 3 tane olur. Öldürünce Ametist Parçası, bazen de Saat düşer.
+
+### Zaman Yarığı (`Time Rift`)
+Zamanın bir patlamanın ortasında donduğu küçük bir harabe: havada asılı enkaz, adımının ortasında donmuş bir husk ve ona giderken durmuş oklar. Ovalarda, ormanlarda, taygalarda, savanlarda ve çöllerde doğar. Sandığında Paradoks, Gecikme veya Zaman Kalkanı kitabı, zaman okları ve ametist vardır. `/place structure chronofield:time_rift` ile de koyulabilir.
+
+### Başarımlar ve Rehber Kitap
+`ChronoField` başarım sekmesi ilk Ametist Parçası ile açılır: Zaman Bekçisi, Nefesler Tutuldu, Göndericiye İade, Bekle..., Déjà Vu, Yıldırım İki Kez Düşer, O Kadar Hızlı Değil, Sapma, Haşere Kontrolü ve Zamanın Durduğu Yer. İlk başarım **Rehber Kitap** tarifini açar: bir Kitap ile bir Ametist Parçasını birleştir. Kitap oyunun diline göre Türkçe veya İngilizce okunur.
 
 ---
 

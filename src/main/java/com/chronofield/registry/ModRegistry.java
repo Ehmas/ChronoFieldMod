@@ -17,6 +17,7 @@ import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.entity.ChronoOrbEntity;
+import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.item.PhaseCaliperItem;
@@ -25,6 +26,7 @@ import com.chronofield.item.RewindArrowItem;
 import com.chronofield.loop.EchoPhantomEntity;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
+import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -71,6 +73,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> DEATH_INSURANCE_ITEM_KEY = itemKey("death_insurance");
     public static final ResourceKey<EntityType<?>> ECHO_PHANTOM_ENTITY_KEY = entityKey("echo_phantom");
     public static final ResourceKey<EntityType<?>> CHRONO_ORB_ENTITY_KEY = entityKey("chrono_orb");
+    public static final ResourceKey<EntityType<?>> CHRONOPHAGE_ENTITY_KEY = entityKey("chronophage");
 
     public static Block CHRONO_ANCHOR_BLOCK;
     public static Item CHRONO_ANCHOR_ITEM;
@@ -106,6 +109,7 @@ public final class ModRegistry {
 
     public static EntityType<EchoPhantomEntity> ECHO_PHANTOM_ENTITY;
     public static EntityType<ChronoOrbEntity> CHRONO_ORB_ENTITY;
+    public static EntityType<ChronophageEntity> CHRONOPHAGE_ENTITY;
 
     public static CreativeModeTab CHRONOFIELD_TAB;
 
@@ -301,6 +305,16 @@ public final class ModRegistry {
                         .updateInterval(10)
                         .build(CHRONO_ORB_ENTITY_KEY)
         );
+
+        CHRONOPHAGE_ENTITY = Registry.register(
+                BuiltInRegistries.ENTITY_TYPE,
+                CHRONOPHAGE_ENTITY_KEY,
+                EntityType.Builder.<ChronophageEntity>of(ChronophageEntity::new, MobCategory.MONSTER)
+                        .sized(0.65f, 0.5f)
+                        .clientTrackingRange(8)
+                        .build(CHRONOPHAGE_ENTITY_KEY)
+        );
+        FabricDefaultAttributeRegistry.register(CHRONOPHAGE_ENTITY, ChronophageEntity.createAttributes());
 
         // 5. Creative Tab
         CHRONOFIELD_TAB = Registry.register(

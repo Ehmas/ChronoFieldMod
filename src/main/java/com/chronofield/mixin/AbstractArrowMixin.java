@@ -7,9 +7,11 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.item.ChronoArrowItem;
 import com.chronofield.loop.WorkerExecutor;
+import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -62,6 +64,7 @@ public abstract class AbstractArrowMixin {
                 && !living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
             RewindMarks.mark(level, living, chronofield$beforeHit);
             chronofield$beforeHit = null;
+            if (self.getOwner() instanceof ServerPlayer shooter) ModAdvancements.award(shooter, ModAdvancements.REWIND_ARROW);
             return;
         }
         if (!chronofield$isChronoArrow()) return;
