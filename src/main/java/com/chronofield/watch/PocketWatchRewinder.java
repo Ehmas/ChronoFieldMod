@@ -14,6 +14,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -89,6 +90,7 @@ public final class PocketWatchRewinder {
             ResourceKey<Level> dimension = player.level().dimension();
             if (history.dimension != dimension || history.player != player) {
                 history.reset();
+                ParadoxTwins.forgetActsFrom(player.getUUID(), 0);
                 history.dimension = dimension;
                 history.player = player;
             }
@@ -145,6 +147,36 @@ public final class PocketWatchRewinder {
         return history != null && (history.rewindLength > 0 || history.graceTicks > 0);
     }
 
+    /** A player's newest recorded ticks, oldest first; sample {@code i} has sequence number {@code start + i}. */
+    record Recent(long start, double[] x, double[] y, double[] z, float[] yRot, float[] xRot) {
+        int length() {
+            return x.length;
+        }
+    }
+
+    /** The player's newest {@code ticks} samples, or null with less history or while it is being played back. */
+    @Nullable
+    static Recent recent(ServerPlayer player, int ticks) {
+        History history = HISTORIES.get(player.getUUID());
+        if (history == null || history.rewindLength > 0 || history.player != player
+                || history.dimension != player.level().dimension()
+                || history.timeline.rewindTicks(ticks, ticks) < ticks) {
+            return null;
+        }
+        PlayerTimeline timeline = history.timeline;
+        long start = timeline.totalRecorded() - ticks;
+        Recent recent = new Recent(start, new double[ticks], new double[ticks], new double[ticks], new float[ticks], new float[ticks]);
+        for (int i = 0; i < ticks; i++) {
+            int slot = timeline.slot(start + i);
+            recent.x[i] = timeline.x(slot);
+            recent.y[i] = timeline.y(slot);
+            recent.z[i] = timeline.z(slot);
+            recent.yRot[i] = timeline.yRot(slot);
+            recent.xRot[i] = timeline.xRot(slot);
+        }
+        return recent;
+    }
+
     public static void forget(UUID playerId) {
         HISTORIES.remove(playerId);
     }
@@ -176,6 +208,7 @@ public final class PocketWatchRewinder {
         ResourceKey<Level> dim = level.dimension();
         if (history.dimension != dim || history.player != player) {
             history.reset();
+            ParadoxTwins.forgetActsFrom(player.getUUID(), 0);
             history.dimension = dim;
             history.player = player;
         }
@@ -297,6 +330,7 @@ public final class PocketWatchRewinder {
             sound(player.level(), target);
             // The rewound samples never happened; what came before them is still good history
             timeline.truncate(history.rewound);
+            ParadoxTwins.forgetActsFrom(player.getUUID(), timeline.totalRecorded());
             if (history.savingFromDeath) history.graceTicks = GRACE_TICKS;
             history.drops.clear();
             history.savingFromDeath = false;

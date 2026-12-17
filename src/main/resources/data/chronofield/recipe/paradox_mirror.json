@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " G ",
+    "APA",
+    " G "
+  ],
+  "key": {
+    "G": "minecraft:glass",
+    "A": "minecraft:amethyst_shard",
+    "P": "chronofield:pocket_watch"
+  },
+  "result": {
+    "id": "chronofield:paradox_mirror",
+    "count": 1
+  }
+}

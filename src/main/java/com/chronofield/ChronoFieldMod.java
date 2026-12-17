@@ -15,8 +15,10 @@ import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.RewindMarks;
+import com.chronofield.feature.TimeDebts;
 import com.chronofield.watch.BlockActionCapture;
 import com.chronofield.watch.BlockHistoryLog;
+import com.chronofield.watch.ParadoxTwins;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -73,8 +75,12 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(HeldProjectiles::tick);
         ServerTickEvents.END_SERVER_TICK.register(ParadoxEchoes::tick);
         ServerTickEvents.END_SERVER_TICK.register(RewindMarks::tick);
-        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) ->
-                ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked));
+        ServerTickEvents.END_SERVER_TICK.register(TimeDebts::tick);
+        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
+            ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked);
+            ParadoxTwins.onDamaged(entity, source, baseDamage, blocked);
+        });
+        ServerTickEvents.END_SERVER_TICK.register(ParadoxTwins::tick);
         // Raising a Chrono Guard shield throws what it caught
         UseItemCallback.EVENT.register((player, world, hand) -> {
             if (player instanceof ServerPlayer sp
@@ -106,14 +112,18 @@ public class ChronoFieldMod implements ModInitializer {
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
             HeldProjectiles.forget(playerId);
+            ParadoxTwins.forget(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
 
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             BlockActionCapture.onEntityAdded(entity, level);
             // Freshly shot, not loaded with a chunk: a new arrow starts right at the shooter's eyes
+            // (a Paradox twin's arrow has the player as owner, but the player did not shoot it)
             if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player
-                    && arrow.tickCount == 0 && arrow.position().distanceToSqr(player.getEyePosition()) <= 9.0) {
+                    && arrow.tickCount == 0 && arrow.position().distanceToSqr(player.getEyePosition()) <= 9.0
+                    && !arrow.entityTags().contains(ParadoxTwins.TWIN_ARROW_TAG)) {
+                ParadoxTwins.onArrowShot(player, arrow);
                 TemporalTickScheduler.onPlayerShootArrow(level, player, arrow);
                 HeldProjectiles.onArrowShot(level, player, arrow);
             }
@@ -125,6 +135,9 @@ public class ChronoFieldMod implements ModInitializer {
         // Death Insurance held in a hand turns a fatal blow into a 10 second rewind
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer player && DeathInsuranceItem.trySave(player, source)));
+        // Time Debt keeps the hits on a creature held in Stasis until its time runs again. It goes before
+        // the Ghost Workers, so that a kept hit is not recorded as one that landed.
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register(TimeDebts::allowDamage);
         // Ghost Workers record melee hits on creatures
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
             if (amount > 0 && WorkerExecutor.isFairGame(victim)
@@ -188,6 +201,8 @@ public class ChronoFieldMod implements ModInitializer {
             HeldProjectiles.clearAll();
             ParadoxEchoes.clearAll();
             RewindMarks.clearAll();
+            TimeDebts.clearAll();
+            ParadoxTwins.clearAll();
             ModNetworking.clearRateLimits();
         });
 

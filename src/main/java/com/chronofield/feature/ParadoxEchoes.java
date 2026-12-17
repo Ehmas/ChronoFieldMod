@@ -53,7 +53,7 @@ public final class ParadoxEchoes {
 
     /** Called after a creature took damage. */
     public static void onDamaged(LivingEntity victim, DamageSource source, float damage, boolean blocked) {
-        if (echoing || blocked || damage <= 0.0f || !(victim.level() instanceof ServerLevel level)) return;
+        if (echoing || TimeDebts.isLanding() || blocked || damage <= 0.0f || !(victim.level() instanceof ServerLevel level)) return;
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return;
         ItemStack weapon = source.getWeaponItem();
         if (!ModEnchantments.has(weapon, ModEnchantments.PARADOX)) return;
@@ -139,6 +139,11 @@ public final class ParadoxEchoes {
                 player.connection.send(new ClientboundSetEntityMotionPacket(player));
             }
         }
+    }
+
+    /** Whether an echo is landing right now. */
+    public static boolean isEchoing() {
+        return echoing;
     }
 
     public static void clearAll() {

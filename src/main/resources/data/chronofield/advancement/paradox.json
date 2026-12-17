@@ -1,5 +1,5 @@
 {
-  "parent": "chronofield:time_rift",
+  "parent": "chronofield:root",
   "criteria": {
     "done": {
       "trigger": "minecraft:impossible"

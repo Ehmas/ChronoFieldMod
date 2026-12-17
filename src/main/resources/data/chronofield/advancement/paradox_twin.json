@@ -1,0 +1,24 @@
+{
+  "parent": "chronofield:root",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "chronofield:paradox_mirror"
+    },
+    "title": {
+      "translate": "advancements.chronofield.paradox_twin.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.paradox_twin.description"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

@@ -17,6 +17,8 @@ public final class ModEnchantments {
     public static final ResourceKey<Enchantment> DELAY = key("delay");
     /** Melee weapons and tridents: a hit lands a second time a second later. */
     public static final ResourceKey<Enchantment> PARADOX = key("paradox");
+    /** Melee weapons: hits on a creature held in Stasis are kept and land together when its time runs again. */
+    public static final ResourceKey<Enchantment> TIME_DEBT = key("time_debt");
 
     private ModEnchantments() {}
 

@@ -1,6 +1,7 @@
 {
   "values": [
     "chronofield:chrono_guard",
-    "chronofield:delay"
+    "chronofield:delay",
+    "chronofield:time_debt"
   ]
 }

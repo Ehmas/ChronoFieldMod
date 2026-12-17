@@ -36,7 +36,6 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.animal.golem.IronGolem;
-import net.minecraft.world.entity.monster.zombie.Husk;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.Item;
@@ -50,7 +49,6 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -118,8 +116,6 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
 
             scenario("a chronophage comes to survival players only", this::chronophageSurvivalOnly);
             scenario("a chronophage eats the anchor's flux", this::chronophageEatsFlux);
-
-            scenario("the time rift places with its chest, husk and frozen arrows", this::timeRift);
 
             scenario("advancements load, and the guide book crafts with its pages", this::advancementsAndGuide);
         }
@@ -691,50 +687,11 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
         return ((TemporalCapacitorBlockEntity) level.getBlockEntity(anchorPos.below())).getStoredFlux();
     }
 
-    // ---- Time Rift ----
-
-    private void timeRift() {
-        BlockPos c = arena();
-        java.util.Map<Arrow, Vec3> frozenAt = new java.util.HashMap<>();
-        // A jigsaw start sits at its chunk's corner, turned at random: look around the whole chunk
-        server((level, player) -> level.getServer().getCommands().performPrefixedCommand(
-                level.getServer().createCommandSourceStack().withSuppressedOutput(),
-                "place structure chronofield:time_rift " + c.getX() + " " + c.getY() + " " + c.getZ()));
-        context.waitTicks(5);
-        server((level, player) -> {
-            RandomizableContainerBlockEntity chest = null;
-            for (BlockPos p : BlockPos.betweenClosed(c.offset(-24, -3, -24), c.offset(24, 8, 24))) {
-                if (level.getBlockEntity(p) instanceof RandomizableContainerBlockEntity found) {
-                    chest = found;
-                    break;
-                }
-            }
-            check(level.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET).containsKey(
-                    net.minecraft.resources.Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "time_rift")), "the rift never generates: no structure set");
-            check(chest != null, "no chest in the rift");
-            check(chest.getLootTable() != null && chest.getLootTable().identifier().getPath().equals("chests/time_rift"),
-                    "the chest has no rift loot: " + chest.getLootTable());
-            chest.unpackLootTable(player);
-            boolean book = false;
-            for (int i = 0; i < chest.getContainerSize(); i++) book |= chest.getItem(i).is(Items.ENCHANTED_BOOK);
-            check(book, "the rift chest has no enchanted book");
-
-            AABB area = new AABB(c).inflate(24.0);
-            List<Husk> husks = level.getEntitiesOfClass(Husk.class, area);
-            check(husks.size() == 1 && husks.get(0).isNoAi(), "the frozen husk is missing: " + husks);
-            List<Arrow> arrows = level.getEntitiesOfClass(Arrow.class, area);
-            check(arrows.size() == 3 && arrows.stream().allMatch(Entity::isNoGravity), "the frozen arrows are missing: " + arrows);
-            arrows.forEach(a -> frozenAt.put(a, a.position()));
-        });
-        context.waitTicks(20);
-        server((level, player) -> frozenAt.forEach((a, at) ->
-                check(a.isAlive() && a.position().distanceTo(at) < 1.0E-3, "a frozen arrow moved: " + at + " -> " + a.position())));
-    }
-
     // ---- Advancements and guide ----
 
-    private static final List<String> ADVANCEMENTS = List.of("root", "anchor", "frozen_explosion", "chronophage", "time_rift",
-            "guard_throw", "delay_volley", "paradox", "paradox_lightning", "redirector", "rewind_arrow");
+    private static final List<String> ADVANCEMENTS = List.of("root", "anchor", "frozen_explosion", "chronophage",
+            "guard_throw", "delay_volley", "paradox", "paradox_lightning", "redirector", "rewind_arrow",
+            "time_debt", "marked_volley", "paradox_twin");
 
     private void advancementsAndGuide() {
         server((level, player) -> {
@@ -761,12 +718,15 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             ItemStack book = ((CraftingRecipe) recipe.get().value()).assemble(CraftingInput.of(2, 1,
                     List.of(new ItemStack(Items.BOOK), new ItemStack(Items.AMETHYST_SHARD))));
             WrittenBookContent content = book.get(DataComponents.WRITTEN_BOOK_CONTENT);
-            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 8,
+            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 10,
                     "the guide book is wrong: " + book + " " + content);
             for (var page : content.pages()) {
                 String key = ((TranslatableContents) page.raw().getContents()).getKey();
                 check(net.minecraft.locale.Language.getInstance().has(key), "no text for " + key);
             }
+            check(server.getRecipeManager().byKey(ResourceKey.create(Registries.RECIPE,
+                    Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "paradox_mirror"))).isPresent(),
+                    "the paradox mirror recipe did not load");
         });
     }
 

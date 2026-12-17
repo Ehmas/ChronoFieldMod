@@ -1,0 +1,25 @@
+{
+  "parent": "chronofield:delay_volley",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:spectral_arrow"
+    },
+    "title": {
+      "translate": "advancements.chronofield.marked_volley.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.marked_volley.description"
+    },
+    "frame": "goal"
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

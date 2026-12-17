@@ -3,10 +3,13 @@ package com.chronofield.feature;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.item.PhaseCaliperItem;
+import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.mixin.ProjectileAccessor;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -14,16 +17,27 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileDeflection;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -32,7 +46,8 @@ import java.util.UUID;
  *   <li>Caught: a shield with Chrono Guard stopped them. They hang in front of the player and turn to
  *   where the player looks; raising the shield again throws them there. Left alone they drop.</li>
  *   <li>Delayed: arrows from a Delay bow or crossbow. The release key sends them on along their own
- *   path; left alone they go on their own.</li>
+ *   path; left alone they go on their own. Sneaking, the same key marks a creature in view for the next
+ *   unmarked arrow: on release a marked arrow flies at its own creature and follows it for a while.</li>
  * </ul>
  * Both wait {@link #HOLD_TICKS} at most, and a player holds {@link #MAX_PER_KIND} of each.
  */
@@ -43,12 +58,23 @@ public final class HeldProjectiles {
     private static final double AIM_RANGE = 48.0;
     /** How far the view must turn, in degrees, before caught projectiles turn with it. */
     private static final float REAIM_DEGREES = 1.5f;
+    /** How long a marked arrow keeps turning toward its creature after release. */
+    public static final int HOMING_TICKS = 60;
+    private static final double MIN_HOMING_SPEED = 2.0;
+    /** Released marked arrows at once: a player cannot hold more than this many. */
+    private static final int MAX_HOMING = 256;
+    /** How often a player is shown the creatures their arrows are marked on. */
+    private static final int MARK_SHOW_INTERVAL = 10;
+
+    public enum MarkResult { MARKED, NO_ARROW, NO_TARGET }
 
     public enum Kind { CAUGHT, DELAYED }
 
     private static final class Held {
         final List<UUID> caught = new ArrayList<>();
         final List<UUID> delayed = new ArrayList<>();
+        /** Delayed arrow to the creature it is marked on. */
+        final Map<UUID, UUID> marks = new HashMap<>();
         float aimYaw = Float.NaN;
         float aimPitch;
 
@@ -58,6 +84,22 @@ public final class HeldProjectiles {
     }
 
     private static final Map<UUID, Held> BY_PLAYER = new HashMap<>();
+
+    /** A released marked arrow on its way to its creature. */
+    private static final class Homing {
+        final UUID arrow;
+        final UUID target;
+        final ResourceKey<Level> dimension;
+        int ticksLeft = HOMING_TICKS;
+
+        Homing(UUID arrow, UUID target, ResourceKey<Level> dimension) {
+            this.arrow = arrow;
+            this.target = target;
+            this.dimension = dimension;
+        }
+    }
+
+    private static final List<Homing> HOMING = new ArrayList<>();
 
     /** What a player blocking with a Chrono Guard shield does to a projectile; see EntityMixin. */
     public static final ProjectileDeflection CATCH = (projectile, entity, random, power) -> {
@@ -102,10 +144,77 @@ public final class HeldProjectiles {
         List<UUID> delayed = held(player).delayed;
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         if (delayed.size() >= MAX_PER_KIND) {
-            manager.releaseLocalEntityStasis(delayed.removeFirst());
+            UUID oldest = delayed.removeFirst();
+            held(player).marks.remove(oldest);
+            manager.releaseLocalEntityStasis(oldest);
         }
         manager.applyLocalEntityStasis(arrow.getUUID(), HOLD_TICKS);
         delayed.add(arrow.getUUID());
+    }
+
+    /**
+     * Marks the creature the player looks at for their oldest unmarked delayed arrow. A creature may be
+     * marked for several arrows.
+     */
+    public static MarkResult mark(ServerPlayer player) {
+        Held held = BY_PLAYER.get(player.getUUID());
+        if (held == null) return MarkResult.NO_ARROW;
+        ServerLevel level = player.level();
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        prune(manager, level, held);
+        UUID arrow = null;
+        int number = 0;
+        for (UUID id : held.delayed) {
+            number++;
+            if (!held.marks.containsKey(id)) {
+                arrow = id;
+                break;
+            }
+        }
+        if (arrow == null) return MarkResult.NO_ARROW;
+        LivingEntity target = lookedAt(level, player);
+        if (target == null) return MarkResult.NO_TARGET;
+
+        held.marks.put(arrow, target.getUUID());
+        double y = target.getY() + target.getBbHeight() * 0.5;
+        level.sendParticles(player, ParticleTypes.GLOW, true, false, target.getX(), y, target.getZ(),
+                10, target.getBbWidth() * 0.4, target.getBbHeight() * 0.4, target.getBbWidth() * 0.4, 0.0);
+        level.playSound(null, player.getX(), player.getEyeY(), player.getZ(),
+                SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.7f, 1.2f + 0.05f * Math.min(number, 12));
+        player.sendOverlayMessage(Component.translatable("message.chronofield.delay_marked",
+                number, held.delayed.size(), target.getDisplayName()));
+        return MarkResult.MARKED;
+    }
+
+    /** The creature under the player's crosshair, up to {@link #AIM_RANGE} and not behind a block. */
+    @Nullable
+    private static LivingEntity lookedAt(ServerLevel level, ServerPlayer player) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 end = eye.add(player.getLookAngle().scale(AIM_RANGE));
+        BlockHitResult block = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (block.getType() != HitResult.Type.MISS) end = block.getLocation();
+        AABB area = player.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1.0);
+        EntityHitResult hit = ProjectileUtil.getEntityHitResult(player, eye, end, area,
+                e -> e instanceof LivingEntity living && living.isAlive() && !e.isSpectator() && e != player
+                        && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES), eye.distanceToSqr(end));
+        return hit != null && hit.getEntity() instanceof LivingEntity living ? living : null;
+    }
+
+    /**
+     * Points a waiting arrow straight at the creature it is marked on, at no less than {@link #MIN_HOMING_SPEED}
+     * so a weak shot still gets there, and has it keep after the creature once it flies.
+     * @return false if the creature is gone
+     */
+    private static boolean aimAtMark(ChronoFieldManager manager, ServerLevel level, Entity arrow, UUID markedOn) {
+        if (!(level.getEntity(markedOn) instanceof LivingEntity creature) || !creature.isAlive() || HOMING.size() >= MAX_HOMING) {
+            return false;
+        }
+        Vec3 dir = center(creature).subtract(arrow.position());
+        if (dir.lengthSqr() < 1.0E-4) return false;
+        double speed = Math.max(MIN_HOMING_SPEED, manager.getPhaseShiftPhysics().getStoredVelocity(arrow.getUUID()).length());
+        manager.getPhaseShiftPhysics().aimFrozenEntity(arrow, dir, speed);
+        HOMING.add(new Homing(arrow.getUUID(), markedOn, level.dimension()));
+        return true;
     }
 
     /** Sends a player's projectiles of one kind on their way. @return how many went */
@@ -120,10 +229,14 @@ public final class HeldProjectiles {
                 ? PhaseCaliperItem.computeAimTargetPoint(level, player, player.getEyePosition(), player.getLookAngle(), AIM_RANGE)
                 : null;
         int released = 0;
+        Set<UUID> markedTargets = new HashSet<>();
         for (UUID id : ids) {
             Entity entity = level.getEntity(id);
             if (entity == null || !manager.isEntityInLocalStasis(id)) continue;
-            if (target != null && entity instanceof Projectile projectile) {
+            UUID markedOn = kind == Kind.DELAYED ? held.marks.get(id) : null;
+            if (markedOn != null && aimAtMark(manager, level, entity, markedOn)) {
+                markedTargets.add(markedOn);
+            } else if (target != null && entity instanceof Projectile projectile) {
                 Vec3 dir = target.subtract(projectile.position());
                 manager.getPhaseShiftPhysics().redirectFrozenEntity(projectile, dir.lengthSqr() < 1.0E-4 ? player.getLookAngle() : dir, 1.6);
                 projectile.setOwner(player);
@@ -133,9 +246,11 @@ public final class HeldProjectiles {
             released++;
         }
         ids.clear();
+        if (kind == Kind.DELAYED) held.marks.clear();
         if (released > 0) {
             if (kind == Kind.CAUGHT) ModAdvancements.award(player, ModAdvancements.GUARD_THROW);
             else if (released >= 5) ModAdvancements.award(player, ModAdvancements.DELAY_VOLLEY);
+            if (markedTargets.size() >= 3) ModAdvancements.award(player, ModAdvancements.MARKED_VOLLEY);
             level.playSound(null, player.getX(), player.getEyeY(), player.getZ(),
                     SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.7f, 1.3f);
         }
@@ -154,6 +269,7 @@ public final class HeldProjectiles {
     }
 
     public static void tick(MinecraftServer server) {
+        if (!HOMING.isEmpty()) tickHoming(server);
         if (BY_PLAYER.isEmpty()) return;
         Iterator<Map.Entry<UUID, Held>> it = BY_PLAYER.entrySet().iterator();
         while (it.hasNext()) {
@@ -162,16 +278,79 @@ public final class HeldProjectiles {
             Held held = entry.getValue();
             if (player != null) {
                 ChronoFieldManager manager = ChronoFieldManager.get(player.level());
-                prune(manager, player.level(), held.delayed);
-                prune(manager, player.level(), held.caught);
+                prune(manager, player.level(), held);
                 tickCaught(manager, player, held);
+                if (!held.marks.isEmpty()) launchExpiringMarks(manager, player.level(), held);
+                if (!held.marks.isEmpty() && server.getTickCount() % MARK_SHOW_INTERVAL == 0) showMarks(player, held);
             }
             if (player == null || (held.caught.isEmpty() && held.delayed.isEmpty())) it.remove();
         }
     }
 
+    private static void prune(ChronoFieldManager manager, ServerLevel level, Held held) {
+        prune(manager, level, held.delayed);
+        prune(manager, level, held.caught);
+        if (!held.marks.isEmpty()) {
+            held.marks.keySet().retainAll(held.delayed);
+        }
+    }
+
     private static void prune(ChronoFieldManager manager, ServerLevel level, List<UUID> ids) {
         ids.removeIf(id -> !manager.isEntityInLocalStasis(id) || level.getEntity(id) == null);
+    }
+
+    /** A marked arrow whose wait runs out goes at its creature, as the release key would have sent it. */
+    private static void launchExpiringMarks(ChronoFieldManager manager, ServerLevel level, Held held) {
+        Iterator<Map.Entry<UUID, UUID>> it = held.marks.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, UUID> mark = it.next();
+            if (manager.getLocalStasisRemaining(mark.getKey()) > 1) continue;
+            it.remove();
+            Entity arrow = level.getEntity(mark.getKey());
+            if (arrow != null) aimAtMark(manager, level, arrow, mark.getValue());
+        }
+    }
+
+    /** A glint on each marked creature, for the player who marked it only. */
+    private static void showMarks(ServerPlayer player, Held held) {
+        ServerLevel level = player.level();
+        Set<UUID> shown = new HashSet<>();
+        for (UUID target : held.marks.values()) {
+            if (!shown.add(target) || !(level.getEntity(target) instanceof LivingEntity creature) || !creature.isAlive()) continue;
+            level.sendParticles(player, ParticleTypes.GLOW, true, false, creature.getX(), creature.getY() + creature.getBbHeight() + 0.3,
+                    creature.getZ(), 2, 0.1, 0.05, 0.1, 0.0);
+        }
+    }
+
+    private static void tickHoming(MinecraftServer server) {
+        Iterator<Homing> it = HOMING.iterator();
+        while (it.hasNext()) {
+            Homing homing = it.next();
+            ServerLevel level = server.getLevel(homing.dimension);
+            if (level == null || --homing.ticksLeft < 0
+                    || !(level.getEntity(homing.arrow) instanceof AbstractArrow arrow) || !arrow.isAlive()
+                    || ((AbstractArrowAccessor) arrow).chronofield$isInGround()
+                    || !(level.getEntity(homing.target) instanceof LivingEntity creature) || !creature.isAlive()) {
+                it.remove();
+                continue;
+            }
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            // Held by a field on the way: it waits there, and may fly on later
+            if (manager.getPhaseShiftPhysics().isLockedInStasis(homing.arrow) || manager.isEntityInLocalStasis(homing.arrow)) {
+                continue;
+            }
+            Vec3 motion = arrow.getDeltaMovement();
+            Vec3 toward = center(creature).subtract(arrow.position());
+            if (toward.lengthSqr() < 1.0E-4) continue;
+            double speed = Math.max(MIN_HOMING_SPEED, motion.length());
+            // The arrow's own drop is put back each tick, so it flies straight at the creature
+            arrow.setDeltaMovement(toward.normalize().scale(speed));
+            arrow.needsSync = true;
+        }
+    }
+
+    private static Vec3 center(Entity entity) {
+        return entity.getBoundingBox().getCenter();
     }
 
     private static void tickCaught(ChronoFieldManager manager, ServerPlayer player, Held held) {
@@ -213,5 +392,12 @@ public final class HeldProjectiles {
 
     public static void clearAll() {
         BY_PLAYER.clear();
+        HOMING.clear();
+    }
+
+    /** How many of a player's delayed arrows are marked, for the tests. */
+    public static int markedCount(ServerPlayer player) {
+        Held held = BY_PLAYER.get(player.getUUID());
+        return held == null ? 0 : held.marks.size();
     }
 }

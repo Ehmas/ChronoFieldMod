@@ -23,7 +23,8 @@
     "ServerExplosionMixin",
     "AbstractArrowMixin",
     "EntityMixin",
-    "ProjectileAccessor"
+    "ProjectileAccessor",
+    "BlockStateBaseMixin"
   ],
   "injectors": {
     "defaultRequire": 1

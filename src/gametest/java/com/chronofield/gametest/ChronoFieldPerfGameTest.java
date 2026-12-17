@@ -41,7 +41,8 @@ import java.util.function.BiFunction;
 
 /**
  * Measures what the mod costs a server: tick time with and without many fields over a crowded area,
- * FieldSync traffic, field lookups, explosions next to a Restoration Seal or in Stasis, held arrows and the block history log.
+ * FieldSync traffic, field lookups, explosions next to a Restoration Seal or in Stasis, held arrows, the block history log
+ * and the collision hook of frozen fluids.
  * Prints the numbers and fails only on clearly bad ones, so a slow test machine does not fail it.
  */
 @SuppressWarnings("UnstableApiUsage")
@@ -331,6 +332,42 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         });
         report.add(String.format("block history entry: %.2f us", usPerEntry));
         check(usPerEntry < 20.0, String.format("block history entry takes %.2f us", usPerEntry));
+
+        // Frozen fluids: every block collision of every moving entity passes their hook. A water block under the
+        // player, with no Stasis anywhere, with Stasis far away, and frozen right there
+        double[] collisionNs = compute((level, player) -> {
+            BlockPos water = player.blockPosition().below(3);
+            level.setBlock(water, Blocks.WATER.defaultBlockState(), 2);
+            var state = level.getBlockState(water);
+            var collision = net.minecraft.world.phys.shapes.CollisionContext.of(player);
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            double[] ns = new double[3];
+            for (int phase = 0; phase < 3; phase++) {
+                if (phase == 1) manager.createSphereField("perf_far", Vec3.atCenterOf(water.offset(500, 0, 0)), 4.0, TimeMode.STASIS, 0.0, true);
+                if (phase == 2) manager.createSphereField("perf_pond", Vec3.atCenterOf(water), 4.0, TimeMode.STASIS, 0.0, true);
+                int n = 400_000;
+                int solid = 0;
+                long took = 0;
+                for (int round = 0; round < 2; round++) {
+                    long start = System.nanoTime();
+                    for (int i = 0; i < n; i++) {
+                        if (!state.getCollisionShape(level, water, collision).isEmpty()) solid++;
+                    }
+                    took = System.nanoTime() - start;
+                }
+                ns[phase] = took / (double) n;
+                if (phase == 2) check(solid > 0, "the frozen water under the player was not solid");
+                if (phase < 2) check(solid == 0, "water was solid without Stasis over it");
+            }
+            manager.removeField("perf_far");
+            manager.removeField("perf_pond");
+            level.setBlock(water, Blocks.AIR.defaultBlockState(), 2);
+            return ns;
+        });
+        report.add(String.format("water collision: %.0f ns with no Stasis, %.0f ns with Stasis elsewhere, %.0f ns frozen under the player",
+                collisionNs[0], collisionNs[1], collisionNs[2]));
+        check(collisionNs[1] < collisionNs[0] + 200.0, String.format("Stasis elsewhere makes water collision slow: %.0f ns", collisionNs[1]));
+        check(collisionNs[2] < 5000.0, String.format("frozen water collision takes %.0f ns", collisionNs[2]));
 
         server((level, player) -> level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(40), e -> !(e instanceof ServerPlayer))
                 .forEach(Entity::discard));
