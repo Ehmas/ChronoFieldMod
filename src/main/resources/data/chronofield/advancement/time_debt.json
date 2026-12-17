@@ -1,0 +1,25 @@
+{
+  "parent": "chronofield:frozen_explosion",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "id": "minecraft:iron_sword"
+    },
+    "title": {
+      "translate": "advancements.chronofield.time_debt.title"
+    },
+    "description": {
+      "translate": "advancements.chronofield.time_debt.description"
+    },
+    "frame": "goal"
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ]
+}

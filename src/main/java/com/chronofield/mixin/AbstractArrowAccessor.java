@@ -8,4 +8,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 public interface AbstractArrowAccessor {
     @Invoker("setInGround")
     void chronofield$setInGround(boolean inGround);
+
+    @Invoker("isInGround")
+    boolean chronofield$isInGround();
 }

@@ -51,6 +51,16 @@
             "raw": {
               "translate": "book.chronofield.guide.page8"
             }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page9"
+            }
+          },
+          {
+            "raw": {
+              "translate": "book.chronofield.guide.page10"
+            }
           }
         ]
       }

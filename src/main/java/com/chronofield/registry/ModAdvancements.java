@@ -15,6 +15,9 @@ public final class ModAdvancements {
     public static final String PARADOX = "paradox";
     public static final String PARADOX_LIGHTNING = "paradox_lightning";
     public static final String REWIND_ARROW = "rewind_arrow";
+    public static final String TIME_DEBT = "time_debt";
+    public static final String MARKED_VOLLEY = "marked_volley";
+    public static final String PARADOX_TWIN = "paradox_twin";
 
     private static final double WITNESS_RANGE_SQR = 24.0 * 24.0;
 

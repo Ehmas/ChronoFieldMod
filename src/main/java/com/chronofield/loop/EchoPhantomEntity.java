@@ -46,9 +46,14 @@ public class EchoPhantomEntity extends Entity {
             SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.COMPONENT);
     private static final EntityDataAccessor<ItemStack> DATA_HELD_ITEM =
             SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.ITEM_STACK);
+    /** A Paradox twin: the player's own past few seconds, not a loop's echo. */
+    private static final EntityDataAccessor<Boolean> DATA_PARADOX =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.BOOLEAN);
 
     private int lifetimeWithoutController = 0;
     private Item lastSyncedHeldItem = Items.AIR;
+    /** What a Paradox twin strikes with: the enchanted weapon itself, not just its look. Server only. */
+    private ItemStack weapon = ItemStack.EMPTY;
 
     public EchoPhantomEntity(EntityType<?> type, Level level) {
         super(type, level);
@@ -65,6 +70,31 @@ public class EchoPhantomEntity extends Entity {
         builder.define(DATA_LAYER_INDEX, 1);
         builder.define(DATA_STATUS, Component.empty());
         builder.define(DATA_HELD_ITEM, ItemStack.EMPTY);
+        builder.define(DATA_PARADOX, false);
+    }
+
+    public boolean isParadoxTwin() {
+        return this.entityData.get(DATA_PARADOX);
+    }
+
+    public void setParadoxTwin(boolean twin) {
+        this.entityData.set(DATA_PARADOX, twin);
+    }
+
+    public void setWeapon(ItemStack weapon) {
+        this.weapon = weapon;
+        setHeldItem(weapon.getItem());
+    }
+
+    @Override
+    public ItemStack getWeaponItem() {
+        return this.weapon;
+    }
+
+    @Override
+    public boolean shouldBeSaved() {
+        // A twin lives a few seconds and is driven from memory: it must not come back from disk
+        return !isParadoxTwin() && super.shouldBeSaved();
     }
 
     public String getFieldId() {

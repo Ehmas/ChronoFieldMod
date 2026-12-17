@@ -21,6 +21,7 @@ import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.item.PhaseCaliperItem;
+import com.chronofield.item.ParadoxMirrorItem;
 import com.chronofield.item.PocketWatchItem;
 import com.chronofield.item.RewindArrowItem;
 import com.chronofield.loop.EchoPhantomEntity;
@@ -71,6 +72,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> CHRONO_ORB_ITEM_KEY = itemKey("chrono_orb");
     public static final ResourceKey<Item> POCKET_WATCH_ITEM_KEY = itemKey("pocket_watch");
     public static final ResourceKey<Item> DEATH_INSURANCE_ITEM_KEY = itemKey("death_insurance");
+    public static final ResourceKey<Item> PARADOX_MIRROR_ITEM_KEY = itemKey("paradox_mirror");
     public static final ResourceKey<EntityType<?>> ECHO_PHANTOM_ENTITY_KEY = entityKey("echo_phantom");
     public static final ResourceKey<EntityType<?>> CHRONO_ORB_ENTITY_KEY = entityKey("chrono_orb");
     public static final ResourceKey<EntityType<?>> CHRONOPHAGE_ENTITY_KEY = entityKey("chronophage");
@@ -103,6 +105,7 @@ public final class ModRegistry {
     public static Item CHRONO_ORB_ITEM;
     public static Item POCKET_WATCH_ITEM;
     public static Item DEATH_INSURANCE_ITEM;
+    public static Item PARADOX_MIRROR_ITEM;
 
     public static BlockEntityType<ChronoAnchorBlockEntity> CHRONO_ANCHOR_BE;
     public static BlockEntityType<TemporalCapacitorBlockEntity> TEMPORAL_CAPACITOR_BE;
@@ -209,6 +212,8 @@ public final class ModRegistry {
         CHRONO_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_ARROW_ITEM_KEY,
                 new ChronoArrowItem(new Item.Properties().setId(CHRONO_ARROW_ITEM_KEY)
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
+        PARADOX_MIRROR_ITEM = Registry.register(BuiltInRegistries.ITEM, PARADOX_MIRROR_ITEM_KEY,
+                new ParadoxMirrorItem(new Item.Properties().setId(PARADOX_MIRROR_ITEM_KEY).stacksTo(1)));
         REWIND_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, REWIND_ARROW_ITEM_KEY,
                 new RewindArrowItem(new Item.Properties().setId(REWIND_ARROW_ITEM_KEY)
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
@@ -330,6 +335,7 @@ public final class ModRegistry {
                             output.accept(CHRONO_ORB_ITEM);
                             output.accept(POCKET_WATCH_ITEM);
                             output.accept(DEATH_INSURANCE_ITEM);
+                            output.accept(PARADOX_MIRROR_ITEM);
                             output.accept(HOURGLASS_ITEM);
                             output.accept(AGING_WAND_ITEM);
                             output.accept(CHRONO_LENS_ITEM);

@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -46,7 +47,15 @@ public final class ModNetworking {
             context.server().execute(() -> {
                 if (!RELEASE_PRESSES.allow(player.getUUID(), context.server().getTickCount())) return;
                 if (player.isSpectator() || !HeldProjectiles.holdsDelayWeapon(player)) return;
-                HeldProjectiles.release(player, HeldProjectiles.Kind.DELAYED);
+                if (!player.isShiftKeyDown()) {
+                    HeldProjectiles.release(player, HeldProjectiles.Kind.DELAYED);
+                    return;
+                }
+                switch (HeldProjectiles.mark(player)) {
+                    case NO_ARROW -> player.sendOverlayMessage(Component.translatable("message.chronofield.delay_no_arrow"));
+                    case NO_TARGET -> player.sendOverlayMessage(Component.translatable("message.chronofield.delay_no_target"));
+                    case MARKED -> {}
+                }
             });
         });
 

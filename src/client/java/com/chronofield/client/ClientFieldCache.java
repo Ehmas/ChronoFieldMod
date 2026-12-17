@@ -6,6 +6,7 @@ import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
+import com.chronofield.core.FrozenFluids;
 import com.chronofield.core.StasisEdge;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
@@ -248,6 +249,18 @@ public final class ClientFieldCache {
     private static ResourceKey<Level> currentDimension;
     private static volatile boolean hasOperationalStasis = false;
 
+    private static void setOperationalStasis(boolean stasis) {
+        hasOperationalStasis = stasis;
+        FrozenFluids.setClientStasis(stasis);
+    }
+
+    /** Whether the fluid at this block is held by a Stasis field, as this client sees the fields. */
+    public static boolean isFluidFrozenAt(BlockPos pos) {
+        if (!hasOperationalStasis) return false;
+        ClientField field = findPrimaryAtForBlock(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+        return field != null && field.mode == TimeMode.STASIS;
+    }
+
     private ClientFieldCache() {}
 
     public static boolean hasAnyFields() {
@@ -265,11 +278,11 @@ public final class ClientFieldCache {
     private static void refreshOperationalStasis() {
         for (ClientField f : FIELDS.values()) {
             if (f.isOperational() && f.mode == TimeMode.STASIS) {
-                hasOperationalStasis = true;
+                setOperationalStasis(true);
                 return;
             }
         }
-        hasOperationalStasis = false;
+        setOperationalStasis(false);
     }
 
     public static void markEntityRewindSyncedThisTick(int entityId) {
@@ -320,7 +333,7 @@ public final class ClientFieldCache {
         LOCAL_STASIS_ENTITIES.clear();
         REWIND_SYNCED_THIS_TICK.clear();
         currentDimension = null;
-        hasOperationalStasis = false;
+        setOperationalStasis(false);
     }
 
     public static Collection<ClientField> getFields() {
@@ -343,7 +356,7 @@ public final class ClientFieldCache {
             LOCAL_STASIS_ENTITIES.clear();
             REWIND_SYNCED_THIS_TICK.clear();
             currentDimension = dim;
-            hasOperationalStasis = false;
+            setOperationalStasis(false);
             return;
         }
         boolean stasis = false;
@@ -353,7 +366,7 @@ public final class ClientFieldCache {
                 stasis = true;
             }
         }
-        hasOperationalStasis = stasis;
+        setOperationalStasis(stasis);
         if (!LOCAL_STASIS_ENTITIES.isEmpty()) {
             Iterator<Map.Entry<Integer, Integer>> it = LOCAL_STASIS_ENTITIES.entrySet().iterator();
             while (it.hasNext()) {

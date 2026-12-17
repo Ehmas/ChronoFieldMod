@@ -25,7 +25,7 @@
 9. [Zaman Aletleri: Kum Saati, Yaşlandırma Asası, Kronoklu Ok, Zaman Merceği](#zaman-aletleri)
 10. [Zaman Blokları: Onarım Mührü, Kronokayıtçı, Zamansal Sensör](#zaman-blokları)
 11. [Zaman Büyüleri ve Mermi Aletleri](#zaman-büyüleri-ve-mermi-aletleri)
-12. [Survival: Kronofaj, Zaman Yarığı, Başarımlar ve Rehber](#survival-kronofaj-zaman-yarığı-başarımlar-ve-rehber)
+12. [Survival: Kronofaj, Başarımlar ve Rehber](#survival-kronofaj-başarımlar-ve-rehber)
 13. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
 14. [Yapılandırma (`config/chronofield.json`)](#yapılandırma-configchronofieldjson)
 15. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
@@ -41,6 +41,7 @@
   - **Causal Rewind (`-0.5x – -2.0x`):** Çapa konulduktan sonra gerçekleşen blok değişikliklerini, patlama kraterlerini, ölen mobları ve mermi yörüngelerini zaman içinde geri sarar. Çıkış noktasına dönen oklar/mermiler temizce yok olur; anti-dupe defteri (Causality Ledger) sayesinde eşya çoğaltma engellenir.
   - **Chrono-Echo Loop (`1 – 4` Hayalet):** Belirlenen süre boyunca yaptığın hareketleri ve etkileşimleri kaydeder; kayıt tekrar oynatılırken üstüne yeni kayıt (`+Rec`) alarak aynı anda 4'e kadar farklı renkli hayalet katmanı oluşturabilirsin.
 - **Donan Patlamalar:** Stasis içinde başlayan patlama bütünüyle bekler. Alanın kenarındaki patlama dışarıda olur, alanın içine düşen payı (bloklar ve canlılar) zaman orada yeniden akınca patlar. Alan başına en fazla 64 patlama bekletilir; bekleyenler bellekte tutulur, sunucu kapanırsa unutulur.
+- **Donan Sıvılar:** Stasis'teki su ve lav cam gibi katılaşır: üstüne inen her şey yüzeyinde durur, lav gölünün üstünden yanmadan yürüyebilirsin. Zaten içinde olan yüzmeye devam eder ve yukarı çıkabilir, kimse içeride hapsolmaz. Zaman yeniden akınca yine sıvıdır. Yavaşlatılmış (Dilation) sıvılar taşımaz.
 - **Patlamada Otomatik Geri Sarma (`Auto-Boom`):** Opsiyonel olarak açıldığında, alan içinde TNT/Creeper patlaması olursa ~2 saniye sonra alanı otomatik geri sararak yapıyı onarır.
 - **Kinetik Depolama (Yalnızca Mermiler):** Stasis'te donmuş oklara ve mermilere sol tıkla vurarak kinetik enerji biriktir (en fazla 5 şarj); Stasis kapandığında yüksek hız ve kritik hasarla fırlarlar. Moblara uygulanmaz.
 - **Tekil & Toplu Mermi Yönlendirme:** Faz Kumpası ile donmuş tek bir oku veya 12 blok içindeki tüm donmuş mermileri aynı anda nişan aldığın hedefe çevir.
@@ -151,6 +152,23 @@ Bu sürede kırdığın bloklar geri gelir, koyduğun bloklar kaldırılıp eşy
 - Moblar, mermiler ve attığın eşyalar etkilenmez.
 
 Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın Külçesi.
+
+---
+
+## Paradoks Aynası (`Paradox Mirror`)
+
+**Sağ Tık:** 5 saniye önceki seni çağırır. Pembe hayalet ikizin son 5 saniyede yürüdüğün yolu yeniden yürür; o sürede vurduğun canlılara aynı silahla, aynı hasarla, aynı anda yeniden vurur ve attığın okları yeniden atar. Sonra kaybolur. Vuruşları senin vuruşun sayılır (öldürdüğü canlının ödülü sana kalır); silahının büyüleri de onunla gelir. Attığı oklar yerden toplanamaz.
+
+- Vurduğun canlı ikizin uzanabileceği yerden (6 blok) uzaklaştıysa o vuruş boşa gider.
+- Cep Saati ile geri sardığın anları ikiz tekrar etmez: o anlar hiç yaşanmamış sayılır.
+- Aynı anda tek ikizin olur. Survival'da 30 sn bekleme süresi vardır.
+- İkiz hasar almaz, kayda geçmez ve zaman alanlarından etkilenmez. Sen ölürsen, boyut değiştirirsen ya da çıkarsan kaybolur.
+
+| Sol | Orta | Sağ |
+|---|---|---|
+| | Glass | |
+| Amethyst Shard | Pocket Watch | Amethyst Shard |
+| | Glass | |
 
 ---
 
@@ -311,10 +329,15 @@ Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanl
 Kalkanı kaldırıp bir mermiyi engellediğinde mermi düşmez: önünde asılı kalır ve sen döndükçe baktığın yöne döner. Kalkanı indirip **yeniden kaldırınca** tuttuğun bütün mermiler baktığın noktaya fırlar; artık senin mermindir. Fırlatmazsan 30 saniye sonra oldukları yere düşerler. En fazla 32 mermi tutulur. Büyü masasında ve köylülerde çıkar.
 
 ### Gecikme (`Delay`) — yay ve arbalet büyüsü
-Attığın oklar havada durup emrini bekler. Silah elindeyken **R** (`Bekleyen Okları Bırak`, tuş ayarlarından değiştirilebilir) tuşuna basınca hepsi birden fırlar; basmazsan 30 saniye sonra kendileri gider. En fazla 32 ok bekler; fazlası en eskisini yollar.
+Attığın oklar havada durup emrini bekler. Silah elindeyken **R** (`Bekleyen Okları Bırak / İşaretle`, tuş ayarlarından değiştirilebilir) tuşuna basınca hepsi birden fırlar; basmazsan 30 saniye sonra kendileri gider. En fazla 32 ok bekler; fazlası en eskisini yollar.
+
+**Hedef işaretleme:** eğilip (**Shift**) **R**'ye basınca baktığın canlı (48 blok içinde, arkasında duvar yoksa) sıradaki işaretsiz oka hedef olur; aynı canlıyı birden çok oka verebilirsin. İşaretli canlıların üstünde yalnızca senin gördüğün bir parıltı belirir. Bıraktığında işaretli her ok kendi canlısına gider (zayıf atılmış ok da oraya varacak kadar hızlanır) ve 3 saniye boyunca onu kovalar; işaretsizler eskisi gibi kendi yollarına devam eder. İşaretli okun beklemesi biterse o da kendi canlısına gider. Canlı ölmüşse ok kendi yoluna gider.
 
 ### Paradoks (`Paradox`) — nadir silah büyüsü
-Vuruşundan bir saniye sonra aynı vuruş aynı hasarla bir kez daha iner. Topuzla ezme yaptıysan yer ikinci kez sarsılır ve çevredekiler yine savrulur; Kanal Açma (Channeling) yabasıyla yıldırım çağırdıysan ikinci bir yıldırım düşer. Her yankı silahtan 1 dayanıklılık alır, bir canlıya aynı anda tek yankı gelir. Büyü masasında çıkmaz: Zaman Yarığı sandıklarında ve hazine sandıklarında bulunur.
+Vuruşundan bir saniye sonra aynı vuruş aynı hasarla bir kez daha iner. Topuzla ezme yaptıysan yer ikinci kez sarsılır ve çevredekiler yine savrulur; Kanal Açma (Channeling) yabasıyla yıldırım çağırdıysan ikinci bir yıldırım düşer. Her yankı silahtan 1 dayanıklılık alır, bir canlıya aynı anda tek yankı gelir. Büyü masasında çıkmaz: hazine sandıklarında bulunur. Zaman Borcu ile aynı silahta olmaz.
+
+### Zaman Borcu (`Time Debt`) — silah büyüsü
+Stasis'te (ya da Faz Kumpası ile tek başına) donmuş bir canlıya vurduğun darbeler o an inmez, borç olarak birikir: her vuruşta canlının üstünde parıltı, ekranında `Zaman Borcu: 3/16 vuruş, 21.0 hasar bekliyor` yazar. Zaman o canlı için yeniden akınca bütün borç **tek darbe** olarak birden iner ve canlıyı vuruşların geldiği yönden geri savurur. Bir canlıda en fazla 16 vuruş birikir. Canlı geri sarılırsa vuruşlardan önceki ana döner; borç silinir. Donmamış canlıya vuruş normal iner. Kılıç, balta, mızrak ve topuza; büyü masasında ve köylülerde çıkar. Paradoks ile aynı silahta olmaz. Borçlar bellekte tutulur, sunucu kapanırsa unutulur.
 
 ### Mermi Saptırıcı (`Projectile Redirector`)
 Sana ve canlılara karşı katı bir blok, mermilere karşı açıktır. İçine giren ok, ateş topu veya yaba bir an durur, sonra geldiği hızla bloğun **ön yüzünden** çıkar. Koyarken baktığın yöne bakar; zincirleyerek mermiye yol çizebilirsin.
@@ -332,16 +355,13 @@ Tarif: ortada Saat, dört yanında Ok → 4 Geri Sarma Oku.
 
 ---
 
-## Survival: Kronofaj, Zaman Yarığı, Başarımlar ve Rehber
+## Survival: Kronofaj, Başarımlar ve Rehber
 
 ### Kronofaj (`Chronophage`)
 Bükülen zamanın çektiği küçük bir canavar. Yalnızca **Survival'da çalışan, flux ile beslenen** Zaman Çapası alanlarına ve yakınında Survival/Adventure oyuncusu varken gelir; Creative oyunculara ve Creative alanlara hiç gelmez. Çapaya sürünür, yanındaki kapasitörlerin flux'ını saniyede 40 birim yer ve yoluna çıkan oyuncuyu ısırır. Zaman alanları onu tutamaz. Her geri sarma bir sonrakinin gelme ihtimalini artırır (30 saniyede bir yaklaşık %3'ten %63'e kadar); alan başına aynı anda en fazla 3 tane olur. Öldürünce Ametist Parçası, bazen de Saat düşer.
 
-### Zaman Yarığı (`Time Rift`)
-Zamanın bir patlamanın ortasında donduğu küçük bir harabe: havada asılı enkaz, adımının ortasında donmuş bir husk ve ona giderken durmuş oklar. Ovalarda, ormanlarda, taygalarda, savanlarda ve çöllerde doğar. Sandığında Paradoks, Gecikme veya Zaman Kalkanı kitabı, zaman okları ve ametist vardır. `/place structure chronofield:time_rift` ile de koyulabilir.
-
 ### Başarımlar ve Rehber Kitap
-`ChronoField` başarım sekmesi ilk Ametist Parçası ile açılır: Zaman Bekçisi, Nefesler Tutuldu, Göndericiye İade, Bekle..., Déjà Vu, Yıldırım İki Kez Düşer, O Kadar Hızlı Değil, Sapma, Haşere Kontrolü ve Zamanın Durduğu Yer. İlk başarım **Rehber Kitap** tarifini açar: bir Kitap ile bir Ametist Parçasını birleştir. Kitap oyunun diline göre Türkçe veya İngilizce okunur.
+`ChronoField` başarım sekmesi ilk Ametist Parçası ile açılır: Zaman Bekçisi, Nefesler Tutuldu, Göndericiye İade, Bekle..., Déjà Vu, Yıldırım İki Kez Düşer, O Kadar Hızlı Değil, Sapma, Haşere Kontrolü, Borç Tahsildarı, Her Okun Bir Adı Var ve Geçmişinle Tanış. İlk başarım **Rehber Kitap** tarifini açar: bir Kitap ile bir Ametist Parçasını birleştir. Kitap oyunun diline göre Türkçe veya İngilizce okunur.
 
 ---
 

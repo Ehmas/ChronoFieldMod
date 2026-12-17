@@ -5,6 +5,7 @@ import com.chronofield.client.render.ChronophageRenderer;
 import com.chronofield.client.render.EchoPhantomRenderer;
 import com.chronofield.client.render.PhaseCaliperHud;
 import com.chronofield.client.screen.ChronoAnchorScreen;
+import com.chronofield.core.FrozenFluids;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.FieldRemovePayload;
@@ -87,6 +88,8 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         // Hook client-side BlockEntity ticking into ClientFieldCache (O(1) fast exit when no fields exist)
         TemporalTickScheduler.setClientBlockEntityEvaluator(ClientFieldCache::evaluateClientBlockEntityTicks);
+        // Frozen water and lava hold up the local player the same way the server sees it
+        FrozenFluids.setClientQuery(ClientFieldCache::isFluidFrozenAt);
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientFieldCache.clear());
 

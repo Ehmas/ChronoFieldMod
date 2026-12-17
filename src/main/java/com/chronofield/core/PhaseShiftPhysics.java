@@ -175,19 +175,23 @@ public final class PhaseShiftPhysics {
      * Keeps the entity visually locked in place while aiming it along the new release trajectory.
      */
     public void redirectFrozenEntity(Entity entity, Vec3 newDirection, double fallbackSpeed) {
-        UUID id = entity.getUUID();
-        MomentumState state = tracked.get(id);
+        MomentumState state = tracked.get(entity.getUUID());
         double speed = state != null && state.storedVelocity.length() > 0.05
                 ? state.storedVelocity.length()
                 : fallbackSpeed;
-        Vec3 updated = newDirection.normalize().scale(speed);
+        aimFrozenEntity(entity, newDirection, speed);
+    }
+
+    /** Like {@link #redirectFrozenEntity}, but the entity leaves at exactly {@code speed}. */
+    public void aimFrozenEntity(Entity entity, Vec3 direction, double speed) {
+        Vec3 updated = direction.normalize().scale(speed);
+        MomentumState state = tracked.get(entity.getUUID());
         if (state != null) {
             state.storedVelocity = updated;
         } else {
-            tracked.put(id, new MomentumState(updated, entity.isNoGravity(), 0.0, true, entity instanceof Projectile));
+            tracked.put(entity.getUUID(), new MomentumState(updated, entity.isNoGravity(), 0.0, true, entity instanceof Projectile));
             recomputeFrozenProjectileCount();
         }
-
         orientEntityToVelocity(entity, updated);
     }
 

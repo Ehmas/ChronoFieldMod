@@ -22,6 +22,12 @@ public interface LivingEntityAccessor {
     @Accessor("lerpYHeadRot")
     double chronofield$getLerpYHeadRot();
 
+    @Accessor("lastHurt")
+    float chronofield$getLastHurt();
+
+    @Accessor("lastHurt")
+    void chronofield$setLastHurt(float lastHurt);
+
     @Invoker("lerpHeadRotationStep")
     void chronofield$lerpHeadRotationStep(int steps, double targetYHeadRot);
 }

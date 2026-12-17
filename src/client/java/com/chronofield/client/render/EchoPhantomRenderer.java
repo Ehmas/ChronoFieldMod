@@ -31,6 +31,8 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
             {195, 125, 255}, // Violet Echo #3
             {255, 205, 85}   // Gold Echo #4
     };
+    /** A Paradox twin: the player's own recent past. */
+    private static final int[] PARADOX_RGB = {240, 105, 205};
 
     public static class EchoRenderState extends EntityRenderState {
         public float yRot;
@@ -40,6 +42,7 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         public float loopProgress;
         public float walkSpeed;
         public int layerIndex = 1;
+        public boolean paradox;
         public String sourceName = "Echo";
         public final ItemStackRenderState heldItemState = new ItemStackRenderState();
     }
@@ -68,7 +71,10 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         state.walkSpeed = (float) Math.min(1.0, horiz * 4.5);
         state.layerIndex = entity.getLayerIndex();
         state.sourceName = entity.getSourcePlayerName();
-        Component label = Component.translatable("entity.chronofield.echo_label", state.layerIndex, state.sourceName);
+        state.paradox = entity.isParadoxTwin();
+        Component label = state.paradox
+                ? Component.translatable("entity.chronofield.paradox_label", state.sourceName)
+                : Component.translatable("entity.chronofield.echo_label", state.layerIndex, state.sourceName);
         Component status = entity.getStatus();
         state.nameTag = status.getString().isEmpty()
                 ? label
@@ -95,7 +101,7 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
 
         float pulse = 0.78f + 0.22f * (float) Math.sin(state.ageInTicks * 0.25f);
         int bodyAlpha = (int) (135 * pulse);
-        int[] rgb = LAYER_RGB[Math.clamp(state.layerIndex - 1, 0, LAYER_RGB.length - 1)];
+        int[] rgb = state.paradox ? PARADOX_RGB : LAYER_RGB[Math.clamp(state.layerIndex - 1, 0, LAYER_RGB.length - 1)];
         int r = rgb[0], g = rgb[1], b = rgb[2];
         int hr = Math.min(255, r + 45), hg = Math.min(255, g + 35), hb = Math.min(255, b + 35);
         float stride = (float) Math.sin(state.ageInTicks * 0.65f) * 0.16f * state.walkSpeed;

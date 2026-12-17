@@ -10,7 +10,8 @@
       "com.chronofield.gametest.ChronoFieldBugGameTest",
       "com.chronofield.gametest.ChronoFieldFeatureGameTest",
       "com.chronofield.gametest.ChronoFieldPerfGameTest",
-      "com.chronofield.gametest.ChronoFieldCombatGameTest"
+      "com.chronofield.gametest.ChronoFieldCombatGameTest",
+      "com.chronofield.gametest.ChronoFieldTimeGameTest"
     ]
   },
   "depends": {

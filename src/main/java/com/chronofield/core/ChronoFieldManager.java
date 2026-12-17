@@ -45,6 +45,8 @@ import java.util.WeakHashMap;
  */
 public final class ChronoFieldManager {
     private static final Map<ServerLevel, ChronoFieldManager> MANAGERS = new WeakHashMap<>();
+    /** Whether any level has an operational Stasis field: lets hot paths skip the manager lookup. */
+    private static volatile boolean anyOperationalStasis = false;
 
     private final ServerLevel level;
     private final ChronoFieldSavedData savedData;
@@ -101,8 +103,32 @@ public final class ChronoFieldManager {
             }
             if (stasis && recording) break;
         }
-        this.hasOperationalStasis = stasis;
+        setOperationalStasis(stasis);
         this.hasRecordingFields = recording;
+    }
+
+    private void setOperationalStasis(boolean stasis) {
+        if (this.hasOperationalStasis == stasis) return;
+        this.hasOperationalStasis = stasis;
+        // A manager being constructed is not in MANAGERS yet, so a new Stasis must not wait for the scan
+        if (stasis) anyOperationalStasis = true;
+        else refreshAnyOperationalStasis();
+    }
+
+    private static void refreshAnyOperationalStasis() {
+        boolean any = false;
+        for (ChronoFieldManager mgr : MANAGERS.values()) {
+            if (mgr.hasOperationalStasis) {
+                any = true;
+                break;
+            }
+        }
+        anyOperationalStasis = any;
+    }
+
+    /** Cheap global check, true when some level may have a Stasis field running. */
+    public static boolean anyOperationalStasis() {
+        return anyOperationalStasis;
     }
 
     public static ChronoFieldManager get(ServerLevel level) {
@@ -158,6 +184,7 @@ public final class ChronoFieldManager {
             mgr.frozenExplosions.clear();
             mgr.spatialIndex.clear();
         }
+        refreshAnyOperationalStasis();
     }
 
     /**
@@ -176,6 +203,7 @@ public final class ChronoFieldManager {
 
     public static void clearAll() {
         MANAGERS.clear();
+        anyOperationalStasis = false;
     }
 
     public ServerLevel getLevel() {
@@ -735,7 +763,7 @@ public final class ChronoFieldManager {
                 field.getCausalityRecorder().releaseRewoundEntities(level);
             }
         }
-        this.hasOperationalStasis = stasis;
+        setOperationalStasis(stasis);
         this.hasRecordingFields = recording;
     }
 
