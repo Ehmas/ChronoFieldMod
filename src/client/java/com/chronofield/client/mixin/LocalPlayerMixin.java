@@ -1,0 +1,60 @@
+package com.chronofield.client.mixin;
+
+import com.chronofield.client.ClientFieldCache;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * Applies exact temporal movement scaling to a non-exempt LocalPlayer inside Stasis, Rewind, or Slow-Motion:
+ * - STASIS / REWIND (scale <= 0.0): completely halts self-driven movement (walking, sprinting, jumping, falling, flying).
+ * - DILATION < 1.0x: scales actual displacement proportionally to effectiveScale and compensates vertical air drag
+ *   so walking speed scales linearly with timeScale (0.05x is 10x slower than 0.5x) and jumps keep their normal height.
+ */
+@Mixin(LocalPlayer.class)
+public abstract class LocalPlayerMixin {
+    @Inject(method = "move", at = @At("HEAD"), cancellable = true)
+    private void chronofield$freezeInStasis(MoverType type, Vec3 movement, CallbackInfo ci) {
+        if (type != MoverType.SELF) return;
+        LocalPlayer self = (LocalPlayer) (Object) this;
+        double scale = ClientFieldCache.localPlayerTimeScale(self);
+        if (scale <= 0.0) {
+            self.setDeltaMovement(Vec3.ZERO);
+            self.fallDistance = 0.0;
+            self.setSprinting(false);
+            ci.cancel();
+        }
+    }
+
+    @ModifyVariable(method = "move", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private Vec3 chronofield$scaleSlowMotionMove(Vec3 movement, MoverType type) {
+        if (type != MoverType.SELF) return movement;
+        LocalPlayer self = (LocalPlayer) (Object) this;
+        double scale = ClientFieldCache.localPlayerTimeScale(self);
+        if (scale > 0.0 && scale < 0.999) {
+            return movement.scale(scale);
+        }
+        return movement;
+    }
+
+    @Inject(method = "aiStep", at = @At("RETURN"))
+    private void chronofield$compensateSlowAirDrag(CallbackInfo ci) {
+        LocalPlayer self = (LocalPlayer) (Object) this;
+        double scale = ClientFieldCache.localPlayerTimeScale(self);
+        if (scale <= 0.0 || scale >= 0.999) return;
+        if (self.onGround() || self.isInWater() || self.isInLava() || self.onClimbable()
+                || self.getAbilities().flying || self.isPassenger()) {
+            return;
+        }
+        // LivingEntity.travelInAir multiplies vertical velocity by 0.98 every tick regardless of dt;
+        // adjust to 0.98^scale so slow-motion jumps preserve full vanilla height instead of flattening out.
+        Vec3 v = self.getDeltaMovement();
+        double factor = Math.pow(0.98, scale - 1.0);
+        self.setDeltaMovement(v.x, v.y * factor, v.z);
+    }
+}

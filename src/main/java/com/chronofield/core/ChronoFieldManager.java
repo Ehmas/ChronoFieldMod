@@ -56,6 +56,8 @@ public final class ChronoFieldManager {
 
     // Single-entity short local stasis applied by Phase Caliper: entity UUID -> remaining ticks
     private final Map<UUID, Integer> singleEntityStasis = new HashMap<>();
+    // Authoritative locked positions for non-exempt players currently frozen inside an operational Stasis field
+    private final Map<UUID, Vec3> stasisFrozenPlayers = new HashMap<>();
 
     private int syncTickCounter = 0;
     /** Sync rounds since every field was last sent whether it changed or not (refreshes HUD telemetry). */
@@ -113,9 +115,26 @@ public final class ChronoFieldManager {
     private void setOperationalStasis(boolean stasis) {
         if (this.hasOperationalStasis == stasis) return;
         this.hasOperationalStasis = stasis;
+        if (!stasis) {
+            this.stasisFrozenPlayers.clear();
+        }
         // A manager being constructed is not in MANAGERS yet, so a new Stasis must not wait for the scan
         if (stasis) anyOperationalStasis = true;
         else refreshAnyOperationalStasis();
+    }
+
+    public Vec3 getOrLockStasisPlayerPos(ServerPlayer player) {
+        return stasisFrozenPlayers.computeIfAbsent(player.getUUID(), id -> player.position());
+    }
+
+    public void releaseStasisPlayer(UUID playerId) {
+        stasisFrozenPlayers.remove(playerId);
+    }
+
+    public static void releaseStasisPlayerEverywhere(UUID playerId) {
+        for (ChronoFieldManager mgr : MANAGERS.values()) {
+            mgr.stasisFrozenPlayers.remove(playerId);
+        }
     }
 
     private static void refreshAnyOperationalStasis() {
@@ -187,6 +206,7 @@ public final class ChronoFieldManager {
             mgr.frozenExplosions.clear();
             mgr.spatialIndex.clear();
             mgr.singleEntityStasis.clear();
+            mgr.stasisFrozenPlayers.clear();
             mgr.lastSyncSignature.clear();
             mgr.syncedPlayersByField.clear();
         }

@@ -4,7 +4,9 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "ClientLevelMixin",
+    "ClientLivingEntityMixin",
     "ClientPacketListenerMixin",
+    "LocalPlayerMixin",
     "ParticleAccessor",
     "ParticleGroupMixin",
     "EntityRenderDispatcherMixin",

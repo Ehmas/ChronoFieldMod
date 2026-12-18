@@ -31,7 +31,6 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.phys.Vec3;
 
 public class ChronoFieldClient implements ClientModInitializer {
     @Override
@@ -52,23 +51,6 @@ public class ChronoFieldClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             if (client.level != null) {
                 ClientFieldCache.onClientTick(client.level.dimension());
-                if (client.player != null && !client.player.isSpectator()) {
-                    ClientFieldCache.ClientField inside = ClientFieldCache.findPrimaryAtForPlayer(
-                            client.player.getX(),
-                            client.player.getY() + client.player.getBbHeight() * 0.5,
-                            client.player.getZ()
-                    );
-                    if (inside != null && inside.isOperational()) {
-                        double scale = inside.effectiveScale;
-                        if (scale <= 0.0) {
-                            client.player.setDeltaMovement(Vec3.ZERO);
-                        } else if (scale < 0.95) {
-                            Vec3 v = client.player.getDeltaMovement();
-                            double factor = Math.max(0.12, Math.sqrt(scale));
-                            client.player.setDeltaMovement(v.x * factor, v.y * (v.y < 0 ? factor : 1.0), v.z * factor);
-                        }
-                    }
-                }
             } else {
                 ClientFieldCache.clear();
             }

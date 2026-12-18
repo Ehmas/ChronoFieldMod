@@ -8,6 +8,7 @@ import com.chronofield.loop.LoopRecorder;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.mixin.CompoundContainerAccessor;
+import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -94,10 +95,23 @@ public final class TemporalTickScheduler {
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAt(entity.getX(), cy, entity.getZ(), entity);
 
         // Players are never hard-cancelled on server tick (which would break packets/kick them);
-        // instead non-exempt players get synchronized movement scaling on both client & server!
+        // instead non-exempt players are locked in place in Stasis and protected from fly-kicks in Slow-Motion/Rewind!
         if (entity instanceof Player player) {
-            if (resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(player)) {
-                applyNonExemptPlayerTimeScale(player, resolved.effectiveScale());
+            if (player instanceof ServerPlayer sp) {
+                if (!sp.isSpectator() && sp.isAlive() && !sp.isPassenger()
+                        && !PocketWatchRewinder.isRewinding(sp.getUUID())
+                        && resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(sp)) {
+                    if (resolved.effectiveMode() == TimeMode.STASIS) {
+                        holdNonExemptPlayerInStasis(manager, sp);
+                    } else {
+                        manager.releaseStasisPlayer(sp.getUUID());
+                        if (resolved.effectiveScale() < 0.999 && sp.connection != null) {
+                            sp.connection.resetFlyingTicks();
+                        }
+                    }
+                } else {
+                    manager.releaseStasisPlayer(sp.getUUID());
+                }
             }
             return 1;
         }
@@ -167,20 +181,14 @@ public final class TemporalTickScheduler {
         return true;
     }
 
-    private static void applyNonExemptPlayerTimeScale(Player player, double scale) {
-        if (scale <= 0.0) {
-            // Stasis: freeze velocity cleanly while keeping connection alive
-            player.setDeltaMovement(Vec3.ZERO);
-            player.fallDistance = 0.0;
-            if (player instanceof ServerPlayer sp && sp.connection != null) {
-                sp.connection.resetFlyingTicks();
-            }
-        } else if (scale < 0.95) {
-            Vec3 vel = player.getDeltaMovement();
-            double factor = Math.max(0.12, Math.sqrt(scale));
-            player.setDeltaMovement(vel.x * factor, vel.y * (vel.y < 0 ? factor : 1.0), vel.z * factor);
-            if (player instanceof ServerPlayer sp && sp.connection != null) {
-                sp.connection.resetFlyingTicks();
+    private static void holdNonExemptPlayerInStasis(ChronoFieldManager manager, ServerPlayer player) {
+        player.setDeltaMovement(Vec3.ZERO);
+        player.fallDistance = 0.0;
+        if (player.connection != null) {
+            player.connection.resetFlyingTicks();
+            Vec3 locked = manager.getOrLockStasisPlayerPos(player);
+            if (player.position().distanceToSqr(locked) > 0.01) {
+                player.connection.teleport(locked.x, locked.y, locked.z, player.getYRot(), player.getXRot());
             }
         }
     }

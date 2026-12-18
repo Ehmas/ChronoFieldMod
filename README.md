@@ -448,9 +448,9 @@ cd ChronoFieldMod
 
 Derleme bittikten sonra mod dosyası şu konumda oluşur:
 ```text
-build/libs/chronofield-1.2.0.jar
+build/libs/chronofield-1.2.1.jar
 ```
-*(Not: `chronofield-1.2.0-sources.jar` kaynak kod arşivi olduğundan oyun için sadece `chronofield-1.2.0.jar` dosyasını kullan.)*
+*(Not: `chronofield-1.2.1-sources.jar` kaynak kod arşivi olduğundan oyun için sadece `chronofield-1.2.1.jar` dosyasını kullan.)*
 
 ### 3. Testleri Çalıştırma (Opsiyonel)
 - Birim testleri:
@@ -468,7 +468,7 @@ build/libs/chronofield-1.2.0.jar
 
 ### 4. Oyuna Kurulum (Prism Launcher / Resmi Launcher)
 1. **Minecraft 26.4** + **Fabric Loader (`0.20.1+`)** profili oluştur.
-2. **Fabric API (26.4)** ve derlediğin **`chronofield-1.2.0.jar`** dosyasını profilin `mods` klasörüne at.
+2. **Fabric API (26.4)** ve derlediğin **`chronofield-1.2.1.jar`** dosyasını profilin `mods` klasörüne at.
 3. Oyunu başlat.
 
 ---

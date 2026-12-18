@@ -117,6 +117,7 @@ public class ChronoFieldMod implements ModInitializer {
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var playerId = handler.getPlayer().getUUID();
+            ChronoFieldManager.releaseStasisPlayerEverywhere(playerId);
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
             HeldProjectiles.forget(server, playerId);
@@ -195,12 +196,14 @@ public class ChronoFieldMod implements ModInitializer {
         });
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
             var server = destination.getServer();
+            ChronoFieldManager.releaseStasisPlayerEverywhere(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
             HeldProjectiles.forget(server, player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             var server = newPlayer.level().getServer();
+            ChronoFieldManager.releaseStasisPlayerEverywhere(oldPlayer.getUUID());
             if (!alive) {
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
                 HeldProjectiles.forget(server, oldPlayer.getUUID());

@@ -154,6 +154,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("v12_verify: rewind does not duplicate stripped armor stand equipment", this::rewindArmorStandAntiDupe);
             scenario("v12_verify: held frozen explosions are discarded when rewind begins", this::frozenExplosionClearedOnRewind);
             scenario("v12_verify: multiplayer range-entry sync, custom box preservation, and survival stasis flag", this::multiplayerSyncAndConfigSafety);
+            scenario("player_time_verify: non-exempt player freezes in stasis and scales walk speed in slow-motion", this::nonExemptPlayerStasisAndSlowMo);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             boolean runReloadFrozen = matchesFilter("a frozen item falls again after a restart");
@@ -2087,5 +2088,96 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 level.setBlock(capPos, Blocks.AIR.defaultBlockState(), 3);
             });
         }
+    }
+
+    private void nonExemptPlayerStasisAndSlowMo(BlockPos unused) {
+        BlockPos c = arena();
+        try {
+            // 1. Non-exempt player in STASIS must be 100% frozen (ground walk/jump AND mid-air freeze)
+            standAt(Vec3.atBottomCenterOf(c));
+            look(0.0f, 0.0f);
+            server((level, player) -> {
+                ChronoField f = ChronoFieldManager.get(level)
+                        .createSphereField("bt_player_stasis", Vec3.atCenterOf(c), 8.0, TimeMode.STASIS, 0.0, true);
+                f.setExemptionMode(ExemptionMode.NONE);
+                ChronoFieldManager.get(level).markDirtyAndSync(f);
+            });
+            context.waitTicks(4);
+            AtomicReference<Vec3> startPos = new AtomicReference<>();
+            server((level, player) -> startPos.set(player.position()));
+            context.getInput().holdKey(options -> options.keyUp);
+            context.getInput().holdKey(options -> options.keyJump);
+            context.waitTicks(20);
+            context.getInput().releaseKey(options -> options.keyUp);
+            context.getInput().releaseKey(options -> options.keyJump);
+            context.waitTicks(2);
+            server((level, player) -> {
+                double moved = player.position().distanceTo(startPos.get());
+                check(moved < 0.05, "non-exempt player moved in Stasis (server): moved=" + moved);
+            });
+            context.runOnClient(client -> {
+                double moved = client.player.position().distanceTo(startPos.get());
+                check(moved < 0.05, "non-exempt player moved in Stasis (client): moved=" + moved);
+            });
+
+            // Mid-air freeze check
+            removeField("bt_player_stasis");
+            context.waitTicks(3);
+            standAt(Vec3.atBottomCenterOf(c).add(0, 3.0, 0));
+            server((level, player) -> {
+                ChronoField f = ChronoFieldManager.get(level)
+                        .createSphereField("bt_player_stasis", Vec3.atCenterOf(c.above(3)), 8.0, TimeMode.STASIS, 0.0, true);
+                f.setExemptionMode(ExemptionMode.NONE);
+                ChronoFieldManager.get(level).markDirtyAndSync(f);
+            });
+            context.waitTicks(4);
+            AtomicReference<Double> airY = new AtomicReference<>();
+            server((level, player) -> airY.set(player.getY()));
+            context.waitTicks(20);
+            server((level, player) -> check(Math.abs(player.getY() - airY.get()) < 0.05,
+                    "non-exempt player fell in mid-air Stasis: dy=" + (player.getY() - airY.get())));
+            removeField("bt_player_stasis");
+            context.waitTicks(5);
+
+            // 2. Non-exempt player in Slow-Motion: 0.50x must walk much faster than 0.05x on the ground!
+            double dist50 = measureWalkDistance(c, "bt_player_slow50", 0.50, ExemptionMode.NONE);
+            double dist05 = measureWalkDistance(c, "bt_player_slow05", 0.05, ExemptionMode.NONE);
+            double distExempt = measureWalkDistance(c, "bt_player_exempt", 0.05, ExemptionMode.ALL_PLAYERS);
+            ChronoFieldMod.LOGGER.info("[BugTest] walk distances (20t): 0.50x={}, 0.05x={}, exempt={}",
+                    String.format(java.util.Locale.ROOT, "%.3f", dist50),
+                    String.format(java.util.Locale.ROOT, "%.3f", dist05),
+                    String.format(java.util.Locale.ROOT, "%.3f", distExempt));
+            check(dist50 > 1.2 && dist50 < 3.2, "0.50x walk distance should be ~2.1 blocks, got=" + dist50);
+            check(dist05 > 0.05 && dist05 < 0.45, "0.05x walk distance should be ~0.21 blocks, got=" + dist05);
+            check(dist50 > dist05 * 5.0, "0.50x walk must be dramatically faster than 0.05x! dist50=" + dist50 + " dist05=" + dist05);
+            check(distExempt > 3.0, "exempt player in 0.05x must still walk at full speed, got=" + distExempt);
+        } finally {
+            removeField("bt_player_stasis");
+            removeField("bt_player_slow50");
+            removeField("bt_player_slow05");
+            removeField("bt_player_exempt");
+        }
+    }
+
+    private double measureWalkDistance(BlockPos c, String id, double scale, ExemptionMode exemptionMode) {
+        standAt(Vec3.atBottomCenterOf(c.offset(0, 0, -6)));
+        look(0.0f, 0.0f);
+        context.waitTicks(4);
+        server((level, player) -> {
+            ChronoField f = ChronoFieldManager.get(level)
+                    .createSphereField(id, Vec3.atCenterOf(c), 12.0, TimeMode.DILATION, scale, true);
+            f.setExemptionMode(exemptionMode);
+            ChronoFieldManager.get(level).markDirtyAndSync(f);
+        });
+        context.waitTicks(4);
+        AtomicReference<Vec3> start = new AtomicReference<>();
+        server((level, player) -> start.set(player.position()));
+        context.getInput().holdKeyFor(options -> options.keyUp, 20);
+        context.waitTicks(3);
+        AtomicReference<Double> dist = new AtomicReference<>(0.0);
+        server((level, player) -> dist.set(Math.hypot(player.getX() - start.get().x, player.getZ() - start.get().z)));
+        removeField(id);
+        context.waitTicks(3);
+        return dist.get();
     }
 }

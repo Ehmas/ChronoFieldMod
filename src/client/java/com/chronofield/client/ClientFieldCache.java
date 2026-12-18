@@ -427,6 +427,28 @@ public final class ClientFieldCache {
         return findPrimaryMatching(x, y, z, null, false, true);
     }
 
+    /** Effective movement time scale for a non-exempt local player: 0.0 in Stasis/Rewind, (0, 1) in slow-mo, 1.0 otherwise. */
+    public static double localPlayerTimeScale(@Nullable Player player) {
+        if (fieldArray.length == 0 || player == null || player.isSpectator() || player.isPassenger()) {
+            return 1.0;
+        }
+        ClientField inside = findPrimaryAtForPlayer(
+                player.getX(),
+                player.getY() + player.getBbHeight() * 0.5,
+                player.getZ()
+        );
+        if (inside == null || !inside.isOperational()) {
+            return 1.0;
+        }
+        if (inside.mode == TimeMode.STASIS || inside.mode == TimeMode.REWIND || inside.effectiveScale <= 0.0) {
+            return 0.0;
+        }
+        if (inside.effectiveScale < 0.999) {
+            return Math.clamp(inside.effectiveScale, 0.01, 1.0);
+        }
+        return 1.0;
+    }
+
     @Nullable
     public static ClientField findPrimaryAtForEntity(double x, double y, double z, Entity entity) {
         return findPrimaryMatching(x, y, z, entity, false, false);
