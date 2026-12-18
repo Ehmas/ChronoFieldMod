@@ -8,7 +8,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -31,17 +33,19 @@ public abstract class ServerGamePacketListenerImplMixin {
 
     @Inject(method = "handlePunch", at = @At("RETURN"))
     private void chronofield$onPunchFrozenProjectile(ServerboundPunchPacket packet, CallbackInfo ci) {
-        if (this.player == null || this.player.isSpectator()) return;
+        if (this.player == null || this.player.isSpectator() || this.player.isDeadOrDying()) return;
         ServerLevel level = this.player.level();
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
-        if (!manager.getPhaseShiftPhysics().hasAnyFrozenProjectiles()) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.getPhaseShiftPhysics().hasAnyFrozenProjectiles()) {
             return; // O(1) zero-overhead fast path!
         }
 
         Vec3 eye = this.player.getEyePosition();
         Vec3 look = this.player.getLookAngle();
-        Vec3 end = eye.add(look.scale(5.5));
-        AABB search = this.player.getBoundingBox().expandTowards(look.scale(5.5)).inflate(1.5);
+        Vec3 farEnd = eye.add(look.scale(5.5));
+        HitResult blockHit = level.clip(new ClipContext(eye, farEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this.player));
+        Vec3 end = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : farEnd;
+        AABB search = this.player.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1.5);
 
         List<Projectile> projectiles = level.getEntitiesOfClass(Projectile.class, search,
                 p -> !p.isRemoved()

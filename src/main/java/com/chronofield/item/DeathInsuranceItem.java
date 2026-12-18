@@ -22,8 +22,6 @@ import java.util.function.Consumer;
  * Death Insurance: while held in either hand, a fatal blow rewinds the last 10 seconds instead.
  */
 public class DeathInsuranceItem extends Item {
-    public static final int COOLDOWN_TICKS = 6000; // 5 minutes
-
     public DeathInsuranceItem(Properties properties) {
         super(properties);
     }

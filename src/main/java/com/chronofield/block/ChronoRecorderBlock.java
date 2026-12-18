@@ -80,9 +80,13 @@ public class ChronoRecorderBlock extends BaseEntityBlock {
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (level instanceof ServerLevel serverLevel && level.getBlockEntity(pos) instanceof ChronoRecorderBlockEntity recorder) {
-            String key = recorder.cycle(serverLevel, state, player.isShiftKeyDown());
-            player.sendOverlayMessage(Component.translatable(key, recorder.lengthTicks() / 20.0));
+        if (player.isSpectator()) return InteractionResult.PASS;
+        if (level instanceof ServerLevel serverLevel) {
+            if (!serverLevel.mayInteract(player, pos)) return InteractionResult.PASS;
+            if (level.getBlockEntity(pos) instanceof ChronoRecorderBlockEntity recorder) {
+                String key = recorder.cycle(serverLevel, state, player.isShiftKeyDown());
+                player.sendOverlayMessage(Component.translatable(key, recorder.lengthTicks() / 20.0));
+            }
         }
         return InteractionResult.SUCCESS;
     }

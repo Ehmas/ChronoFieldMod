@@ -5,11 +5,16 @@ import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
+import net.minecraft.core.component.DataComponentGetter;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -24,10 +29,18 @@ import org.jetbrains.annotations.Nullable;
  * or player XP infusion, and supplies connected Chrono Anchors in Survival mode.
  */
 public class TemporalCapacitorBlockEntity extends BlockEntity {
-    private double storedFlux = 2000.0; // Start with modest initial charge for immediate testing
+    public static final String KEY_STORED_FLUX = "StoredFlux";
+    private double storedFlux = 0.0;
     private int lastComparatorOutput = -1;
     private double cachedResonanceBonus = 0.0;
     private boolean resonanceInitialized = false;
+
+    public static double getStoredFluxFromStack(ItemStack stack) {
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data == null) return 0.0;
+        double val = data.copyTag().getDoubleOr(KEY_STORED_FLUX, 0.0);
+        return Double.isFinite(val) && val > 0.0 ? val : 0.0;
+    }
 
     public TemporalCapacitorBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.TEMPORAL_CAPACITOR_BE, pos, state);
@@ -127,13 +140,36 @@ public class TemporalCapacitorBlockEntity extends BlockEntity {
     @Override
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
-        output.putDouble("StoredFlux", storedFlux);
+        output.putDouble(KEY_STORED_FLUX, storedFlux);
     }
 
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        this.storedFlux = Math.max(0.0, input.getDoubleOr("StoredFlux", 0.0));
+        double loaded = input.getDoubleOr(KEY_STORED_FLUX, 0.0);
+        this.storedFlux = Double.isFinite(loaded) ? Math.clamp(loaded, 0.0, getMaxFlux()) : 0.0;
+    }
+
+    @Override
+    protected void collectImplicitComponents(DataComponentMap.Builder components) {
+        super.collectImplicitComponents(components);
+        if (storedFlux >= 1.0) {
+            CompoundTag tag = new CompoundTag();
+            tag.putDouble(KEY_STORED_FLUX, Math.floor(Math.min(storedFlux, getMaxFlux())));
+            components.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        }
+    }
+
+    @Override
+    protected void applyImplicitComponents(DataComponentGetter components) {
+        super.applyImplicitComponents(components);
+        CustomData data = components.get(DataComponents.CUSTOM_DATA);
+        if (data != null) {
+            double val = data.copyTag().getDoubleOr(KEY_STORED_FLUX, 0.0);
+            if (Double.isFinite(val) && val > 0.0) {
+                this.storedFlux = Math.clamp(val, 0.0, getMaxFlux());
+            }
+        }
     }
 
     @Override

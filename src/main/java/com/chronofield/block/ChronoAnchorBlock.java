@@ -1,5 +1,6 @@
 package com.chronofield.block;
 
+import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -65,12 +66,16 @@ public class ChronoAnchorBlock extends BaseEntityBlock {
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean movedByPiston) {
         // Remove the field cleanly when anchor is destroyed
         String id = ChronoAnchorBlockEntity.defaultFieldId(pos);
-        com.chronofield.core.ChronoFieldManager.get(level).removeField(id);
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+        if (mgr != null) mgr.removeField(id);
         super.affectNeighborsAfterRemoval(state, level, pos, movedByPiston);
     }
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (player.isSpectator()) {
+            return InteractionResult.PASS;
+        }
         if (level.isClientSide()) {
             return InteractionResult.SUCCESS;
         }

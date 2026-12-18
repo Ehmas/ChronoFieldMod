@@ -71,11 +71,6 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return redstoneMode;
     }
 
-    public void setRedstoneMode(int mode) {
-        this.redstoneMode = Math.floorMod(mode, 4);
-        setChanged();
-    }
-
     public void initializeField(ServerLevel level, @Nullable ServerPlayer placer) {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         this.creativeOwner = placer != null && placer.isCreative();
@@ -99,7 +94,36 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             }
             manager.markDirtyAndSync(field);
         }
+        if (placer != null && !creativeOwner && ChronoFieldConfig.get().requireFluxInSurvival) {
+            double adjacentFlux = measureAdjacentFlux(level, worldPosition);
+            if (adjacentFlux < field.computeFluxCostPerTick()) {
+                field.setStarvedOfFlux(true);
+                manager.onFieldOperationalStateChanged(field);
+            }
+            boolean hasCapacitor = false;
+            for (Direction dir : Direction.values()) {
+                BlockPos neighbor = worldPosition.relative(dir);
+                if (level.isLoaded(neighbor) && level.getBlockEntity(neighbor) instanceof TemporalCapacitorBlockEntity) {
+                    hasCapacitor = true;
+                    break;
+                }
+            }
+            if (!hasCapacitor) {
+                placer.sendOverlayMessage(Component.translatable("message.chronofield.anchor_needs_capacitor"));
+            }
+        }
         setChanged();
+    }
+
+    private static double measureAdjacentFlux(ServerLevel level, BlockPos pos) {
+        double total = 0.0;
+        for (Direction dir : Direction.values()) {
+            BlockPos neighbor = pos.relative(dir);
+            if (level.isLoaded(neighbor) && level.getBlockEntity(neighbor) instanceof TemporalCapacitorBlockEntity cap) {
+                total += cap.getStoredFlux();
+            }
+        }
+        return total;
     }
 
     @Nullable
@@ -125,8 +149,9 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     }
 
     public boolean applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
+        if (!mayConfigure(player)) return false;
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return false;
+        if (field == null) return false;
         double minX = Math.min(p1.getX(), p2.getX());
         double minY = Math.min(p1.getY(), p2.getY());
         double minZ = Math.min(p1.getZ(), p2.getZ());
@@ -159,11 +184,15 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     }
 
     public void openScreenFor(ServerPlayer player) {
+        if (!mayConfigure(player)) return;
         ServerLevel level = player.level();
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return;
+        if (field == null) return;
 
         ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        boolean isCreative = field.isCreativeMode() || player.isCreative();
+        int maxRadius = Math.max(3, isCreative ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius);
         OpenAnchorScreenPayload payload = new OpenAnchorScreenPayload(
                 worldPosition,
                 field.getId(),
@@ -175,7 +204,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 field.getExemptPlayers().contains(player.getUUID()),
                 redstoneMode,
                 field.isActive(),
-                field.isCreativeMode() || player.isCreative(),
+                isCreative,
                 field.getLoopRecorder().getDurationTicks(),
                 field.getLastReportedFlux(),
                 field.getLastReportedMaxFlux(),
@@ -192,16 +221,18 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 List.copyOf(field.getFilteredEntityTypes()),
                 field.getLinkedRedstoneFieldId() != null ? field.getLinkedRedstoneFieldId() : "",
                 manager.countLinkedFollowers(field.getId()),
-                field.getLoopRecorder().isWorkerMode()
+                field.getLoopRecorder().isWorkerMode(),
+                maxRadius
         );
         ModNetworking.sendToPlayer(player, payload);
     }
 
     public void handleConfigUpdate(ServerPlayer player, UpdateAnchorPayload payload) {
+        if (!mayConfigure(player)) return;
         ServerLevel level = player.level();
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = getOrCreateField(level);
-        if (field == null || !mayConfigure(player)) return;
+        if (field == null) return;
 
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         int maxRadius = (player.isCreative() || field.isCreativeMode()) ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
@@ -227,7 +258,9 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
 
         if (payload.shape() == FieldShape.SPHERE) {
             field.setSphereBounds(Vec3.atCenterOf(worldPosition), clampedRadius);
-        } else if (field.getShape() != FieldShape.BOX || Math.abs(field.getRadius() - clampedRadius) > 0.01) {
+        } else if (field.getShape() != FieldShape.BOX
+                || (Math.abs(field.getRadius() - requestedRadius) > 0.01 && Math.abs(field.getRadius() - clampedRadius) > 0.01)
+                || field.getRadius() > maxRadius + 0.01) {
             Vec3 c = Vec3.atCenterOf(worldPosition);
             field.setBoxBounds(new AABB(
                     c.x - clampedRadius, c.y - clampedRadius, c.z - clampedRadius,
@@ -294,6 +327,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 if (field.getMode() == TimeMode.REWIND) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);
                 }
+                field.setActive(true);
                 field.setMode(TimeMode.LOOP);
                 field.getLoopRecorder().startRecording(level, field, payload.loopDurationTicks());
             }
@@ -301,6 +335,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 if (field.getMode() == TimeMode.REWIND) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);
                 }
+                field.setActive(true);
                 field.setMode(TimeMode.LOOP);
                 field.getLoopRecorder().startPlayback(level, field);
             }
@@ -316,6 +351,13 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     field.addExemptPlayer(player.getUUID());
                 }
             }
+        }
+
+        if (cfg.requireFluxInSurvival && !field.isCreativeMode()) {
+            double cost = field.computeFluxCostPerTick();
+            field.setStarvedOfFlux(cost > 0.0 && measureAdjacentFlux(level, worldPosition) < cost);
+        } else {
+            field.setStarvedOfFlux(false);
         }
 
         manager.reindexField(field);
@@ -386,6 +428,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         }
         field.setFluxTelemetry(totalFlux, maxFlux);
 
+        boolean wasStarved = field.isStarvedOfFlux();
         if (cfg.requireFluxInSurvival && !field.isCreativeMode()) {
             double cost = field.computeFluxCostPerTick();
             if (cost > 0.0) {
@@ -403,6 +446,12 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             }
         } else {
             field.setStarvedOfFlux(false);
+        }
+        if (field.isStarvedOfFlux() != wasStarved) {
+            if (!field.isOperational() && field.getCausalityRecorder().hasHeldRewoundEntities()) {
+                field.getCausalityRecorder().releaseRewoundEntities(serverLevel);
+            }
+            manager.onFieldOperationalStateChanged(field);
         }
         for (int i = 0; i < capCount; i++) {
             be.capacitorScratch[i] = null;

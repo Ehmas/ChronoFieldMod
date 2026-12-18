@@ -289,6 +289,22 @@ public final class CausalityRecorder {
         if (curFrames.isEmpty()) {
             return true;
         }
+        // Fast path: in Stasis, level.getEntities almost always returns entities in identical order (zero allocation!)
+        boolean sameOrder = true;
+        for (int i = 0; i < curFrames.size(); i++) {
+            EntityFrame cf = curFrames.get(i);
+            EntityFrame pf = prevFrames.get(i);
+            if (!cf.entityId().equals(pf.entityId())) {
+                sameOrder = false;
+                break;
+            }
+            if (!cf.hasSamePoseAs(pf)) {
+                return false;
+            }
+        }
+        if (sameOrder) {
+            return true;
+        }
         Map<UUID, EntityFrame> prevById = new HashMap<>(prevFrames.size() * 2);
         for (EntityFrame pf : prevFrames) {
             prevById.put(pf.entityId(), pf);
@@ -340,11 +356,6 @@ public final class CausalityRecorder {
                 }
             }
         }
-    }
-
-    @Nullable
-    public TickSnapshot stepRewind(ServerLevel level, ChronoField field) {
-        return stepRewind(level, field, true);
     }
 
     /**
@@ -453,10 +464,32 @@ public final class CausalityRecorder {
                 }
             }
 
+            // Also un-create transient entities (e.g. spilled items carried away by water) born after targetTime
+            if (!entityFirstRecordedTick.isEmpty()) {
+                var bit = entityFirstRecordedTick.entrySet().iterator();
+                while (bit.hasNext()) {
+                    var entry = bit.next();
+                    long birth = entry.getValue();
+                    if (birth <= targetTime) continue;
+                    UUID id = entry.getKey();
+                    if (presentInSnapshot.contains(id)) continue;
+                    Entity e = level.getEntity(id);
+                    if (e != null && !e.isRemoved() && !isPlayerDrop(e) && isTransientCausalEntity(e)) {
+                        bit.remove();
+                        pendingReleaseVelocities.remove(id);
+                        savedNoGravityBeforeRewind.remove(id);
+                        entityLastSeenTick.remove(id);
+                        seenEntitiesWithNbt.remove(id);
+                        lastKnownEntitySnapshots.remove(id);
+                        e.discard();
+                    }
+                }
+            }
+
             // 3. Restore entity trajectories, velocities, health, fuse, and destroyed entities
             Set<UUID> respawnedThisStep = snapshot.itemMerges().isEmpty() ? null : new HashSet<>();
             for (EntityFrame frame : snapshot.entityFrames()) {
-                if (restoreEntityFrame(level, field, frame, broadcastSync) && respawnedThisStep != null) {
+                if (restoreEntityFrame(level, field, frame, targetTime, broadcastSync) && respawnedThisStep != null) {
                     respawnedThisStep.add(frame.entityId());
                 }
             }
@@ -555,7 +588,7 @@ public final class CausalityRecorder {
 
     /** @return true if the entity was freshly respawned from NBT in this step */
     private boolean restoreEntityFrame(
-            ServerLevel level, ChronoField field, EntityFrame frame, boolean broadcastSync
+            ServerLevel level, ChronoField field, EntityFrame frame, long targetTime, boolean broadcastSync
     ) {
         Entity existing = level.getEntity(frame.entityId());
 
@@ -604,6 +637,7 @@ public final class CausalityRecorder {
                     if (spawned instanceof ItemEntity item && frame.specialState() > 0) {
                         setCount(item, frame.specialState());
                     }
+                    ledger.reconcileRestoredEntity(level, spawned, targetTime);
                     applyFrameToEntity(level, spawned, frame, false);
                     level.addFreshEntity(spawned);
                     if (spawned instanceof LivingEntity) {
@@ -633,11 +667,19 @@ public final class CausalityRecorder {
 
     private void applyFrameToPlayer(ServerPlayer player, EntityFrame frame) {
         if (player.isDeadOrDying() || PocketWatchRewinder.isRewinding(player.getUUID())) return;
+        if (player.isPassenger()) player.stopRiding();
+        if (player.isSleeping()) player.stopSleeping();
+        player.stopFallFlying();
+        player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0;
+        player.setRemainingFireTicks(frame.fireTicks());
         if (frame.health() > 0.0f) {
             player.setHealth(Math.min(player.getMaxHealth(), frame.health()));
         }
-        player.connection.teleport(frame.x(), frame.y(), frame.z(), frame.yRot(), frame.xRot());
+        if (player.connection != null) {
+            player.connection.resetFlyingTicks();
+            player.connection.teleport(frame.x(), frame.y(), frame.z(), frame.yRot(), frame.xRot());
+        }
     }
 
     private void applyFrameToEntity(ServerLevel level, Entity entity, EntityFrame frame, boolean broadcastSync) {

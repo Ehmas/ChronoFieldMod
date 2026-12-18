@@ -59,6 +59,7 @@
   "message.chronofield.watch_bookmark_expired": "Time Lock expired",
   "message.chronofield.insurance_triggered": "Death Insurance: rewinding!",
   "message.chronofield.anchor_locked": "This anchor belongs to someone else",
+  "message.chronofield.anchor_needs_capacitor": "Place a Temporal Capacitor next to this Anchor to power it with Flux",
   "message.chronofield.bounds_too_far": "That area is too far from the anchor",
   "status.chronofield.no_depot": "no chest next to the Anchor",
   "status.chronofield.no_item": "out of %s",

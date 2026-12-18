@@ -59,6 +59,7 @@
   "message.chronofield.watch_bookmark_expired": "Zaman Kilidinin süresi doldu",
   "message.chronofield.insurance_triggered": "Ölüm Sigortası: geri sarılıyor!",
   "message.chronofield.anchor_locked": "Bu çapa başkasına ait",
+  "message.chronofield.anchor_needs_capacitor": "Bu Çapaya Akı sağlamak için yanına bir Zamansal Kapasitör koy",
   "message.chronofield.bounds_too_far": "Bu alan çapadan çok uzak",
   "status.chronofield.no_depot": "çapanın yanında sandık yok",
   "status.chronofield.no_item": "%s bitti",

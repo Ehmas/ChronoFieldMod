@@ -1,6 +1,7 @@
 package com.chronofield.watch;
 
 import java.util.Set;
+import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.core.ChronoFieldManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -35,19 +36,33 @@ final class BlockActionUndo {
         for (ItemStack stack : owed) {
             if (available(player, action, droppedBefore, stack) < stack.getCount()) return;
         }
+        // If XP orbs dropped by this block were already collected (e.g. Mending or another player),
+        // require the player to hold enough XP to pay it back so ores cannot be farmed for free XP.
+        int missingXp = 0;
+        for (Map.Entry<UUID, Integer> orb : action.experience.entrySet()) {
+            Entity entity = action.level.getEntity(orb.getKey());
+            if (entity == null || entity.isRemoved()) {
+                missingXp += orb.getValue();
+            }
+        }
+        if (missingXp > 0 && TemporalCapacitorBlock.experiencePoints(player) < missingXp) {
+            return;
+        }
         for (ItemStack stack : owed) {
             reclaim(player, action, droppedBefore, stack);
         }
         reclaimExperience(player, action);
 
-        ChronoFieldManager manager = ChronoFieldManager.get(action.level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(action.level);
         for (Map.Entry<BlockPos, BlockState> entry : action.before.entrySet()) {
             BlockPos pos = entry.getKey();
             action.level.setBlock(pos, entry.getValue(),
                     Block.UPDATE_ALL | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
             // A field rewinding across this change would apply it twice, so its history starts afresh
-            manager.forgetHistoryAt(pos);
-            manager.retractWorkerActionsAt(pos);
+            if (manager != null) {
+                manager.forgetHistoryAt(pos);
+                manager.retractWorkerActionsAt(pos);
+            }
             action.level.sendParticles(ParticleTypes.REVERSE_PORTAL,
                     pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 6, 0.25, 0.25, 0.25, 0.01);
         }

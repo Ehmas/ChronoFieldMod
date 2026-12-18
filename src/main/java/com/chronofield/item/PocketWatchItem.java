@@ -21,8 +21,6 @@ import java.util.function.Consumer;
  * Pocket Watch: right-click to play your last 5 seconds backwards, including the blocks you broke or placed.
  */
 public class PocketWatchItem extends Item {
-    public static final int COOLDOWN_TICKS = 600; // 30s
-
     public PocketWatchItem(Properties properties) {
         super(properties);
     }

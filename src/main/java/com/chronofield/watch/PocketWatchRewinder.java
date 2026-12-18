@@ -81,6 +81,7 @@ public final class PocketWatchRewinder {
 
     /** Called once at the end of every server tick. */
     public static void tick(MinecraftServer server) {
+        BlockActionCapture.resetIfLeaked();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!player.isAlive() || player.isSpectator()) {
                 HISTORIES.remove(player.getUUID());
@@ -203,6 +204,9 @@ public final class PocketWatchRewinder {
      * - Second Sneak+Right-Click within the window returns the player to that locked state.
      */
     public static BookmarkResult toggleBookmark(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator()) {
+            return BookmarkResult.ALREADY_REWINDING;
+        }
         ServerLevel level = player.level();
         History history = HISTORIES.computeIfAbsent(player.getUUID(), id -> new History());
         ResourceKey<Level> dim = level.dimension();
@@ -228,7 +232,10 @@ public final class PocketWatchRewinder {
             player.stopFallFlying();
 
             Vec3 dest = freeSpot(level, player, new Vec3(existing.x(), existing.y(), existing.z()));
-            player.connection.teleport(dest.x, dest.y, dest.z, existing.yRot(), existing.xRot());
+            if (player.connection != null) {
+                player.connection.resetFlyingTicks();
+                player.connection.teleport(dest.x, dest.y, dest.z, existing.yRot(), existing.xRot());
+            }
             player.setDeltaMovement(Vec3.ZERO);
             player.fallDistance = 0.0;
             player.setHealth(Math.max(1.0f, Math.min(player.getMaxHealth(), existing.health())));
@@ -278,6 +285,7 @@ public final class PocketWatchRewinder {
     }
 
     private static Result start(ServerPlayer player, int limit, int minimum, int speed, boolean savingFromDeath) {
+        if ((!savingFromDeath && !player.isAlive()) || player.isSpectator()) return Result.NO_HISTORY;
         History history = HISTORIES.get(player.getUUID());
         if (history == null || history.dimension != player.level().dimension()) return Result.NO_HISTORY;
         if (history.rewindLength > 0) return Result.ALREADY_REWINDING;
@@ -316,7 +324,10 @@ public final class PocketWatchRewinder {
             target = freeSpot(player.level(), player, target);
         }
 
-        player.connection.teleport(target.x, target.y, target.z, timeline.yRot(slot), timeline.xRot(slot));
+        if (player.connection != null) {
+            player.connection.resetFlyingTicks();
+            player.connection.teleport(target.x, target.y, target.z, timeline.yRot(slot), timeline.xRot(slot));
+        }
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0;
         player.setHealth(Math.max(1.0f, Math.min(player.getMaxHealth(), timeline.health(slot))));

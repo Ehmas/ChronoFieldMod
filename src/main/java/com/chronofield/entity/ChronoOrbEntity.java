@@ -44,18 +44,6 @@ public class ChronoOrbEntity extends ThrowableItemProjectile {
         this.orbMode = orbMode != null ? orbMode : OrbMode.STASIS;
     }
 
-    public ChronoOrbEntity(Level level, LivingEntity thrower, ItemStack stack, boolean stasisMode) {
-        this(level, thrower, stack, stasisMode ? OrbMode.STASIS : OrbMode.SLOW);
-    }
-
-    public ChronoOrbEntity(Level level, double x, double y, double z, ItemStack stack, boolean stasisMode) {
-        this(level, x, y, z, stack, stasisMode ? OrbMode.STASIS : OrbMode.SLOW);
-    }
-
-    public OrbMode getOrbMode() {
-        return orbMode;
-    }
-
     @Override
     protected Item getDefaultItem() {
         return ModRegistry.CHRONO_ORB_ITEM;

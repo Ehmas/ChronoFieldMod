@@ -85,7 +85,9 @@ public final class RewindMarks {
         entity.setXRot(snapshot.xRot());
         entity.setDeltaMovement(Vec3.ZERO);
         entity.resetFallDistance();
-        entity.setHealth(Math.min(snapshot.health(), entity.getMaxHealth()));
+        if (snapshot.health() > 0.0f) {
+            entity.setHealth(Math.min(snapshot.health(), entity.getMaxHealth()));
+        }
         level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.x, p.y + entity.getBbHeight() * 0.5, p.z, 20, 0.3, 0.5, 0.3, 0.05);
         level.playSound(null, p.x, p.y, p.z, SoundEvents.CHORUS_FRUIT_TELEPORT, SoundSource.NEUTRAL, 0.8f, 0.7f);
     }

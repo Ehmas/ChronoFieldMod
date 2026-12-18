@@ -155,11 +155,13 @@ public abstract class ServerLevelMixin {
             CallbackInfo ci
     ) {
         ServerLevel level = (ServerLevel) (Object) this;
-        FrozenExplosions.Call call = new FrozenExplosions.Call(new Vec3(x, y, z), radius, fire, explosionInteraction,
-                smallParticle, largeParticle, blockParticles, sound);
-        if (FrozenExplosions.onExplode(level, call)) {
-            ci.cancel();
-            return;
+        if (ChronoFieldManager.anyOperationalStasis() || FrozenExplosions.hasReplayMask()) {
+            FrozenExplosions.Call call = new FrozenExplosions.Call(new Vec3(x, y, z), radius, fire, explosionInteraction,
+                    smallParticle, largeParticle, blockParticles, sound);
+            if (FrozenExplosions.onExplode(level, call)) {
+                ci.cancel();
+                return;
+            }
         }
         TemporalTickScheduler.onExplosion(level, x, y, z);
     }

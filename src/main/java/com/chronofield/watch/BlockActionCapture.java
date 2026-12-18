@@ -29,6 +29,13 @@ public final class BlockActionCapture {
         depth = 0;
     }
 
+    /** Resets capture state if a prior hook threw an exception mid-action so future captures still work. */
+    static void resetIfLeaked() {
+        if (depth != 0 || current != null || actor != null) {
+            clear();
+        }
+    }
+
     public static void begin(ServerPlayer player, ItemStack refund) {
         if (depth++ > 0) return; // nested call: part of the outer action
         long sequence = PocketWatchRewinder.nextSequence(player);
@@ -70,7 +77,7 @@ public final class BlockActionCapture {
     /** Returns false for actions that changed nothing or that cannot be reversed safely. */
     private static boolean finish(BlockAction action) {
         if (action.unsafe) return false;
-        ChronoFieldManager manager = ChronoFieldManager.get(action.level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(action.level);
         var iterator = action.before.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<BlockPos, BlockState> entry = iterator.next();
@@ -87,7 +94,8 @@ public final class BlockActionCapture {
                 continue;
             }
             // Containers would spill or swallow their contents; loop playback restores blocks on its own
-            if (before.hasBlockEntity() || after.hasBlockEntity() || manager.isLoopVirtualAt(pos)) return false;
+            if (before.hasBlockEntity() || after.hasBlockEntity()
+                    || (manager != null && manager.isLoopVirtualAt(pos))) return false;
             action.after.put(pos, after);
         }
         return !action.before.isEmpty();

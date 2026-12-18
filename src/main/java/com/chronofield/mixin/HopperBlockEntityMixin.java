@@ -119,5 +119,9 @@ public abstract class HopperBlockEntityMixin {
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
         if (manager == null || !manager.hasRecordingFields()) return;
         manager.forgetHistoryAt(pos);
+        BlockState state = hopper.getBlockState();
+        if (state.hasProperty(HopperBlock.FACING)) {
+            manager.forgetHistoryAt(pos.relative(state.getValue(HopperBlock.FACING)));
+        }
     }
 }

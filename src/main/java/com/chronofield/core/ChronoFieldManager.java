@@ -61,10 +61,13 @@ public final class ChronoFieldManager {
     /** Sync rounds since every field was last sent whether it changed or not (refreshes HUD telemetry). */
     private int syncRoundsSinceRefresh = 0;
     private static final int SYNC_REFRESH_ROUNDS = 10;
-    /** What each field looked like to clients when it was last sent in a periodic sync. */
-    private final Map<String, List<Object>> lastSyncSignature = new HashMap<>();
+    /** 128-bit fingerprint of what each field looked like to clients when it was last sent in a periodic sync. */
+    private final Map<String, long[]> lastSyncSignature = new HashMap<>();
+    /** Nearby players that have already received the current field state, mapped to their last-sent exempt flag. */
+    private final Map<String, Map<UUID, Boolean>> syncedPlayersByField = new HashMap<>();
     /** FieldSync packets sent, for the performance test. */
     private long fieldSyncPacketsSent;
+    private int chunkVerifyTickCounter = 0;
     private boolean hasOperationalStasis = false;
     private boolean hasRecordingFields = false;
 
@@ -183,6 +186,9 @@ public final class ChronoFieldManager {
             mgr.phaseShiftPhysics.clear();
             mgr.frozenExplosions.clear();
             mgr.spatialIndex.clear();
+            mgr.singleEntityStasis.clear();
+            mgr.lastSyncSignature.clear();
+            mgr.syncedPlayersByField.clear();
         }
         refreshAnyOperationalStasis();
     }
@@ -309,7 +315,7 @@ public final class ChronoFieldManager {
             removeField(oldestTemp.getId());
         }
 
-        long order = savedData.allocateOrder();
+        long order = savedData.allocateTransientOrder();
         String id = idPrefix + order;
         ChronoField field = ChronoField.createSphere(id, order, center, radius, mode, scale);
         field.setCreativeMode(true);
@@ -351,6 +357,8 @@ public final class ChronoFieldManager {
             }
         }
         savedData.setDirty();
+        lastSyncSignature.remove(id);
+        syncedPlayersByField.remove(id);
         broadcastFieldRemove(id);
         return true;
     }
@@ -465,12 +473,15 @@ public final class ChronoFieldManager {
     public void moveSphereField(ChronoField field, Vec3 center) {
         if (field.getCenter().distanceToSqr(center) < 1.0e-4) return;
         field.setSphereBounds(center, field.getRadius());
+        field.markChunkStatusDirty();
         spatialIndex.indexField(field);
         broadcastFieldSync(field);
     }
 
     public void reindexField(ChronoField field) {
+        field.markChunkStatusDirty();
         spatialIndex.indexField(field);
+        refreshCachedFlags();
         savedData.setDirty();
         broadcastFieldSync(field);
     }
@@ -478,6 +489,11 @@ public final class ChronoFieldManager {
     public void markDirtyAndSync(ChronoField field) {
         refreshCachedFlags();
         savedData.setDirty();
+        broadcastFieldSync(field);
+    }
+
+    public void onFieldOperationalStateChanged(ChronoField field) {
+        refreshCachedFlags();
         broadcastFieldSync(field);
     }
 
@@ -511,7 +527,10 @@ public final class ChronoFieldManager {
     private void endLocalStasis(UUID entityId) {
         Entity e = level.getEntity(entityId);
         if (e != null) {
-            phaseShiftPhysics.updateBoundaryState(e, 1.0, false);
+            ResolvedFieldState remaining = resolveAt(e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ(), e);
+            if (remaining.effectiveMode() != TimeMode.REWIND) {
+                phaseShiftPhysics.updateBoundaryState(e, remaining.effectiveScale(), remaining.primaryField() != null);
+            }
             broadcastEntityStasis(e, 0);
         }
     }
@@ -529,13 +548,19 @@ public final class ChronoFieldManager {
     public void onChunkStatusChanged(ChunkPos chunkPos) {
         List<ChronoField> fields = spatialIndex.getFieldsInChunk(chunkPos.x(), chunkPos.z());
         if (fields == null || fields.isEmpty()) return;
+        boolean changedAny = false;
         for (ChronoField field : fields) {
             boolean allLoaded = spatialIndex.areAllFieldChunksLoaded(level, field);
+            field.clearChunkStatusDirty();
             boolean shouldPause = !allLoaded;
             if (field.isPausedUnloadedChunk() != shouldPause) {
                 field.setPausedUnloadedChunk(shouldPause);
+                changedAny = true;
                 broadcastFieldSync(field);
             }
+        }
+        if (changedAny) {
+            refreshCachedFlags();
         }
     }
 
@@ -569,6 +594,23 @@ public final class ChronoFieldManager {
             return ResolvedFieldState.NORMAL;
         }
 
+        // Fast path for the overwhelmingly common single-field-per-chunk case (zero heap allocation!)
+        int count = candidates.size();
+        if (count == 1) {
+            ChronoField f = candidates.get(0);
+            if (!f.isOperational() || !f.contains(x, y, z)) return ResolvedFieldState.NORMAL;
+            if (subjectEntity instanceof Player p) {
+                if (f.isPlayerExempt(p)) return ResolvedFieldState.NORMAL;
+            } else if (subjectEntity != null) {
+                if (!f.affectsEntity(subjectEntity)) return ResolvedFieldState.NORMAL;
+                if (subjectEntity.isVehicle() && carriesExemptPlayer(subjectEntity, f)) return ResolvedFieldState.NORMAL;
+            } else if (!f.affectsBlocks()) {
+                return ResolvedFieldState.NORMAL;
+            }
+            return f.getResolvedState();
+        }
+
+        ChronoField first = null;
         ChronoField best = null;
         int matchCount = 0;
         double productScale = 1.0;
@@ -579,7 +621,7 @@ public final class ChronoFieldManager {
         ChronoField newest = null;
         ChronoField stasisOrRewind = null;
 
-        for (int i = 0; i < candidates.size(); i++) {
+        for (int i = 0; i < count; i++) {
             ChronoField f = candidates.get(i);
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
             if (subjectEntity instanceof Player p) {
@@ -592,38 +634,58 @@ public final class ChronoFieldManager {
                 if (!f.affectsBlocks()) continue;
             }
 
+            if (matchCount == 0) {
+                first = f;
+                matchCount = 1;
+                continue;
+            }
+            if (matchCount == 1) {
+                // Lazily initialize overlap accumulators from the first match only when a 2nd field overlaps!
+                best = first;
+                newest = first;
+                double s0 = first.getEffectiveTimeScale();
+                TimeMode m0 = first.getMode();
+                if (m0 == TimeMode.STASIS || m0 == TimeMode.REWIND) {
+                    stasisOrRewind = first;
+                } else if (m0 == TimeMode.DILATION) {
+                    productScale = s0;
+                }
+                minScale = s0;
+                minField = first;
+                maxScale = s0;
+                maxField = first;
+            }
             matchCount++;
-            if (best == null || f.getPriority() > best.getPriority()) {
+            if (f.getPriority() > best.getPriority()) {
                 best = f;
             }
-            if (newest == null || f.getCreatedOrder() > newest.getCreatedOrder()) {
+            if (f.getCreatedOrder() > newest.getCreatedOrder()) {
                 newest = f;
             }
             double s = f.getEffectiveTimeScale();
-            if (f.getMode() == TimeMode.STASIS || f.getMode() == TimeMode.REWIND) {
+            TimeMode m = f.getMode();
+            if (m == TimeMode.STASIS || m == TimeMode.REWIND) {
                 if (stasisOrRewind == null || f.getPriority() >= stasisOrRewind.getPriority()) {
                     stasisOrRewind = f;
                 }
-            }
-            if (f.getMode() == TimeMode.DILATION) {
+            } else if (m == TimeMode.DILATION) {
                 productScale *= s;
             }
-            if (minField == null || s < minScale || (s == minScale && f.getPriority() > minField.getPriority())) {
+            if (s < minScale || (s == minScale && f.getPriority() > minField.getPriority())) {
                 minScale = s;
                 minField = f;
             }
-            if (maxField == null || s > maxScale || (s == maxScale && f.getPriority() > maxField.getPriority())) {
+            if (s > maxScale || (s == maxScale && f.getPriority() > maxField.getPriority())) {
                 maxScale = s;
                 maxField = f;
             }
         }
 
-        if (matchCount == 0 || best == null) {
+        if (matchCount == 0) {
             return ResolvedFieldState.NORMAL;
         }
-
         if (matchCount == 1) {
-            return new ResolvedFieldState(best, best.getMode(), best.getEffectiveTimeScale(), best.getTicksToRunThisServerTick());
+            return first.getResolvedState();
         }
 
         OverlapRule rule = ChronoFieldConfig.get().getOverlapRule();
@@ -731,22 +793,21 @@ public final class ChronoFieldManager {
             }
         }
 
-        // Update Chrono-Links: propagate analog redstone ONLY when the source Anchor is in ANALOG_SPEED mode
-        // (so Synchronized Anchor Chains in Ignore/Toggle/Rewind Pulse mode never get pinned to 0.05x!)
-        for (ChronoField field : savedData.getFieldsMap().values()) {
-            String linkedId = field.getLinkedRedstoneFieldId();
-            if (linkedId != null) {
-                int analogPower = resolveChainAnalogPower(linkedId);
-                field.setRedstoneOverridePower(analogPower);
-            }
-        }
+        // Update Chrono-Links, check chunk loaded safety (only when dirty or every 40t), advance accumulators
+        boolean periodicChunkVerify = (++chunkVerifyTickCounter >= 40);
+        if (periodicChunkVerify) chunkVerifyTickCounter = 0;
 
-        // Check chunk loaded safety, advance fractional accumulators, open causality tick buckets
         boolean stasis = false;
         boolean recording = false;
         for (ChronoField field : savedData.getFieldsMap().values()) {
-            boolean allLoaded = spatialIndex.areAllFieldChunksLoaded(level, field);
-            field.setPausedUnloadedChunk(!allLoaded);
+            String linkedId = field.getLinkedRedstoneFieldId();
+            if (linkedId != null) {
+                field.setRedstoneOverridePower(resolveChainAnalogPower(linkedId));
+            }
+            if (periodicChunkVerify || field.isChunkStatusDirty()) {
+                field.setPausedUnloadedChunk(!spatialIndex.areAllFieldChunksLoaded(level, field));
+                field.clearChunkStatusDirty();
+            }
             field.advanceTickAccumulator();
 
             if (!field.isTemporary()) {
@@ -805,6 +866,7 @@ public final class ChronoFieldManager {
                         // Buffer exhausted: cleanly release rewound entities & restore post-rewind mode
                         field.getCausalityRecorder().releaseRewoundEntities(level);
                         field.finishRewind();
+                        refreshCachedFlags();
                         broadcastFieldSync(field);
                         break;
                     }
@@ -813,6 +875,7 @@ public final class ChronoFieldManager {
                 if (field.getRewindRemainingTicks() <= 0 && field.getMode() == TimeMode.REWIND) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);
                     field.finishRewind();
+                    refreshCachedFlags();
                     broadcastFieldSync(field);
                 }
             } else if (!field.isTemporary()) {
@@ -830,6 +893,7 @@ public final class ChronoFieldManager {
                 double speed = field.getRewindSpeed();
                 int durationTicks = Math.max(1, (int) Math.ceil(autoRewindHistory / Math.abs(speed)));
                 field.startRewind(durationTicks, speed);
+                refreshCachedFlags();
                 broadcastFieldSync(field);
                 propagateChainRewind(field, durationTicks, speed);
                 notifyNearbyPlayers(field.getCenter(), field.getRadius() + 24.0,
@@ -871,44 +935,109 @@ public final class ChronoFieldManager {
                     double scale = field.getEffectiveTimeScale();
                     boolean clientsStepIt = field.getMode() == TimeMode.DILATION && field.isOperational()
                             && Math.abs(scale - Math.rint(scale)) > 1.0E-6;
-                    List<Object> signature = syncSignature(field, followers);
-                    List<Object> previous = lastSyncSignature.put(field.getId(), signature);
-                    if (refresh || clientsStepIt || !signature.equals(previous)) {
+                    long[] prevSig = lastSyncSignature.get(field.getId());
+                    boolean sigChanged = updateSyncSignature(field, followers, prevSig);
+                    if (prevSig == null) {
+                        prevSig = new long[2];
+                        computeSyncSignature(field, followers, prevSig);
+                        lastSyncSignature.put(field.getId(), prevSig);
+                        sigChanged = true;
+                    }
+                    if (refresh || clientsStepIt || sigChanged) {
                         broadcastFieldSync(field, followers);
+                    } else {
+                        syncNewlyEnteredOrChangedPlayers(field, followers);
                     }
                 }
                 if (lastSyncSignature.size() > allFields.size()) {
                     lastSyncSignature.keySet().retainAll(savedData.getFieldsMap().keySet());
+                }
+                if (syncedPlayersByField.size() > allFields.size()) {
+                    syncedPlayersByField.keySet().retainAll(savedData.getFieldsMap().keySet());
                 }
             }
         }
     }
 
     /**
-     * Everything a client sees of a field, except the per-tick telemetry: tick time, flux noise below one
-     * unit, and the rewind history only to the second (it grows every tick while it fills up). Includes which nearby players are exempt: becoming a spectator changes that.
+     * Zero-allocation 128-bit fingerprint of everything a client sees of a field, except per-tick telemetry:
+     * tick time, flux noise below one unit, and rewind history only to the second.
+     * Per-player range entry and exemption changes are tracked separately in {@link #syncedPlayersByField}.
      */
-    private List<Object> syncSignature(ChronoField field, int followers) {
+    private boolean updateSyncSignature(ChronoField field, int followers, @Nullable long[] prev) {
+        if (prev == null) return true;
+        long old0 = prev[0];
+        long old1 = prev[1];
+        computeSyncSignature(field, followers, prev);
+        return prev[0] != old0 || prev[1] != old1;
+    }
+
+    private static void computeSyncSignature(ChronoField field, int followers, long[] out) {
         LoopRecorder loop = field.getLoopRecorder();
         Vec3 c = field.getCenter();
-        List<Object> sig = new ArrayList<>(40);
-        Collections.addAll(sig, c.x, c.y, c.z, field.getRadius(), field.getShape(), field.getBoundingBox(), field.getMode(),
-                field.getConfiguredTimeScale(), field.getEffectiveTimeScale(), field.getTickAccumulator(),
-                field.isActive(), field.isPausedUnloadedChunk(), field.isStarvedOfFlux(), field.isOverloaded(),
-                Math.round(field.getLastReportedFlux()), Math.round(field.getLastReportedMaxFlux()),
-                field.getCausalityRecorder().recordedTickCount() / 20, field.getMaxRewindTicks(), field.getRewindSpeed(),
-                field.isAutoRewindOnExplosion(), field.getRewindRemainingTicks(), field.getPriority(),
-                loop.getState(), loop.getProgress(), loop.getRecordedLayerCount(), loop.getMaxLayers(),
-                field.getExemptionMode(), field.isCreativeMode(), field.getVisibility(), field.getFilterMode(),
-                field.getFilteredEntityTypes().size(), field.getFilteredEntityTypes().hashCode(),
-                field.getLinkedRedstoneFieldId(), followers);
-        double maxDist = field.getRadius() + 128.0;
-        for (ServerPlayer player : level.players()) {
-            if (player.position().distanceToSqr(c) <= maxDist * maxDist && field.isPlayerExempt(player)) {
-                sig.add(player.getUUID());
-            }
-        }
-        return sig;
+        AABB b = field.getBoundingBox();
+        long h1 = 0x9E3779B97F4A7C15L;
+        long h2 = 0xBF58476D1CE4E5B9L;
+        h1 = mix64(h1, Double.doubleToLongBits(c.x));          h2 = mix64b(h2, Double.doubleToLongBits(c.x));
+        h1 = mix64(h1, Double.doubleToLongBits(c.y));          h2 = mix64b(h2, Double.doubleToLongBits(c.y));
+        h1 = mix64(h1, Double.doubleToLongBits(c.z));          h2 = mix64b(h2, Double.doubleToLongBits(c.z));
+        h1 = mix64(h1, Double.doubleToLongBits(field.getRadius())); h2 = mix64b(h2, Double.doubleToLongBits(field.getRadius()));
+        h1 = mix64(h1, Double.doubleToLongBits(b.minX));       h2 = mix64b(h2, Double.doubleToLongBits(b.minX));
+        h1 = mix64(h1, Double.doubleToLongBits(b.minY));       h2 = mix64b(h2, Double.doubleToLongBits(b.minY));
+        h1 = mix64(h1, Double.doubleToLongBits(b.minZ));       h2 = mix64b(h2, Double.doubleToLongBits(b.minZ));
+        h1 = mix64(h1, Double.doubleToLongBits(b.maxX));       h2 = mix64b(h2, Double.doubleToLongBits(b.maxX));
+        h1 = mix64(h1, Double.doubleToLongBits(b.maxY));       h2 = mix64b(h2, Double.doubleToLongBits(b.maxY));
+        h1 = mix64(h1, Double.doubleToLongBits(b.maxZ));       h2 = mix64b(h2, Double.doubleToLongBits(b.maxZ));
+        h1 = mix64(h1, Double.doubleToLongBits(field.getConfiguredTimeScale())); h2 = mix64b(h2, Double.doubleToLongBits(field.getConfiguredTimeScale()));
+        h1 = mix64(h1, Double.doubleToLongBits(field.getEffectiveTimeScale()));  h2 = mix64b(h2, Double.doubleToLongBits(field.getEffectiveTimeScale()));
+        h1 = mix64(h1, Double.doubleToLongBits(field.getTickAccumulator()));     h2 = mix64b(h2, Double.doubleToLongBits(field.getTickAccumulator()));
+        h1 = mix64(h1, Double.doubleToLongBits(field.getRewindSpeed()));         h2 = mix64b(h2, Double.doubleToLongBits(field.getRewindSpeed()));
+        h1 = mix64(h1, Math.round(field.getLastReportedFlux()));                 h2 = mix64b(h2, Math.round(field.getLastReportedFlux()));
+        h1 = mix64(h1, Math.round(field.getLastReportedMaxFlux()));              h2 = mix64b(h2, Math.round(field.getLastReportedMaxFlux()));
+        long packedFlags = (field.getShape().ordinal() & 7L)
+                | ((field.getMode().ordinal() & 7L) << 3)
+                | ((field.getExemptionMode().ordinal() & 7L) << 6)
+                | ((field.getVisibility().ordinal() & 7L) << 9)
+                | ((field.getFilterMode().ordinal() & 7L) << 12)
+                | ((loop.getState().ordinal() & 7L) << 15)
+                | (field.isActive() ? (1L << 18) : 0L)
+                | (field.isPausedUnloadedChunk() ? (1L << 19) : 0L)
+                | (field.isStarvedOfFlux() ? (1L << 20) : 0L)
+                | (field.isOverloaded() ? (1L << 21) : 0L)
+                | (field.isAutoRewindOnExplosion() ? (1L << 22) : 0L)
+                | (field.isCreativeMode() ? (1L << 23) : 0L)
+                | (field.getCausalityRecorder().recordedTickCount() > 0 ? (1L << 24) : 0L)
+                | ((long) Float.floatToIntBits(loop.getProgress()) << 32);
+        h1 = mix64(h1, packedFlags);                           h2 = mix64b(h2, packedFlags);
+        long packedInts1 = ((long) field.getMaxRewindTicks() << 32)
+                | (field.getRewindRemainingTicks() & 0xFFFFFFFFL);
+        h1 = mix64(h1, packedInts1);                           h2 = mix64b(h2, packedInts1);
+        long packedInts2 = ((long) field.getPriority() << 32)
+                | (followers & 0xFFFFFFFFL);
+        h1 = mix64(h1, packedInts2);                           h2 = mix64b(h2, packedInts2);
+        long packedInts3 = ((long) loop.getRecordedLayerCount() << 48)
+                | ((long) (loop.getMaxLayers() & 0xFFFF) << 32)
+                | (field.getFilteredEntityTypes().size() & 0xFFFFL);
+        h1 = mix64(h1, packedInts3);                           h2 = mix64b(h2, packedInts3);
+        int filterHash = field.getFilteredEntityTypes().hashCode();
+        String linked = field.getLinkedRedstoneFieldId();
+        int linkedHash = linked != null ? linked.hashCode() : 0;
+        long packedHashes = ((long) filterHash << 32) | (linkedHash & 0xFFFFFFFFL);
+        h1 = mix64(h1, packedHashes);                          h2 = mix64b(h2, packedHashes);
+        out[0] = h1;
+        out[1] = h2;
+    }
+
+    private static long mix64(long h, long v) {
+        h ^= v;
+        h *= 0x9E3779B97F4A7C15L;
+        return h ^ (h >>> 31);
+    }
+
+    private static long mix64b(long h, long v) {
+        h ^= Long.rotateLeft(v, 19);
+        h *= 0x94D049BB133111EBL;
+        return h ^ (h >>> 29);
     }
 
     public long getFieldSyncPacketsSent() {
@@ -936,8 +1065,21 @@ public final class ChronoFieldManager {
     }
 
     private int resolveChainAnalogPower(String sourceId) {
-        Set<String> visited = new HashSet<>();
-        String currentId = sourceId;
+        ChronoField first = savedData.getFieldsMap().get(sourceId);
+        if (first == null) return -1;
+        if (first.getAnchorPos() != null && level.isLoaded(first.getAnchorPos())) {
+            BlockEntity be = level.getBlockEntity(first.getAnchorPos());
+            if (be instanceof ChronoAnchorBlockEntity anchor
+                    && anchor.getRedstoneMode() == ChronoAnchorBlockEntity.REDSTONE_ANALOG_SPEED) {
+                return level.getBestNeighborSignal(first.getAnchorPos());
+            }
+        }
+        String nextId = first.getLinkedRedstoneFieldId();
+        if (nextId == null) return -1;
+
+        Set<String> visited = new HashSet<>(4);
+        visited.add(sourceId);
+        String currentId = nextId;
         while (currentId != null && visited.add(currentId)) {
             ChronoField source = savedData.getFieldsMap().get(currentId);
             if (source == null) return -1;
@@ -965,9 +1107,26 @@ public final class ChronoFieldManager {
     // ---- Multiplayer Networking Sync ----
 
     public void syncAllToPlayer(ServerPlayer player) {
+        ResourceKey<Level> dim = level.dimension();
         for (ChronoField field : savedData.getFieldsMap().values()) {
+            boolean exempt = field.isPlayerExempt(player);
             ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(
-                    level.dimension(), field, field.isPlayerExempt(player), countLinkedFollowers(field.getId())));
+                    dim, field, exempt, countLinkedFollowers(field.getId())));
+            double maxDist = field.getRadius() + 128.0;
+            if (player.position().distanceToSqr(field.getCenter()) <= maxDist * maxDist) {
+                syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>()).put(player.getUUID(), exempt);
+            }
+        }
+        if (!singleEntityStasis.isEmpty()) {
+            double maxDistSq = 128.0 * 128.0;
+            for (Map.Entry<UUID, Integer> entry : singleEntityStasis.entrySet()) {
+                int remaining = entry.getValue();
+                if (remaining <= 0) continue;
+                Entity entity = level.getEntity(entry.getKey());
+                if (entity != null && player.position().distanceToSqr(entity.position()) <= maxDistSq) {
+                    ModNetworking.sendToPlayer(player, new EntityStasisSyncPayload(entity.getId(), remaining));
+                }
+            }
         }
     }
 
@@ -980,11 +1139,47 @@ public final class ChronoFieldManager {
         ResourceKey<Level> dim = level.dimension();
         double maxDist = field.getRadius() + 128.0;
         double maxDistSq = maxDist * maxDist;
+        Map<UUID, Boolean> synced = syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>(4));
+        synced.clear();
         for (ServerPlayer player : level.players()) {
             if (player.position().distanceToSqr(field.getCenter()) <= maxDistSq) {
-                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, field.isPlayerExempt(player), followers));
+                boolean exempt = field.isPlayerExempt(player);
+                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers));
+                synced.put(player.getUUID(), exempt);
                 fieldSyncPacketsSent++;
             }
+        }
+    }
+
+    /**
+     * Sends an idle field only to players who newly entered its sync range or whose exemption
+     * status changed (e.g. toggling Spectator mode), avoiding redundant broadcasts to other players.
+     */
+    private void syncNewlyEnteredOrChangedPlayers(ChronoField field, int followers) {
+        Map<UUID, Boolean> synced = syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>(4));
+        ResourceKey<Level> dim = level.dimension();
+        Vec3 center = field.getCenter();
+        double enterDist = field.getRadius() + 128.0;
+        double enterDistSq = enterDist * enterDist;
+        double leaveDist = field.getRadius() + 160.0;
+        double leaveDistSq = leaveDist * leaveDist;
+
+        for (ServerPlayer player : level.players()) {
+            double distSq = player.position().distanceToSqr(center);
+            if (distSq <= enterDistSq) {
+                boolean exempt = field.isPlayerExempt(player);
+                Boolean prev = synced.get(player.getUUID());
+                if (prev == null || prev != exempt) {
+                    ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers));
+                    synced.put(player.getUUID(), exempt);
+                    fieldSyncPacketsSent++;
+                }
+            } else if (distSq > leaveDistSq) {
+                synced.remove(player.getUUID());
+            }
+        }
+        if (synced.size() > level.players().size()) {
+            synced.keySet().removeIf(uuid -> level.getServer().getPlayerList().getPlayer(uuid) == null);
         }
     }
 

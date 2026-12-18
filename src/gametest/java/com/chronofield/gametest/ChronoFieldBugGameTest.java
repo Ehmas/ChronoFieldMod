@@ -2,18 +2,24 @@ package com.chronofield.gametest;
 
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.client.ClientFieldCache;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
+import com.chronofield.core.FieldShape;
+import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.OverlapRule;
+import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronoOrbEntity;
 import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
+import com.chronofield.network.UpdateAnchorPayload;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -33,8 +39,10 @@ import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.equine.Horse;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
@@ -140,6 +148,12 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("capacitor accepts amethyst fuel and resonance bonus", this::capacitorItemFeedingAndResonance);
             scenario("bugfix_verify: rewind restores mob head rotation and fire state", this::rewindMobHeadAndFire);
             scenario("bugfix_verify: slow dilation slows redstone repeaters", this::slowDilationRedstone);
+            scenario("v12_verify: survival capacitor starts at 0 flux and preserves flux when mined", this::survivalCapacitorZeroStartAndPreservesFlux);
+            scenario("v12_verify: rewind blocks pickup_all double-click diamond dupe", this::rewindPickupAllAntiDupe);
+            scenario("v12_verify: ephemeral loop protects player items from shift-click loss", this::ephemeralLoopShiftClickProtected);
+            scenario("v12_verify: rewind does not duplicate stripped armor stand equipment", this::rewindArmorStandAntiDupe);
+            scenario("v12_verify: held frozen explosions are discarded when rewind begins", this::frozenExplosionClearedOnRewind);
+            scenario("v12_verify: multiplayer range-entry sync, custom box preservation, and survival stasis flag", this::multiplayerSyncAndConfigSafety);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             boolean runReloadFrozen = matchesFilter("a frozen item falls again after a restart");
@@ -1688,7 +1702,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
         context.waitTicks(25);
         server((level, player) -> {
             TemporalCapacitorBlockEntity cap = (TemporalCapacitorBlockEntity) level.getBlockEntity(c);
-            check(cap.getStoredFlux() > 2250.0, "Capacitor must continue charging with amethyst resonance");
+            check(cap.getStoredFlux() > 280.0, "Capacitor must continue charging with amethyst resonance: " + cap.getStoredFlux());
             level.setBlock(c.east(), Blocks.AIR.defaultBlockState(), 3);
             level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
         });
@@ -1828,5 +1842,250 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
         context.waitTicks(60);
         server((level, player) -> check(level.getBlockState(c).isAir(),
                 "the loop's past stayed in the world for good: " + level.getBlockState(c)));
+    }
+
+    // ---- v1.2 Survival, Anti-Dupe & Multiplayer Regression Scenarios ----
+
+    private void survivalCapacitorZeroStartAndPreservesFlux(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos capPos = c.above();
+        server((level, player) -> {
+            level.setBlock(capPos, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+            TemporalCapacitorBlockEntity cap = (TemporalCapacitorBlockEntity) level.getBlockEntity(capPos);
+            check(cap != null && cap.getStoredFlux() == 0.0,
+                    "newly placed capacitor must start at 0 flux, got=" + (cap != null ? cap.getStoredFlux() : -1));
+            TemporalCapacitorBlock.feed(level, capPos, player, new ItemStack(Items.AMETHYST_BLOCK, 1), false);
+            check(cap != null && cap.getStoredFlux() >= 1000.0, "capacitor should hold >= 1000 flux after feeding amethyst block");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+            player.gameMode.destroyBlock(capPos);
+        });
+        context.waitTicks(4);
+        AtomicReference<ItemStack> droppedStack = new AtomicReference<>(ItemStack.EMPTY);
+        server((level, player) -> {
+            List<ItemEntity> drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(capPos).inflate(4.0),
+                    e -> e.getItem().is(ModRegistry.TEMPORAL_CAPACITOR_ITEM));
+            check(drops.size() == 1, "mining capacitor in survival must drop 1 capacitor item, got=" + drops.size());
+            if (!drops.isEmpty()) {
+                droppedStack.set(drops.getFirst().getItem().copy());
+                drops.getFirst().discard();
+            }
+            double savedFlux = TemporalCapacitorBlockEntity.getStoredFluxFromStack(droppedStack.get());
+            check(savedFlux >= 1000.0, "dropped capacitor stack must preserve stored flux, got=" + savedFlux);
+
+            // Re-place the charged capacitor on the stone floor at capPos (c) and verify flux is restored!
+            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+            player.setItemInHand(InteractionHand.MAIN_HAND, droppedStack.get());
+            var hit = new BlockHitResult(Vec3.atCenterOf(c.below()), Direction.UP, c.below(), false);
+            droppedStack.get().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit));
+            TemporalCapacitorBlockEntity replaced = (TemporalCapacitorBlockEntity) level.getBlockEntity(c);
+            check(replaced != null && replaced.getStoredFlux() >= 1000.0,
+                    "re-placed capacitor must restore preserved flux, got=" + (replaced != null ? replaced.getStoredFlux() : -1));
+            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+        });
+    }
+
+    private void rewindPickupAllAntiDupe(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos chestPos = c;
+        server((level, player) -> {
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            Container chest = (Container) level.getBlockEntity(chestPos);
+            chest.setItem(0, new ItemStack(Items.DIAMOND, 4));
+            chest.setItem(1, new ItemStack(Items.DIAMOND, 4));
+            recording(level, "bt_pickup_all", c);
+        });
+        context.waitTicks(15);
+        try {
+            server((level, player) -> {
+                MenuProvider provider = level.getBlockState(chestPos).getMenuProvider(level, chestPos);
+                player.openMenu(provider);
+                // Put 1 diamond on cursor from slot 0, then double-click (PICKUP_ALL) slot 0 to vacuum slot 1 too!
+                player.containerMenu.clicked(0, 0, ContainerInput.PICKUP, player);
+                player.containerMenu.clicked(0, 0, ContainerInput.PICKUP_ALL, player);
+                // Place carried stack into player's inventory (slot 27 in a 27-slot chest menu)
+                player.containerMenu.clicked(27, 0, ContainerInput.PICKUP, player);
+                player.closeContainer();
+                check(player.getInventory().countItem(Items.DIAMOND) == 8,
+                        "precondition: player should have pulled all 8 diamonds via PICKUP_ALL, got="
+                                + player.getInventory().countItem(Items.DIAMOND));
+            });
+            context.waitTicks(5);
+            rewind("bt_pickup_all", 30);
+            server((level, player) -> {
+                int inPlayer = player.getInventory().countItem(Items.DIAMOND);
+                Container chest = (Container) level.getBlockEntity(chestPos);
+                int inChest = 0;
+                if (chest != null) {
+                    for (int i = 0; i < chest.getContainerSize(); i++) {
+                        if (chest.getItem(i).is(Items.DIAMOND)) inChest += chest.getItem(i).getCount();
+                    }
+                }
+                check(inPlayer + inChest == 8,
+                        "PICKUP_ALL rewind duplicated diamonds! player=" + inPlayer + " chest=" + inChest);
+            });
+        } finally {
+            removeField("bt_pickup_all");
+        }
+    }
+
+    private void ephemeralLoopShiftClickProtected(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos chestPos = c;
+        server((level, player) -> {
+            level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), 3);
+            startLoop(level, "bt_loop_shift", c);
+        });
+        context.waitTicks(45);
+        try {
+            server((level, player) -> {
+                player.getInventory().setItem(0, new ItemStack(Items.NETHERITE_INGOT, 5));
+                MenuProvider provider = level.getBlockState(chestPos).getMenuProvider(level, chestPos);
+                player.openMenu(provider);
+                // Slot 54 in a 27-slot chest menu is hotbar slot 0 (27 chest + 27 main inv + 0 hotbar)
+                player.containerMenu.clicked(54, 0, ContainerInput.QUICK_MOVE, player);
+                player.closeContainer();
+                check(player.getInventory().countItem(Items.NETHERITE_INGOT) == 5,
+                        "shift-clicking player item into a virtual loop chest must not consume it! left="
+                                + player.getInventory().countItem(Items.NETHERITE_INGOT));
+            });
+        } finally {
+            removeField("bt_loop_shift");
+        }
+    }
+
+    private void rewindArmorStandAntiDupe(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<java.util.UUID> standId = new AtomicReference<>();
+        server((level, player) -> {
+            ArmorStand stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND);
+            stand.setPos(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+            stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+            level.addFreshEntity(stand);
+            standId.set(stand.getUUID());
+            recording(level, "bt_armor_rw", c);
+        });
+        context.waitTicks(10);
+        try {
+            server((level, player) -> {
+                Entity stand = level.getEntity(standId.get());
+                check(stand instanceof ArmorStand, "precondition: armor stand present");
+                if (stand != null) {
+                    stand.hurtServer(level, level.damageSources().playerAttack(player), 100.0f);
+                    stand.hurtServer(level, level.damageSources().playerAttack(player), 100.0f);
+                }
+            });
+            context.waitTicks(5);
+            server((level, player) -> {
+                // Collect dropped diamond helmet into player inventory, then simulate spending/stashing it
+                for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6.0))) {
+                    item.setNoPickUpDelay();
+                    item.playerTouch(player);
+                }
+                check(player.getInventory().countItem(Items.DIAMOND_HELMET) == 1,
+                        "precondition: player picked up diamond helmet from broken armor stand");
+                // Clear inventory to simulate stashing the helmet outside the field before Rewind
+                player.getInventory().clearContent();
+            });
+            context.waitTicks(5);
+            rewind("bt_armor_rw", 30);
+            server((level, player) -> {
+                int helmetsOnStands = 0;
+                for (ArmorStand stand : level.getEntitiesOfClass(ArmorStand.class, new AABB(c).inflate(6.0))) {
+                    if (stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET)) helmetsOnStands++;
+                }
+                int helmetsOnGround = onGround(level, c, Items.DIAMOND_HELMET);
+                check(helmetsOnStands == 0 && helmetsOnGround == 0,
+                        "rewind duplicated stripped ArmorStand helmet! onStands=" + helmetsOnStands + " onGround=" + helmetsOnGround);
+            });
+        } finally {
+            removeField("bt_armor_rw");
+        }
+    }
+
+    private void frozenExplosionClearedOnRewind(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos targetStone = c.offset(1, 0, 0);
+        server((level, player) -> {
+            level.setBlock(targetStone, Blocks.OBSIDIAN.defaultBlockState(), 3);
+            level.setBlock(c.offset(2, 0, 0), Blocks.SANDSTONE.defaultBlockState(), 3);
+            ChronoField field = ChronoFieldManager.get(level)
+                    .createSphereField("bt_frozen_boom_rw", Vec3.atCenterOf(c), 6.0, TimeMode.STASIS, 0.0, true);
+            field.setExemptionMode(ExemptionMode.ALL_PLAYERS);
+        });
+        context.waitTicks(12);
+        try {
+            server((level, player) -> {
+                level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5,
+                        3.0f, net.minecraft.world.level.Level.ExplosionInteraction.TNT);
+                check(ChronoFieldManager.get(level).getFrozenExplosions().heldCount() > 0,
+                        "precondition: Stasis should hold explosion");
+            });
+            context.waitTicks(2);
+            rewind("bt_frozen_boom_rw", 10);
+            context.waitTicks(10);
+            server((level, player) -> {
+                check(ChronoFieldManager.get(level).getFrozenExplosions().heldCount() == 0,
+                        "held explosion must be discarded when field enters Rewind");
+                check(level.getBlockState(c.offset(2, 0, 0)).is(Blocks.SANDSTONE),
+                        "discarded frozen explosion must NOT detonate sandstone after Rewind ends!");
+            });
+        } finally {
+            removeField("bt_frozen_boom_rw");
+        }
+    }
+
+    private void multiplayerSyncAndConfigSafety(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos anchorPos = c;
+        BlockPos capPos = c.east();
+        try {
+            // 1. Custom small offset Phase Caliper box (3x3x3, radius 1.5) must NOT be wiped by GUI updates!
+            server((level, player) -> {
+                level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+                ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                anchor.initializeField(level, player);
+                BlockPos p1 = anchorPos.offset(3, 0, 3);
+                BlockPos p2 = anchorPos.offset(5, 2, 5);
+                check(anchor.applyCustomBoxBounds(level, p1, p2, player), "precondition: custom 3x3x3 box applied");
+                ChronoField field = ChronoFieldManager.get(level).getField(anchor.getFieldId());
+                AABB originalBox = field.getBoundingBox();
+
+                UpdateAnchorPayload update = new UpdateAnchorPayload(
+                        anchorPos, TimeMode.STASIS, FieldShape.BOX, field.getRadius(), 0.0,
+                        ExemptionMode.LISTED_ONLY, 0, true, 200, 600, -1.0, false, 0, 1,
+                        FieldVisibility.FULL, TargetFilterMode.ALL, List.of(), UpdateAnchorPayload.Action.APPLY_SETTINGS
+                );
+                anchor.handleConfigUpdate(player, update);
+                check(field.getBoundingBox().equals(originalBox),
+                        "GUI settings update clobbered custom Phase Caliper box! before=" + originalBox + " after=" + field.getBoundingBox());
+
+                // 2. Survival Stasis anchor starts starved (0 flux) -> charging adjacent capacitor immediately flips hasOperationalStasis!
+                check(!ChronoFieldManager.get(level).hasOperationalStasis(),
+                        "starved survival stasis anchor must not mark operational stasis");
+                level.setBlock(capPos, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+                TemporalCapacitorBlock.feed(level, capPos, player, new ItemStack(Items.AMETHYST_BLOCK, 1), false);
+            });
+            context.waitTicks(2);
+            server((level, player) -> check(ChronoFieldManager.get(level).hasOperationalStasis(),
+                    "charging adjacent capacitor must immediately activate survival Stasis operational flag!"));
+
+            // 3. Range-entry sync: idle Stasis field created >200 blocks away must sync to client within 4 ticks of entering range!
+            BlockPos farPos = c.offset(220, 0, 0);
+            server((level, player) -> ChronoFieldManager.get(level)
+                    .createSphereField("bt_far_sync", Vec3.atCenterOf(farPos), 5.0, TimeMode.STASIS, 0.0, true));
+            context.waitTicks(4);
+            context.runOnClient(client -> check(ClientFieldCache.getField("bt_far_sync") == null,
+                    "precondition: far field >200 blocks away should not have been sent yet"));
+            standAt(Vec3.atBottomCenterOf(farPos).add(0, 0, -10));
+            context.waitTicks(4);
+            context.runOnClient(client -> check(ClientFieldCache.getField("bt_far_sync") != null,
+                    "idle field must sync immediately (within 4 ticks) when a player enters range!"));
+        } finally {
+            removeField("bt_far_sync");
+            server((level, player) -> {
+                level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(capPos, Blocks.AIR.defaultBlockState(), 3);
+            });
+        }
     }
 }

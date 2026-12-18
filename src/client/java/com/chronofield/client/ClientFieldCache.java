@@ -69,6 +69,9 @@ public final class ClientFieldCache {
         public FieldShape shape;
         public Vec3 center;
         public double radius;
+        private double radiusSq;
+        private double cx, cy, cz;
+        private double minX, minY, minZ, maxX, maxY, maxZ;
         public AABB box;
         public TimeMode mode;
         public double configuredScale;
@@ -115,9 +118,19 @@ public final class ClientFieldCache {
             double prevScale = this.effectiveScale;
 
             this.shape = p.shape();
-            this.center = new Vec3(p.cx(), p.cy(), p.cz());
+            this.cx = p.cx();
+            this.cy = p.cy();
+            this.cz = p.cz();
+            this.center = new Vec3(this.cx, this.cy, this.cz);
             this.radius = p.radius();
-            this.box = new AABB(p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(), p.maxZ());
+            this.radiusSq = this.radius * this.radius;
+            this.minX = p.minX();
+            this.minY = p.minY();
+            this.minZ = p.minZ();
+            this.maxX = p.maxX();
+            this.maxY = p.maxY();
+            this.maxZ = p.maxZ();
+            this.box = new AABB(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
             this.mode = p.mode();
             this.configuredScale = p.configuredScale();
             this.effectiveScale = p.effectiveScale();
@@ -182,12 +195,12 @@ public final class ClientFieldCache {
         }
 
         public boolean contains(double x, double y, double z) {
-            if (!box.contains(x, y, z)) return false;
+            if (x < minX || x >= maxX || y < minY || y >= maxY || z < minZ || z >= maxZ) return false;
             if (shape == FieldShape.SPHERE) {
-                double dx = x - center.x;
-                double dy = y - center.y;
-                double dz = z - center.z;
-                return (dx * dx + dy * dy + dz * dz) <= (radius * radius);
+                double dx = x - cx;
+                double dy = y - cy;
+                double dz = z - cz;
+                return (dx * dx + dy * dy + dz * dz) <= radiusSq;
             }
             return true;
         }
@@ -242,12 +255,19 @@ public final class ClientFieldCache {
         }
     }
 
+    private static final ClientField[] EMPTY_FIELDS = new ClientField[0];
     private static final Map<String, ClientField> FIELDS = new ConcurrentHashMap<>();
+    /** Snapshot array rebuilt only on add/remove/clear so hot render/collision paths iterate with zero allocation. */
+    private static volatile ClientField[] fieldArray = EMPTY_FIELDS;
     private static final Map<Integer, Integer> LOCAL_STASIS_ENTITIES = new ConcurrentHashMap<>();
     private static final java.util.Set<Integer> REWIND_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
     @Nullable
     private static ResourceKey<Level> currentDimension;
     private static volatile boolean hasOperationalStasis = false;
+
+    private static void rebuildFieldArray() {
+        fieldArray = FIELDS.isEmpty() ? EMPTY_FIELDS : FIELDS.values().toArray(EMPTY_FIELDS);
+    }
 
     private static void setOperationalStasis(boolean stasis) {
         hasOperationalStasis = stasis;
@@ -264,11 +284,11 @@ public final class ClientFieldCache {
     private ClientFieldCache() {}
 
     public static boolean hasAnyFields() {
-        return !FIELDS.isEmpty();
+        return fieldArray.length > 0;
     }
 
     public static boolean hasAnyActiveEffect() {
-        return !FIELDS.isEmpty() || !LOCAL_STASIS_ENTITIES.isEmpty();
+        return fieldArray.length > 0 || !LOCAL_STASIS_ENTITIES.isEmpty();
     }
 
     public static boolean hasOperationalStasisField() {
@@ -276,7 +296,9 @@ public final class ClientFieldCache {
     }
 
     private static void refreshOperationalStasis() {
-        for (ClientField f : FIELDS.values()) {
+        ClientField[] arr = fieldArray;
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
             if (f.isOperational() && f.mode == TimeMode.STASIS) {
                 setOperationalStasis(true);
                 return;
@@ -294,26 +316,33 @@ public final class ClientFieldCache {
     }
 
     public static void handleSync(FieldSyncPayload payload) {
+        boolean structureChanged = false;
         if (currentDimension != null && !currentDimension.equals(payload.dimension())) {
             FIELDS.clear();
             LOCAL_STASIS_ENTITIES.clear();
             REWIND_SYNCED_THIS_TICK.clear();
+            structureChanged = true;
         }
         currentDimension = payload.dimension();
-        FIELDS.compute(payload.fieldId(), (id, existing) -> {
-            if (existing == null) {
-                return new ClientField(payload);
-            }
+        ClientField existing = FIELDS.get(payload.fieldId());
+        if (existing == null) {
+            FIELDS.put(payload.fieldId(), new ClientField(payload));
+            structureChanged = true;
+        } else {
             existing.update(payload);
-            return existing;
-        });
+        }
+        if (structureChanged) {
+            rebuildFieldArray();
+        }
         refreshOperationalStasis();
     }
 
     public static void handleRemove(FieldRemovePayload payload) {
         if (currentDimension != null && !currentDimension.equals(payload.dimension())) return;
-        FIELDS.remove(payload.fieldId());
-        refreshOperationalStasis();
+        if (FIELDS.remove(payload.fieldId()) != null) {
+            rebuildFieldArray();
+            refreshOperationalStasis();
+        }
     }
 
     public static void handleEntityStasisSync(EntityStasisSyncPayload payload) {
@@ -329,16 +358,25 @@ public final class ClientFieldCache {
     }
 
     public static void clear() {
+        clearForDimension(null);
+    }
+
+    public static void clearForDimension(@Nullable ResourceKey<Level> dim) {
         FIELDS.clear();
+        fieldArray = EMPTY_FIELDS;
         LOCAL_STASIS_ENTITIES.clear();
         REWIND_SYNCED_THIS_TICK.clear();
-        currentDimension = null;
+        currentDimension = dim;
         setOperationalStasis(false);
     }
 
     public static Collection<ClientField> getFields() {
-        if (FIELDS.isEmpty()) return Collections.emptyList();
+        if (fieldArray.length == 0) return Collections.emptyList();
         return FIELDS.values();
+    }
+
+    public static ClientField[] getFieldArray() {
+        return fieldArray;
     }
 
     @Nullable
@@ -352,15 +390,13 @@ public final class ClientFieldCache {
             return;
         }
         if (currentDimension != null && !currentDimension.equals(dim)) {
-            FIELDS.clear();
-            LOCAL_STASIS_ENTITIES.clear();
-            REWIND_SYNCED_THIS_TICK.clear();
-            currentDimension = dim;
-            setOperationalStasis(false);
+            clearForDimension(dim);
             return;
         }
         boolean stasis = false;
-        for (ClientField f : FIELDS.values()) {
+        ClientField[] arr = fieldArray;
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
             f.clientTick();
             if (f.isOperational() && f.mode == TimeMode.STASIS) {
                 stasis = true;
@@ -412,9 +448,11 @@ public final class ClientFieldCache {
     private static ClientField findPrimaryMatching(
             double x, double y, double z, @Nullable Entity entity, boolean blockQuery, boolean skipLocalPlayerExempt
     ) {
-        if (FIELDS.isEmpty()) return null;
+        ClientField[] arr = fieldArray;
+        if (arr.length == 0) return null;
         ClientField chosen = null;
-        for (ClientField f : FIELDS.values()) {
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
             if (skipLocalPlayerExempt && f.localPlayerExempt) continue;
             if (entity != null && !(entity instanceof Player)) {
@@ -451,7 +489,9 @@ public final class ClientFieldCache {
             double minY = Math.min(from.y, toY), maxY = Math.max(from.y, toY);
             double minZ = Math.min(from.z, toZ), maxZ = Math.max(from.z, toZ);
             double first = 1.0;
-            for (ClientField f : FIELDS.values()) {
+            ClientField[] arr = fieldArray;
+            for (int i = 0; i < arr.length; i++) {
+                ClientField f = arr[i];
                 if (!f.isOperational() || f.mode != TimeMode.STASIS) continue;
                 AABB box = f.box;
                 if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
@@ -537,6 +577,11 @@ public final class ClientFieldCache {
     }
 
     public static float computeSubTickPartialTickForEntity(Entity entity, float vanillaPartialTick) {
+        if (entity.isVehicle() && !carriesLocalPlayer(entity)) {
+            for (Entity passenger : entity.getPassengers()) {
+                if (passenger instanceof Player) return vanillaPartialTick;
+            }
+        }
         ClientField field = findPrimaryAtForEntity(
                 entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity
         );

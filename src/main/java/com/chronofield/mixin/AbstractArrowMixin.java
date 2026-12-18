@@ -55,6 +55,11 @@ public abstract class AbstractArrowMixin {
                 : null;
     }
 
+    @Inject(method = "onHitEntity", at = @At("RETURN"))
+    private void chronofield$clearRememberedTarget(EntityHitResult hit, CallbackInfo ci) {
+        chronofield$beforeHit = null;
+    }
+
     /** Only after a hit that did harm: an arrow an enderman dodged or a shield stopped does nothing. */
     @Inject(method = "doPostHurtEffects", at = @At("HEAD"))
     private void chronofield$freezeTarget(LivingEntity living, CallbackInfo ci) {

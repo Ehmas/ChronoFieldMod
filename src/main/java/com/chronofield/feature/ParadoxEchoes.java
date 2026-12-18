@@ -1,5 +1,6 @@
 package com.chronofield.feature;
 
+import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.particles.ParticleTypes;
@@ -53,7 +54,9 @@ public final class ParadoxEchoes {
 
     /** Called after a creature took damage. */
     public static void onDamaged(LivingEntity victim, DamageSource source, float damage, boolean blocked) {
-        if (echoing || TimeDebts.isLanding() || blocked || damage <= 0.0f || !(victim.level() instanceof ServerLevel level)) return;
+        if (echoing || TimeDebts.isLanding() || blocked || damage <= 0.0f || !victim.isAlive()
+                || !(victim.level() instanceof ServerLevel level)) return;
+        if (source.getDirectEntity() instanceof EchoPhantomEntity) return;
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return;
         ItemStack weapon = source.getWeaponItem();
         if (!ModEnchantments.has(weapon, ModEnchantments.PARADOX)) return;
@@ -89,34 +92,40 @@ public final class ParadoxEchoes {
     }
 
     private static void land(ServerLevel level, ServerPlayer attacker, LivingEntity victim, Echo echo) {
+        boolean hurt;
         echoing = true;
         try {
             // The echo is the same hit again: the time the first one granted the victim must not stop it
             victim.setInvulnerableTime(0);
-            victim.hurtServer(level, echo.source(), echo.amount());
-            ModAdvancements.award(attacker, ModAdvancements.PARADOX);
-            if (echo.smash()) smash(level, attacker, victim, echo.heavySmash());
-            if (echo.lightning()) {
-                LightningBolt bolt = EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
-                if (bolt != null) {
-                    bolt.snapTo(Vec3.atBottomCenterOf(victim.blockPosition()));
-                    bolt.setCause(attacker);
-                    level.addFreshEntity(bolt);
-                    ModAdvancements.award(attacker, ModAdvancements.PARADOX_LIGHTNING);
-                    level.playSound(null, victim.getX(), victim.getY(), victim.getZ(),
-                            SoundEvents.TRIDENT_THUNDER, SoundSource.WEATHER, 5.0f, 1.0f);
+            hurt = victim.hurtServer(level, echo.source(), echo.amount());
+            if (hurt) {
+                ModAdvancements.award(attacker, ModAdvancements.PARADOX);
+                if (echo.smash()) smash(level, attacker, victim, echo.heavySmash());
+                if (echo.lightning()) {
+                    LightningBolt bolt = EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
+                    if (bolt != null) {
+                        bolt.snapTo(Vec3.atBottomCenterOf(victim.blockPosition()));
+                        bolt.setCause(attacker);
+                        level.addFreshEntity(bolt);
+                        ModAdvancements.award(attacker, ModAdvancements.PARADOX_LIGHTNING);
+                        level.playSound(null, victim.getX(), victim.getY(), victim.getZ(),
+                                SoundEvents.TRIDENT_THUNDER, SoundSource.WEATHER, 5.0f, 1.0f);
+                    }
                 }
             }
         } finally {
             echoing = false;
         }
+        if (!hurt) return;
         level.sendParticles(ParticleTypes.ENCHANTED_HIT, victim.getX(), victim.getY() + victim.getBbHeight() * 0.5,
                 victim.getZ(), 14, 0.3, 0.4, 0.3, 0.1);
         level.playSound(null, victim.getX(), victim.getY(), victim.getZ(),
                 SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.PLAYERS, 1.0f, 0.6f);
-        ItemStack held = attacker.getMainHandItem();
-        if (echo.source().getDirectEntity() == attacker && ModEnchantments.has(held, ModEnchantments.PARADOX)) {
-            held.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND);
+        if (!attacker.isRemoved()) {
+            ItemStack held = attacker.getMainHandItem();
+            if (echo.source().getDirectEntity() == attacker && ModEnchantments.has(held, ModEnchantments.PARADOX)) {
+                held.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND);
+            }
         }
     }
 

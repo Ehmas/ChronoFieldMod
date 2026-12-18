@@ -1,5 +1,7 @@
 package com.chronofield;
 
+import com.chronofield.block.RestorationSealBlockEntity;
+import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.command.ChronoFieldCommand;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoFieldManager;
@@ -24,6 +26,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
@@ -40,6 +43,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,10 +67,14 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_LEVEL_TICK.register(ChronophageSpawner::tick);
 
         // Chunk load/unload safety: auto-pause fields spanning unloaded chunks
-        ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) ->
-                ChronoFieldManager.get(level).onChunkStatusChanged(chunk.getPos()));
-        ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
-                ChronoFieldManager.get(level).onChunkStatusChanged(chunk.getPos()));
+        ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> {
+            ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+            if (mgr != null) mgr.onChunkStatusChanged(chunk.getPos());
+        });
+        ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+            ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+            if (mgr != null) mgr.onChunkStatusChanged(chunk.getPos());
+        });
 
         // Pocket Watch history, one sample per player per tick
         ServerTickEvents.END_SERVER_TICK.register(PocketWatchRewinder::tick);
@@ -92,26 +100,26 @@ public class ChronoFieldMod implements ModInitializer {
 
         // Sneak + Right-Click with fuel fills a capacitor in one go. Vanilla skips the block when a sneaking
         // player holds an item (the redstone would be placed instead), so this runs before that decision.
-        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (!player.isSecondaryUseActive() || player.isSpectator()) return net.minecraft.world.InteractionResult.PASS;
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!player.isSecondaryUseActive() || player.isSpectator()) return InteractionResult.PASS;
             if (!world.getBlockState(hit.getBlockPos()).is(ModRegistry.TEMPORAL_CAPACITOR_BLOCK)) {
-                return net.minecraft.world.InteractionResult.PASS;
+                return InteractionResult.PASS;
             }
-            net.minecraft.world.item.ItemStack stack = player.getItemInHand(hand);
-            if (com.chronofield.block.TemporalCapacitorBlock.getFuelFlux(stack.getItem()) <= 0.0) {
-                return net.minecraft.world.InteractionResult.PASS;
+            ItemStack stack = player.getItemInHand(hand);
+            if (TemporalCapacitorBlock.getFuelFlux(stack.getItem()) <= 0.0) {
+                return InteractionResult.PASS;
             }
-            if (!(world instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
-                return net.minecraft.world.InteractionResult.SUCCESS;
+            if (!(world instanceof ServerLevel serverLevel)) {
+                return InteractionResult.SUCCESS;
             }
-            if (!serverLevel.mayInteract(player, hit.getBlockPos())) return net.minecraft.world.InteractionResult.PASS;
-            return com.chronofield.block.TemporalCapacitorBlock.feed(serverLevel, hit.getBlockPos(), player, stack, true);
+            if (!serverLevel.mayInteract(player, hit.getBlockPos())) return InteractionResult.PASS;
+            return TemporalCapacitorBlock.feed(serverLevel, hit.getBlockPos(), player, stack, true);
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var playerId = handler.getPlayer().getUUID();
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
-            HeldProjectiles.forget(playerId);
+            HeldProjectiles.forget(server, playerId);
             ParadoxTwins.forget(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
@@ -140,7 +148,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(TimeDebts::allowDamage);
         // Ghost Workers record melee hits on creatures
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
-            if (amount > 0 && WorkerExecutor.isFairGame(victim)
+            if (amount > 0 && !ParadoxEchoes.isEchoing() && WorkerExecutor.isFairGame(victim)
                     && source.getDirectEntity() instanceof ServerPlayer player
                     && victim.level() instanceof ServerLevel serverLevel) {
                 TemporalTickScheduler.onPlayerAttack(serverLevel, player, victim, amount);
@@ -167,12 +175,12 @@ public class ChronoFieldMod implements ModInitializer {
         // Projectile-only Kinetic Storage for directly attackable frozen projectiles (e.g. Ghast Fireballs)
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!world.isClientSide() && world instanceof ServerLevel serverLevel
-                    && player instanceof ServerPlayer sp && !sp.isSpectator()
+                    && player instanceof ServerPlayer sp && !sp.isSpectator() && !sp.isDeadOrDying()
                     && entity instanceof Projectile proj
                     && !proj.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
-                ChronoFieldManager mgr = ChronoFieldManager.get(serverLevel);
-                if (mgr.getPhaseShiftPhysics().isLockedInStasis(proj.getUUID())
-                        || mgr.isEntityInLocalStasis(proj.getUUID())) {
+                ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(serverLevel);
+                if (mgr != null && (mgr.getPhaseShiftPhysics().isLockedInStasis(proj.getUUID())
+                        || mgr.isEntityInLocalStasis(proj.getUUID()))) {
                     mgr.getPhaseShiftPhysics().chargeFrozenProjectile(serverLevel, proj, sp.getLookAngle(), sp);
                     return InteractionResult.SUCCESS;
                 }
@@ -180,13 +188,26 @@ public class ChronoFieldMod implements ModInitializer {
             return InteractionResult.PASS;
         });
 
-        // Sync active ChronoFields when a player joins or changes dimensions
+        // Sync active ChronoFields when a player joins, changes dimensions, or respawns
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.getPlayer();
             ChronoFieldManager.get(player.level()).syncAllToPlayer(player);
         });
-        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
-                ChronoFieldManager.get(destination).syncAllToPlayer(player));
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+            var server = destination.getServer();
+            HourglassBubbles.stop(server, player.getUUID());
+            HeldProjectiles.forget(server, player.getUUID());
+            ChronoFieldManager.get(destination).syncAllToPlayer(player);
+        });
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            var server = newPlayer.level().getServer();
+            if (!alive) {
+                HourglassBubbles.stop(server, oldPlayer.getUUID());
+                HeldProjectiles.forget(server, oldPlayer.getUUID());
+                ParadoxTwins.forget(oldPlayer.getUUID());
+            }
+            ChronoFieldManager.get(newPlayer.level()).syncAllToPlayer(newPlayer);
+        });
 
         // Clean up managers on world unload / server stop
         ServerLevelEvents.UNLOAD.register((server, level) -> ChronoFieldManager.clearLevel(level));
@@ -196,7 +217,7 @@ public class ChronoFieldMod implements ModInitializer {
             PocketWatchRewinder.clearAll();
             BlockActionCapture.clear();
             BlockHistoryLog.clear();
-            com.chronofield.block.RestorationSealBlockEntity.clearHeld();
+            RestorationSealBlockEntity.clearHeld();
             HourglassBubbles.clearAll();
             HeldProjectiles.clearAll();
             ParadoxEchoes.clearAll();

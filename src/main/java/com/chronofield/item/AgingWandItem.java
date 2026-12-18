@@ -70,6 +70,9 @@ public class AgingWandItem extends Item {
                     : (before.isRandomlyTicking() ? InteractionResult.SUCCESS : InteractionResult.PASS);
         }
         ServerLevel serverLevel = (ServerLevel) level;
+        if (player != null && (!player.mayBuild() || !serverLevel.mayInteract(player, pos))) {
+            return InteractionResult.PASS;
+        }
         boolean changed;
         if (backwards) {
             BlockState target = younger(before);
@@ -92,6 +95,7 @@ public class AgingWandItem extends Item {
         boolean backwards = player.isShiftKeyDown();
         if (backwards == mob.isBaby()) return InteractionResult.PASS;
         if (!(player.level() instanceof ServerLevel level)) return InteractionResult.SUCCESS;
+        if (!level.mayInteract(player, target.blockPosition())) return InteractionResult.PASS;
         mob.setAge(backwards ? BABY_AGE : 0);
         effects(level, mob.getX(), mob.getY() + mob.getBbHeight() * 0.5, mob.getZ(), backwards);
         spend(stack, player, hand);

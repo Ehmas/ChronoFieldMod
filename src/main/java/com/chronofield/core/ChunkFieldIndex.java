@@ -85,10 +85,6 @@ public final class ChunkFieldIndex {
         return chunkMap.containsKey(ChunkPos.pack(chunkX, chunkZ));
     }
 
-    public boolean hasFieldsInChunk(long chunkKey) {
-        return chunkMap.containsKey(chunkKey);
-    }
-
     /**
      * Returns raw list of candidate fields in the chunk, or null if none (zero allocation fast path).
      */
@@ -145,10 +141,6 @@ public final class ChunkFieldIndex {
             }
         }
         return true;
-    }
-
-    public int indexedChunkCount() {
-        return chunkMap.size();
     }
 
     public void clear() {

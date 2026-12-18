@@ -1,8 +1,10 @@
 package com.chronofield.mixin;
 
+import com.chronofield.block.RestorationSealBlockEntity;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
+import com.chronofield.core.TimeMode;
 import com.chronofield.watch.BlockActionCapture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -57,7 +59,7 @@ public abstract class LevelMixin {
         if (!((Object) this instanceof ServerLevel serverLevel)) return;
 
         BlockActionCapture.onSetBlock(serverLevel, pos);
-        com.chronofield.block.RestorationSealBlockEntity.onSetBlock(serverLevel, pos, newState);
+        RestorationSealBlockEntity.onSetBlock(serverLevel, pos, newState);
 
         Deque<PendingMutation> stack = CHRONOFIELD$MUTATION_STACK.get();
 
@@ -77,7 +79,7 @@ public abstract class LevelMixin {
         for (int i = 0; i < candidates.size(); i++) {
             ChronoField f = candidates.get(i);
             if (!f.isOperational() || f.isTemporary() || !f.affectsBlocks() || !f.contains(pos)) continue;
-            if (f.getMode() != com.chronofield.core.TimeMode.REWIND
+            if (f.getMode() != TimeMode.REWIND
                     && !f.getCausalityRecorder().isApplyingRewind()
                     && !f.getLoopRecorder().isApplyingReset()) {
                 needsRecord = true;

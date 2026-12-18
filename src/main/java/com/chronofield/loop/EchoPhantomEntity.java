@@ -15,6 +15,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LeverBlock;
@@ -200,8 +201,10 @@ public class EchoPhantomEntity extends Entity {
         } else if (state.getBlock() instanceof LeverBlock lever) {
             lever.pull(state, level, pos, null);
         } else if (state.getBlock() instanceof DoorBlock door) {
-            door.setOpen(this, level, state, pos, !door.isOpen(state));
-        } else if (state.getBlock() instanceof TrapDoorBlock) {
+            if (door.type().canOpenByHand()) {
+                door.setOpen(this, level, state, pos, !door.isOpen(state));
+            }
+        } else if (state.getBlock() instanceof TrapDoorBlock && !state.is(Blocks.IRON_TRAPDOOR)) {
             if (state.hasProperty(TrapDoorBlock.OPEN)) {
                 boolean open = !state.getValue(TrapDoorBlock.OPEN);
                 level.setBlock(pos, state.setValue(TrapDoorBlock.OPEN, open), 10);
@@ -266,10 +269,5 @@ public class EchoPhantomEntity extends Entity {
         echo.absSnapTo(firstFrame.x(), firstFrame.y(), firstFrame.z(), firstFrame.yRot(), firstFrame.xRot());
         level.addFreshEntity(echo);
         return echo;
-    }
-
-    @Nullable
-    public static EchoPhantomEntity spawnForField(ServerLevel level, EntityType<EchoPhantomEntity> type, String fieldId, String playerName, EchoFrame firstFrame) {
-        return spawnForField(level, type, fieldId, playerName, 1, firstFrame);
     }
 }

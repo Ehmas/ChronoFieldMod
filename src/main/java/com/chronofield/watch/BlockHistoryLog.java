@@ -1,5 +1,6 @@
 package com.chronofield.watch;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -11,7 +12,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -31,7 +31,7 @@ public final class BlockHistoryLog {
     /** Positions logged per explosion. */
     private static final int MAX_PER_EXPLOSION = 512;
 
-    private static final Map<ResourceKey<Level>, LinkedHashMap<Long, ArrayDeque<Entry>>> LOGS = new HashMap<>();
+    private static final Map<ResourceKey<Level>, Long2ObjectLinkedOpenHashMap<ArrayDeque<Entry>>> LOGS = new HashMap<>();
 
     private BlockHistoryLog() {}
 
@@ -57,34 +57,33 @@ public final class BlockHistoryLog {
 
     /** Newest first. */
     public static List<Entry> history(ServerLevel level, BlockPos pos) {
-        LinkedHashMap<Long, ArrayDeque<Entry>> log = LOGS.get(level.dimension());
+        Long2ObjectLinkedOpenHashMap<ArrayDeque<Entry>> log = LOGS.get(level.dimension());
         ArrayDeque<Entry> entries = log != null ? log.get(pos.asLong()) : null;
         if (entries == null) return Collections.emptyList();
         return List.copyOf(entries);
     }
 
     static int size(ServerLevel level) {
-        LinkedHashMap<Long, ArrayDeque<Entry>> log = LOGS.get(level.dimension());
+        Long2ObjectLinkedOpenHashMap<ArrayDeque<Entry>> log = LOGS.get(level.dimension());
         return log != null ? log.size() : 0;
     }
 
     private static void record(ServerLevel level, BlockPos pos, Entry entry) {
-        LinkedHashMap<Long, ArrayDeque<Entry>> log = LOGS.computeIfAbsent(level.dimension(), k -> newLog());
+        Long2ObjectLinkedOpenHashMap<ArrayDeque<Entry>> log = LOGS.computeIfAbsent(
+                level.dimension(), k -> new Long2ObjectLinkedOpenHashMap<>(256));
         long key = pos.asLong();
-        ArrayDeque<Entry> entries = log.remove(key); // re-insert so busy positions are kept longest
-        if (entries == null) entries = new ArrayDeque<>(PER_POSITION);
-        entries.addFirst(entry);
-        while (entries.size() > PER_POSITION) entries.removeLast();
-        log.put(key, entries);
-    }
-
-    private static LinkedHashMap<Long, ArrayDeque<Entry>> newLog() {
-        return new LinkedHashMap<>(256) {
-            @Override
-            protected boolean removeEldestEntry(java.util.Map.Entry<Long, ArrayDeque<BlockHistoryLog.Entry>> eldest) {
-                return size() > MAX_POSITIONS;
+        ArrayDeque<Entry> entries = log.getAndMoveToLast(key);
+        if (entries == null) {
+            entries = new ArrayDeque<>(PER_POSITION);
+            log.putAndMoveToLast(key, entries);
+            if (log.size() > MAX_POSITIONS) {
+                log.removeFirst();
             }
-        };
+        }
+        entries.addFirst(entry);
+        if (entries.size() > PER_POSITION) {
+            entries.removeLast();
+        }
     }
 
     public static void clear() {

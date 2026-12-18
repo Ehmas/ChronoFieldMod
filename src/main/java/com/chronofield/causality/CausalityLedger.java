@@ -8,6 +8,13 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.SlotAccess;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.npc.InventoryCarrier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
@@ -135,20 +142,86 @@ public final class CausalityLedger {
         // If the container was broken and its spilled drops were collected and spent/stashed (never reclaimed),
         // strip those unreclaimed stacks from the restored container so breaking + stashing + rewinding cannot dupe.
         if (wasBroken && !pickups.isEmpty()) {
-            Iterator<Pickup> pit = pickups.values().iterator();
-            while (pit.hasNext()) {
-                Pickup pickup = pit.next();
-                if (pickup.recordedGameTime < restoredTick || pickup.stack.isEmpty()) continue;
-                if (pickup.sourcePos.distManhattan(pos) > 8) continue;
-                int stripped = removeMatchingFromContainer(container, pickup.stack, pickup.stack.getCount());
-                if (stripped > 0) {
-                    pickup.stack.shrink(stripped);
-                    if (pickup.stack.isEmpty()) {
-                        pit.remove();
+            stripPickedUpFromContainer(container, pos, restoredTick);
+        }
+    }
+
+    /** Strips any items from a respawned entity (ArmorStand, ItemFrame, ChestMinecart, Donkey, Mob...) that were already collected. */
+    public void reconcileRestoredEntity(ServerLevel level, Entity spawned, long restoredTick) {
+        BlockPos pos = spawned.blockPosition();
+        if (spawned instanceof Container container) {
+            reconcileRestoredContainer(level, pos, container, restoredTick, true);
+        }
+        if (pickups.isEmpty()) return;
+        if (spawned instanceof InventoryCarrier carrier) {
+            stripPickedUpFromContainer(carrier.getInventory(), pos, restoredTick);
+        }
+        if (spawned instanceof LivingEntity living) {
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                ItemStack equipped = living.getItemBySlot(slot);
+                if (!equipped.isEmpty() && stripPickedUpFromStack(equipped, pos, restoredTick) && equipped.isEmpty()) {
+                    living.setItemSlot(slot, ItemStack.EMPTY);
+                }
+            }
+        }
+        if (spawned instanceof ItemFrame frame) {
+            ItemStack held = frame.getItem();
+            if (!held.isEmpty()) {
+                ItemStack copy = held.copy();
+                if (stripPickedUpFromStack(copy, pos, restoredTick)) {
+                    frame.setItem(copy.isEmpty() ? ItemStack.EMPTY : copy, false);
+                }
+            }
+        }
+        if (spawned instanceof AbstractHorse horse) {
+            int size = horse.getInventorySize();
+            for (int i = 0; i < size; i++) {
+                SlotAccess access = horse.getSlot(AbstractHorse.INVENTORY_SLOT_OFFSET + i);
+                ItemStack stack = access.get();
+                if (!stack.isEmpty()) {
+                    ItemStack copy = stack.copy();
+                    if (stripPickedUpFromStack(copy, pos, restoredTick)) {
+                        access.set(copy.isEmpty() ? ItemStack.EMPTY : copy);
                     }
                 }
             }
         }
+    }
+
+    private void stripPickedUpFromContainer(Container container, BlockPos pos, long restoredTick) {
+        Iterator<Pickup> pit = pickups.values().iterator();
+        while (pit.hasNext()) {
+            Pickup pickup = pit.next();
+            if (pickup.recordedGameTime < restoredTick || pickup.stack.isEmpty()) continue;
+            if (pickup.sourcePos.distManhattan(pos) > 8) continue;
+            int stripped = removeMatchingFromContainer(container, pickup.stack, pickup.stack.getCount());
+            if (stripped > 0) {
+                pickup.stack.shrink(stripped);
+                if (pickup.stack.isEmpty()) {
+                    pit.remove();
+                }
+            }
+        }
+    }
+
+    private boolean stripPickedUpFromStack(ItemStack target, BlockPos pos, long restoredTick) {
+        boolean changed = false;
+        Iterator<Pickup> pit = pickups.values().iterator();
+        while (pit.hasNext() && !target.isEmpty()) {
+            Pickup pickup = pit.next();
+            if (pickup.recordedGameTime < restoredTick || pickup.stack.isEmpty()) continue;
+            if (pickup.sourcePos.distManhattan(pos) > 8) continue;
+            if (ItemStack.isSameItemSameComponents(target, pickup.stack)) {
+                int take = Math.min(target.getCount(), pickup.stack.getCount());
+                target.shrink(take);
+                pickup.stack.shrink(take);
+                changed = true;
+                if (pickup.stack.isEmpty()) {
+                    pit.remove();
+                }
+            }
+        }
+        return changed;
     }
 
     /**
@@ -221,9 +294,5 @@ public final class CausalityLedger {
         entries.clear();
         pickups.clear();
         consumed.clear();
-    }
-
-    public int entryCount() {
-        return entries.size();
     }
 }

@@ -51,14 +51,6 @@ public final class StasisEdge {
         return flight.start().add(move.scale(fraction));
     }
 
-    /** Puts the entity on the field's edge if its last move went past one. */
-    public static boolean stop(Entity entity, Flight flight, Fields fields) {
-        Vec3 stopPos = stopPosition(entity, flight, fields);
-        if (stopPos == null) return false;
-        entity.setPos(stopPos);
-        return true;
-    }
-
     /**
      * Fraction of {@code move}, starting at {@code from}, that ends just inside the field.
      * Returns 1 if the move never enters it, starts inside it, or already ends close to its edge.

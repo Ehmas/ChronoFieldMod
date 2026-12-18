@@ -15,6 +15,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 
 import java.util.Iterator;
@@ -56,8 +57,10 @@ public final class TimeDebts {
 
     /** From ALLOW_DAMAGE: false keeps the hit for later instead of letting it land. */
     public static boolean allowDamage(LivingEntity victim, DamageSource source, float amount) {
-        if (landing || amount <= 0.0f || !(victim.level() instanceof ServerLevel level)) return true;
+        if (landing || ParadoxEchoes.isEchoing() || amount <= 0.0f || !(victim.level() instanceof ServerLevel level)) return true;
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return true;
+        if (victim.isInvulnerableTo(level, source)) return true;
+        if (victim instanceof Player p && (p.isCreative() || p.isSpectator() || !attacker.canHarmPlayer(p))) return true;
         if (!ModEnchantments.has(source.getWeaponItem(), ModEnchantments.TIME_DEBT) || !isHeld(level, victim)) return true;
 
         Debt debt = DEBTS.get(victim.getUUID());
@@ -121,14 +124,15 @@ public final class TimeDebts {
                 it.remove();
                 continue;
             }
-            if (isHeld(level, victim)) continue;
-            it.remove();
             if (isRewound(level, victim)) {
+                it.remove();
                 // Played back to before the hits: they never happened
                 level.sendParticles(ParticleTypes.REVERSE_PORTAL, victim.getX(), victim.getY() + victim.getBbHeight() * 0.5,
                         victim.getZ(), 12, 0.3, 0.4, 0.3, 0.02);
                 continue;
             }
+            if (isHeld(level, victim)) continue;
+            it.remove();
             land(level, victim, debt);
         }
     }

@@ -37,6 +37,9 @@ public final class ChronoField {
     private FieldShape shape;
     private Vec3 center;
     private double radius;
+    private double radiusSq;
+    private double cx, cy, cz;
+    private double minX, minY, minZ, maxX, maxY, maxZ;
     private AABB box;
 
     // Temporal configuration
@@ -87,12 +90,15 @@ public final class ChronoField {
 
     // Chunk safety & TPS budget telemetry
     private boolean pausedUnloadedChunk = false;
+    private boolean chunkStatusDirty = true;
     private boolean starvedOfFlux = false;
     private boolean overloaded = false;
     private long nanosSpentThisTick = 0L;
     private float lastTickMs = 0.0f;
     private double lastReportedFlux = 0.0;
     private double lastReportedMaxFlux = 0.0;
+    @Nullable
+    private ChronoFieldManager.ResolvedFieldState cachedResolvedState;
 
     // Subsystems
     private final CausalityRecorder causalityRecorder = new CausalityRecorder();
@@ -108,6 +114,7 @@ public final class ChronoField {
                 ? new AABB(center.x - this.radius, center.y - this.radius, center.z - this.radius,
                 center.x + this.radius, center.y + this.radius, center.z + this.radius)
                 : box;
+        syncGeometryCache();
         this.mode = mode;
         this.configuredTimeScale = clampScaleForMode(mode, timeScale);
         this.effectiveTimeScale = this.configuredTimeScale;
@@ -159,6 +166,7 @@ public final class ChronoField {
         this.center = center;
         this.radius = Math.max(1.0, radius);
         recomputeSphereBox();
+        syncGeometryCache();
     }
 
     public void setBoxBounds(AABB box) {
@@ -166,6 +174,20 @@ public final class ChronoField {
         this.box = box;
         this.center = box.getCenter();
         this.radius = Math.max(1.0, Math.max(box.getXsize(), Math.max(box.getYsize(), box.getZsize())) * 0.5);
+        syncGeometryCache();
+    }
+
+    private void syncGeometryCache() {
+        this.cx = this.center.x;
+        this.cy = this.center.y;
+        this.cz = this.center.z;
+        this.radiusSq = this.radius * this.radius;
+        this.minX = this.box.minX;
+        this.minY = this.box.minY;
+        this.minZ = this.box.minZ;
+        this.maxX = this.box.maxX;
+        this.maxY = this.box.maxY;
+        this.maxZ = this.box.maxZ;
     }
 
     private void recomputeSphereBox() {
@@ -187,14 +209,14 @@ public final class ChronoField {
     }
 
     public boolean contains(double x, double y, double z) {
-        if (!box.contains(x, y, z)) {
+        if (x < minX || x >= maxX || y < minY || y >= maxY || z < minZ || z >= maxZ) {
             return false;
         }
         if (shape == FieldShape.SPHERE) {
-            double dx = x - center.x;
-            double dy = y - center.y;
-            double dz = z - center.z;
-            return (dx * dx + dy * dy + dz * dz) <= (radius * radius);
+            double dx = x - cx;
+            double dy = y - cy;
+            double dz = z - cz;
+            return (dx * dx + dy * dy + dz * dz) <= radiusSq;
         }
         return true;
     }
@@ -209,6 +231,10 @@ public final class ChronoField {
 
     public void setMode(TimeMode mode) {
         this.mode = mode;
+        if (mode != TimeMode.REWIND) {
+            this.rewindRemainingTicks = 0;
+            this.rewindAccumulator = 0.0;
+        }
         this.configuredTimeScale = clampScaleForMode(mode, this.configuredTimeScale);
     }
 
@@ -241,10 +267,6 @@ public final class ChronoField {
 
     public boolean isTemporary() {
         return temporaryTicksRemaining >= 0;
-    }
-
-    public int getTemporaryTicksRemaining() {
-        return temporaryTicksRemaining;
     }
 
     public void setTemporaryTicksRemaining(int ticks) {
@@ -390,10 +412,6 @@ public final class ChronoField {
         this.redstoneOverridePower = power;
     }
 
-    public int getRedstoneOverridePower() {
-        return redstoneOverridePower;
-    }
-
     public double getTickAccumulator() {
         return tickAccumulator;
     }
@@ -408,6 +426,33 @@ public final class ChronoField {
 
     public void setPausedUnloadedChunk(boolean pausedUnloadedChunk) {
         this.pausedUnloadedChunk = pausedUnloadedChunk;
+    }
+
+    public boolean isChunkStatusDirty() {
+        return chunkStatusDirty;
+    }
+
+    public void markChunkStatusDirty() {
+        this.chunkStatusDirty = true;
+    }
+
+    public void clearChunkStatusDirty() {
+        this.chunkStatusDirty = false;
+    }
+
+    /** Returns a cached ResolvedFieldState for single-field lookups without per-call heap allocation. */
+    public ChronoFieldManager.ResolvedFieldState getResolvedState() {
+        double scale = getEffectiveTimeScale();
+        ChronoFieldManager.ResolvedFieldState cached = this.cachedResolvedState;
+        if (cached != null && cached.effectiveMode() == this.mode
+                && Double.doubleToRawLongBits(cached.effectiveScale()) == Double.doubleToRawLongBits(scale)
+                && cached.ticksToRun() == this.ticksToRunThisServerTick) {
+            return cached;
+        }
+        ChronoFieldManager.ResolvedFieldState fresh = new ChronoFieldManager.ResolvedFieldState(
+                this, this.mode, scale, this.ticksToRunThisServerTick);
+        this.cachedResolvedState = fresh;
+        return fresh;
     }
 
     public boolean isStarvedOfFlux() {

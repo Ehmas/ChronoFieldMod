@@ -17,8 +17,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.Collection;
-
 /**
  * World-space 3D renderer for ChronoField boundaries and Phase Caliper selection boxes:
  * - Translucent refractive-style mode-colored shell (geodesic UV sphere or cube faces)
@@ -36,6 +34,9 @@ public final class ChronoFieldWorldRenderer {
     private static final double[] SPHERE_THETA = new double[SPHERE_SLICES + 1];
     private static final double[] SPHERE_COS_THETA = new double[SPHERE_SLICES + 1];
     private static final double[] SPHERE_SIN_THETA = new double[SPHERE_SLICES + 1];
+    private static final double RING_STEP = 2.0 * Math.PI / RING_SEGMENTS;
+    private static final double RING_COS_STEP = Math.cos(RING_STEP);
+    private static final double RING_SIN_STEP = Math.sin(RING_STEP);
     private static final double[] RING_TILT_COS = {1.0, Math.cos(Math.PI / 3.0), Math.cos(-Math.PI / 3.0)};
     private static final double[] RING_TILT_SIN = {0.0, Math.sin(Math.PI / 3.0), Math.sin(-Math.PI / 3.0)};
 
@@ -57,42 +58,61 @@ public final class ChronoFieldWorldRenderer {
     private ChronoFieldWorldRenderer() {}
 
     public static void submitFieldVisuals(LevelRenderState renderState, SubmitNodeCollector collector) {
-        Collection<ClientFieldCache.ClientField> fields = ClientFieldCache.getFields();
+        ClientFieldCache.ClientField[] fields = ClientFieldCache.getFieldArray();
         Vec3 camPos = renderState.cameraRenderState.pos;
         float timeSeconds = (renderState.gameTime + renderState.worldPartialTicks) / 20.0f;
 
-        if (!fields.isEmpty()) {
+        if (fields.length > 0) {
             var frustum = renderState.cameraRenderState.cullFrustum;
-            PoseStack poseStack = new PoseStack();
-            poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
+            boolean anyShell = false;
+            boolean anyEdge = false;
+            for (int i = 0; i < fields.length; i++) {
+                ClientFieldCache.ClientField field = fields[i];
+                if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
+                if (frustum != null && !frustum.isVisible(field.box)) continue;
+                anyEdge = true;
+                if (field.visibility == FieldVisibility.FULL) anyShell = true;
+                if (anyShell) break;
+            }
 
-            // 1. Translucent refractive boundary shells (with frustum culling & visibility setting)
-            collector.submitCustomGeometry(poseStack, RenderTypes.debugQuads(), (pose, consumer) -> {
-                for (ClientFieldCache.ClientField field : fields) {
-                    if (!field.active || field.visibility != FieldVisibility.FULL) continue;
-                    if (frustum != null && !frustum.isVisible(field.box)) continue;
-                    int rgba = getFieldShellColor(field, timeSeconds);
-                    if (field.shape == FieldShape.SPHERE) {
-                        renderSphereShell(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
-                    } else {
-                        renderBoxShell(pose, consumer, field.box, rgba);
-                    }
-                }
-            });
+            if (anyShell || anyEdge) {
+                PoseStack poseStack = new PoseStack();
+                poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
 
-            // 2. Animated prismatic boundary rings & edge wireframes (with frustum culling & visibility setting)
-            collector.submitCustomGeometry(poseStack, RenderTypes.linesTranslucent(), (pose, consumer) -> {
-                for (ClientFieldCache.ClientField field : fields) {
-                    if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                    if (frustum != null && !frustum.isVisible(field.box)) continue;
-                    int rgba = getFieldEdgeColor(field, timeSeconds);
-                    if (field.shape == FieldShape.SPHERE) {
-                        renderSphereRings(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
-                    } else {
-                        renderBoxWireframe(pose, consumer, field.box, rgba, timeSeconds, field);
-                    }
+                // 1. Translucent refractive boundary shells (with frustum culling & visibility setting)
+                if (anyShell) {
+                    collector.submitCustomGeometry(poseStack, RenderTypes.debugQuads(), (pose, consumer) -> {
+                        for (int i = 0; i < fields.length; i++) {
+                            ClientFieldCache.ClientField field = fields[i];
+                            if (!field.active || field.visibility != FieldVisibility.FULL) continue;
+                            if (frustum != null && !frustum.isVisible(field.box)) continue;
+                            int rgba = getFieldShellColor(field, timeSeconds);
+                            if (field.shape == FieldShape.SPHERE) {
+                                renderSphereShell(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
+                            } else {
+                                renderBoxShell(pose, consumer, field.box, rgba);
+                            }
+                        }
+                    });
                 }
-            });
+
+                // 2. Animated prismatic boundary rings & edge wireframes (with frustum culling & visibility setting)
+                if (anyEdge) {
+                    collector.submitCustomGeometry(poseStack, RenderTypes.linesTranslucent(), (pose, consumer) -> {
+                        for (int i = 0; i < fields.length; i++) {
+                            ClientFieldCache.ClientField field = fields[i];
+                            if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
+                            if (frustum != null && !frustum.isVisible(field.box)) continue;
+                            int rgba = getFieldEdgeColor(field, timeSeconds);
+                            if (field.shape == FieldShape.SPHERE) {
+                                renderSphereRings(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
+                            } else {
+                                renderBoxWireframe(pose, consumer, field.box, rgba, timeSeconds, field);
+                            }
+                        }
+                    });
+                }
+            }
         }
 
         // 3. Render Phase Caliper Pos1/Pos2 selection preview & synchronized Anchor Chain beams
@@ -100,7 +120,7 @@ public final class ChronoFieldWorldRenderer {
     }
 
     private static void renderCaliperOverlays(
-            Vec3 camPos, Collection<ClientFieldCache.ClientField> fields, SubmitNodeCollector collector
+            Vec3 camPos, ClientFieldCache.ClientField[] fields, SubmitNodeCollector collector
     ) {
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
@@ -255,9 +275,8 @@ public final class ChronoFieldWorldRenderer {
         float rot = field.mode == TimeMode.STASIS ? 0.0f : time * (float) (field.mode == TimeMode.REWIND ? -1.4 : 0.45 * Math.max(0.2, field.effectiveScale));
         double rad = radius + 0.02;
         double cx = center.x, cy = center.y, cz = center.z;
-        double step = 2.0 * Math.PI / RING_SEGMENTS;
 
-        // Equatorial ring + 2 tilted temporal gyroscope rings
+        // Equatorial ring + 2 tilted temporal gyroscope rings (rotation recurrence: 6 trig calls total instead of 240!)
         for (int ring = 0; ring < 3; ring++) {
             double cTilt = RING_TILT_COS[ring];
             double sTilt = RING_TILT_SIN[ring];
@@ -265,8 +284,10 @@ public final class ChronoFieldWorldRenderer {
             double cYaw = Math.cos(spin * 0.4);
             double sYaw = Math.sin(spin * 0.4);
 
-            double lx0 = rad * Math.cos(spin);
-            double lz0 = rad * Math.sin(spin);
+            double cosA = Math.cos(spin);
+            double sinA = Math.sin(spin);
+            double lx0 = rad * cosA;
+            double lz0 = rad * sinA;
             double ry0 = -lz0 * sTilt;
             double rz0 = lz0 * cTilt;
             double px = cx + lx0 * cYaw + rz0 * sYaw;
@@ -274,9 +295,12 @@ public final class ChronoFieldWorldRenderer {
             double pz = cz - lx0 * sYaw + rz0 * cYaw;
 
             for (int i = 1; i <= RING_SEGMENTS; i++) {
-                double a1 = i * step + spin;
-                double lx1 = rad * Math.cos(a1);
-                double lz1 = rad * Math.sin(a1);
+                double nextCos = cosA * RING_COS_STEP - sinA * RING_SIN_STEP;
+                double nextSin = sinA * RING_COS_STEP + cosA * RING_SIN_STEP;
+                cosA = nextCos;
+                sinA = nextSin;
+                double lx1 = rad * cosA;
+                double lz1 = rad * sinA;
                 double ry1 = -lz1 * sTilt;
                 double rz1 = lz1 * cTilt;
                 double nx = cx + lx1 * cYaw + rz1 * sYaw;

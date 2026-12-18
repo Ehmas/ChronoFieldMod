@@ -51,6 +51,7 @@ public abstract class ServerPlayerGameModeMixin {
     private void chronofield$beforeUseItemOn(ServerPlayer player, Level level, ItemStack stack,
                                              InteractionHand hand, BlockHitResult hitResult,
                                              CallbackInfoReturnable<InteractionResult> cir) {
+        CHRONOFIELD$PENDING_INTERACT.remove();
         if (level instanceof ServerLevel serverLevel) {
             BlockPos pos = hitResult.getBlockPos();
             if (TemporalTickScheduler.hasRecordingWorkerLoopAt(serverLevel, pos)) {

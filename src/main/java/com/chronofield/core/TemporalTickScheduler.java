@@ -172,10 +172,16 @@ public final class TemporalTickScheduler {
             // Stasis: freeze velocity cleanly while keeping connection alive
             player.setDeltaMovement(Vec3.ZERO);
             player.fallDistance = 0.0;
+            if (player instanceof ServerPlayer sp && sp.connection != null) {
+                sp.connection.resetFlyingTicks();
+            }
         } else if (scale < 0.95) {
             Vec3 vel = player.getDeltaMovement();
             double factor = Math.max(0.12, Math.sqrt(scale));
             player.setDeltaMovement(vel.x * factor, vel.y * (vel.y < 0 ? factor : 1.0), vel.z * factor);
+            if (player instanceof ServerPlayer sp && sp.connection != null) {
+                sp.connection.resetFlyingTicks();
+            }
         }
     }
 
@@ -187,7 +193,8 @@ public final class TemporalTickScheduler {
             for (int i = 0; i < extraTicks; i++) {
                 if (entity.isRemoved() || !entity.isAlive()) break;
                 if (primaryField.isOverBudgetRightNow()) break;
-                if (ChronoFieldManager.get(level).getPhaseShiftPhysics().isLockedInStasis(entity.getUUID())) break;
+                ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+                if (mgr != null && mgr.getPhaseShiftPhysics().isLockedInStasis(entity.getUUID())) break;
                 level.tickNonPassenger(entity);
             }
             // Record a per-real-tick waypoint in SteppedInterpolationTracker for accelerated mobs so
@@ -265,8 +272,9 @@ public final class TemporalTickScheduler {
      * pistons, buttons, pressure plate release, redstone lamps, fluids) by 1 / effectiveScale so
      * redstone circuits genuinely slow down in Dilation < 1.0x and speed up in Dilation > 1.0x!
      */
-    public static int scaleScheduledTickDelay(ServerLevel level, BlockPos pos, int delay) {
+    public static int scaleScheduledTickDelay(ServerLevel level, BlockPos pos, @Nullable Object type, int delay) {
         if (delay <= 0 || IN_TICK_DEFERRAL.get()) return delay;
+        if (type instanceof Block b && b.defaultBlockState().is(ChronoFieldTags.IMMUNE_BLOCKS)) return delay;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
             return delay;
@@ -430,7 +438,8 @@ public final class TemporalTickScheduler {
     }
 
     public static void onExplosion(ServerLevel level, double x, double y, double z) {
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasRecordingFields()) return;
         List<ChronoField> hits = manager.getSpatialIndex().queryPoint(x, y, z);
         if (hits.isEmpty()) return;
         BlockPos center = BlockPos.containing(x, y, z);
@@ -562,7 +571,8 @@ public final class TemporalTickScheduler {
 
     public static void onContainerItemExtracted(ServerLevel level, ServerPlayer player, BlockPos containerPos, ItemStack extracted) {
         if (extracted.isEmpty()) return;
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasRecordingFields()) return;
         List<ChronoField> hits = manager.getSpatialIndex().queryPoint(
                 containerPos.getX() + 0.5, containerPos.getY() + 0.5, containerPos.getZ() + 0.5
         );
@@ -653,7 +663,8 @@ public final class TemporalTickScheduler {
     }
 
     public static void onPlayerInteractBlock(ServerLevel level, ServerPlayer player, BlockPos pos) {
-        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return;
         List<ChronoField> hits = manager.getSpatialIndex().queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
         for (ChronoField f : hits) {
             if (f.getMode() == TimeMode.LOOP) {

@@ -314,10 +314,6 @@ public final class LoopRecorder {
         this.unsaved = true;
     }
 
-    public void startRecording(ServerLevel level, int durationTicks) {
-        startRecording(level, null, durationTicks);
-    }
-
     public void startPlayback(ServerLevel level, ChronoField field) {
         if (recordedLayers.isEmpty()) {
             this.state = State.IDLE;
@@ -414,7 +410,7 @@ public final class LoopRecorder {
         // Capture current players inside the field into recordingLayer
         AABB box = field.getBoundingBox();
         List<ServerPlayer> players = level.getEntitiesOfClass(ServerPlayer.class, box,
-                p -> field.contains(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ()));
+                p -> !p.isSpectator() && field.contains(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ()));
 
         for (ServerPlayer player : players) {
             UUID id = player.getUUID();

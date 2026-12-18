@@ -1,7 +1,6 @@
 package com.chronofield.client.screen;
 
 import com.chronofield.client.ClientFieldCache;
-import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
@@ -9,6 +8,7 @@ import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.network.OpenAnchorScreenPayload;
 import com.chronofield.network.UpdateAnchorPayload;
+import com.chronofield.registry.ModRegistry;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -69,6 +69,7 @@ public class ChronoAnchorScreen extends Screen {
     private final BlockPos anchorPos;
     private final String fieldId;
     private final boolean creativeMode;
+    private final int maxRadius;
     private double fluxCurrent;
     private double fluxMax;
     private int recordedRewindTicks;
@@ -138,11 +139,17 @@ public class ChronoAnchorScreen extends Screen {
         this.loopState = data.loopState();
         this.linkedFieldId = data.linkedFieldId();
         this.linkedFollowerCount = data.linkedFollowerCount();
+        this.maxRadius = Math.max(3, data.maxRadius());
     }
 
     @Override
     public void tick() {
         super.tick();
+        if (this.minecraft != null && this.minecraft.level != null
+                && !this.minecraft.level.getBlockState(anchorPos).is(ModRegistry.CHRONO_ANCHOR_BLOCK)) {
+            onClose();
+            return;
+        }
         ClientFieldCache.ClientField live = ClientFieldCache.getField(fieldId);
         if (live != null) {
             this.fluxCurrent = live.fluxCurrent;
@@ -275,9 +282,8 @@ public class ChronoAnchorScreen extends Screen {
         row += 26;
 
         // Row 2: Smooth Radius Slider + Dilation Speed Slider
-        ChronoFieldConfig cfg = ChronoFieldConfig.get();
         int minR = 2;
-        int maxR = Math.max(minR + 1, creativeMode ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius);
+        int maxR = Math.max(minR + 1, this.maxRadius);
         double normR = Math.clamp((radius - minR) / (double) (maxR - minR), 0.0, 1.0);
         addRenderableWidget(new RadiusSlider(colL, row, halfW, btnH, minR, maxR, normR));
 
@@ -338,7 +344,7 @@ public class ChronoAnchorScreen extends Screen {
         addRenderableWidget(Button.builder(
                 Component.translatable("gui.chronofield.mobs", filteredEntities.size()),
                 b -> Minecraft.getInstance().setScreenAndShow(
-                        new AnchorFilterScreen(this, fieldId, filterMode, filteredEntities)
+                        new AnchorFilterScreen(this, filterMode, filteredEntities)
                 )
         ).bounds(colL + 250, row, contentW - 250, btnH).build());
     }

@@ -18,6 +18,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileDeflection;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
@@ -71,6 +72,7 @@ public final class HeldProjectiles {
     public enum Kind { CAUGHT, DELAYED }
 
     private static final class Held {
+        @Nullable ResourceKey<Level> dimension;
         final List<UUID> caught = new ArrayList<>();
         final List<UUID> delayed = new ArrayList<>();
         /** Delayed arrow to the creature it is marked on. */
@@ -126,11 +128,18 @@ public final class HeldProjectiles {
         Vec3 eye = player.getEyePosition();
         Vec3 toward = projectile.position().subtract(eye);
         if (toward.lengthSqr() < 1.0E-4) toward = player.getLookAngle();
-        projectile.setPos(eye.add(toward.normalize().scale(CATCH_DISTANCE)));
+        Vec3 desiredPos = eye.add(toward.normalize().scale(CATCH_DISTANCE));
+        BlockHitResult clip = level.clip(new ClipContext(eye, desiredPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        Vec3 catchPos = clip.getType() == HitResult.Type.MISS
+                ? desiredPos
+                : eye.lerp(clip.getLocation(), 0.75);
+        projectile.setPos(catchPos);
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         manager.applyLocalEntityStasis(projectile.getUUID(), HOLD_TICKS);
         aimAlongView(manager, player, projectile);
-        held(player).caught.add(projectile.getUUID());
+        Held held = held(player);
+        ensureDimension(level.getServer(), held, level.dimension());
+        held.caught.add(projectile.getUUID());
         level.sendParticles(ParticleTypes.SNOWFLAKE, projectile.getX(), projectile.getY(), projectile.getZ(),
                 8, 0.15, 0.15, 0.15, 0.01);
         level.playSound(null, projectile.getX(), projectile.getY(), projectile.getZ(),
@@ -141,11 +150,13 @@ public final class HeldProjectiles {
     public static void onArrowShot(ServerLevel level, ServerPlayer player, AbstractArrow arrow) {
         if (!ModEnchantments.has(arrow.getWeaponItem(), ModEnchantments.DELAY)) return;
         if (arrow.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
-        List<UUID> delayed = held(player).delayed;
+        Held held = held(player);
+        ensureDimension(level.getServer(), held, level.dimension());
+        List<UUID> delayed = held.delayed;
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         if (delayed.size() >= MAX_PER_KIND) {
             UUID oldest = delayed.removeFirst();
-            held(player).marks.remove(oldest);
+            held.marks.remove(oldest);
             manager.releaseLocalEntityStasis(oldest);
         }
         manager.applyLocalEntityStasis(arrow.getUUID(), HOLD_TICKS);
@@ -196,6 +207,7 @@ public final class HeldProjectiles {
         AABB area = player.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1.0);
         EntityHitResult hit = ProjectileUtil.getEntityHitResult(player, eye, end, area,
                 e -> e instanceof LivingEntity living && living.isAlive() && !e.isSpectator() && e != player
+                        && !(e instanceof Player other && (other.isCreative() || !player.canHarmPlayer(other)))
                         && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES), eye.distanceToSqr(end));
         return hit != null && hit.getEntity() instanceof LivingEntity living ? living : null;
     }
@@ -276,14 +288,29 @@ public final class HeldProjectiles {
             Map.Entry<UUID, Held> entry = it.next();
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
             Held held = entry.getValue();
-            if (player != null) {
-                ChronoFieldManager manager = ChronoFieldManager.get(player.level());
-                prune(manager, player.level(), held);
-                tickCaught(manager, player, held);
-                if (!held.marks.isEmpty()) launchExpiringMarks(manager, player.level(), held);
-                if (!held.marks.isEmpty() && server.getTickCount() % MARK_SHOW_INTERVAL == 0) showMarks(player, held);
+            if (player == null || !player.isAlive() || player.isSpectator()) {
+                dropCaughtAndClear(server, held);
+                it.remove();
+                continue;
             }
-            if (player == null || (held.caught.isEmpty() && held.delayed.isEmpty())) it.remove();
+            if (held.dimension != null && !held.dimension.equals(player.level().dimension())) {
+                dropCaughtAndClear(server, held);
+                it.remove();
+                continue;
+            }
+            ChronoFieldManager manager = ChronoFieldManager.getIfPresent(player.level());
+            if (manager == null) {
+                held.caught.clear();
+                held.delayed.clear();
+                held.marks.clear();
+                it.remove();
+                continue;
+            }
+            prune(manager, player.level(), held);
+            tickCaught(manager, player, held);
+            if (!held.marks.isEmpty()) launchExpiringMarks(manager, player.level(), held);
+            if (!held.marks.isEmpty() && server.getTickCount() % MARK_SHOW_INTERVAL == 0) showMarks(player, held);
+            if (held.caught.isEmpty() && held.delayed.isEmpty()) it.remove();
         }
     }
 
@@ -346,6 +373,7 @@ public final class HeldProjectiles {
             // The arrow's own drop is put back each tick, so it flies straight at the creature
             arrow.setDeltaMovement(toward.normalize().scale(speed));
             arrow.needsSync = true;
+            arrow.syncVelocity = true;
         }
     }
 
@@ -386,8 +414,38 @@ public final class HeldProjectiles {
         return BY_PLAYER.computeIfAbsent(player.getUUID(), id -> new Held());
     }
 
-    public static void forget(UUID playerId) {
-        BY_PLAYER.remove(playerId);
+    private static void ensureDimension(MinecraftServer server, Held held, ResourceKey<Level> dimension) {
+        if (held.dimension != null && !held.dimension.equals(dimension)) {
+            dropCaughtAndClear(server, held);
+        }
+        held.dimension = dimension;
+    }
+
+    private static void dropCaughtAndClear(@Nullable MinecraftServer server, Held held) {
+        if (server != null && held.dimension != null) {
+            ServerLevel oldLevel = server.getLevel(held.dimension);
+            ChronoFieldManager mgr = oldLevel != null ? ChronoFieldManager.getIfPresent(oldLevel) : null;
+            if (mgr != null) {
+                for (UUID id : held.caught) {
+                    mgr.getPhaseShiftPhysics().dropHeldMomentum(id);
+                    mgr.releaseLocalEntityStasis(id);
+                }
+                for (UUID id : held.delayed) {
+                    mgr.releaseLocalEntityStasis(id);
+                }
+            }
+        }
+        held.caught.clear();
+        held.delayed.clear();
+        held.marks.clear();
+        held.dimension = null;
+    }
+
+    public static void forget(MinecraftServer server, UUID playerId) {
+        Held removed = BY_PLAYER.remove(playerId);
+        if (removed != null) {
+            dropCaughtAndClear(server, removed);
+        }
     }
 
     public static void clearAll() {

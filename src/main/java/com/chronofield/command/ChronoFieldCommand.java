@@ -79,9 +79,12 @@ public final class ChronoFieldCommand {
                         ? css.getLevel()
                         : server.overworld();
                 String remaining = builder.getRemaining().toLowerCase(Locale.ROOT);
-                for (ChronoField field : ChronoFieldManager.get(level).getAllFields()) {
-                    if (field.getId().toLowerCase(Locale.ROOT).startsWith(remaining)) {
-                        builder.suggest(field.getId());
+                ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+                if (mgr != null) {
+                    for (ChronoField field : mgr.getAllFields()) {
+                        if (field.getId().toLowerCase(Locale.ROOT).startsWith(remaining)) {
+                            builder.suggest(field.getId());
+                        }
                     }
                 }
                 return builder.buildFuture();
@@ -295,7 +298,8 @@ public final class ChronoFieldCommand {
     private static int removeField(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerLevel level = ctx.getSource().getLevel();
         String id = StringArgument.getString(ctx, "id");
-        if (!ChronoFieldManager.get(level).removeField(id)) {
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+        if (mgr == null || !mgr.removeField(id)) {
             throw ERR_FIELD_NOT_FOUND.create();
         }
         ctx.getSource().sendSuccess(() -> Component.literal("Removed ChronoField '" + id + "'."), true);
@@ -304,7 +308,8 @@ public final class ChronoFieldCommand {
 
     private static int listFields(CommandContext<CommandSourceStack> ctx) {
         ServerLevel level = ctx.getSource().getLevel();
-        Collection<ChronoField> fields = ChronoFieldManager.get(level).getAllFields();
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+        Collection<ChronoField> fields = mgr != null ? mgr.getAllFields() : List.of();
         if (fields.isEmpty()) {
             ctx.getSource().sendSuccess(() -> Component.literal("No active ChronoFields in this dimension."), false);
             return 0;
@@ -551,7 +556,8 @@ public final class ChronoFieldCommand {
 
     private static ChronoField requireField(CommandContext<CommandSourceStack> ctx, String arg) throws CommandSyntaxException {
         String id = StringArgument.getString(ctx, arg);
-        ChronoField f = ChronoFieldManager.get(ctx.getSource().getLevel()).getField(id);
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(ctx.getSource().getLevel());
+        ChronoField f = mgr != null ? mgr.getField(id) : null;
         if (f == null) throw ERR_FIELD_NOT_FOUND.create();
         return f;
     }
@@ -571,7 +577,7 @@ public final class ChronoFieldCommand {
             } else {
                 ticks = Integer.parseInt(s);
             }
-            if (ticks <= 0) {
+            if (ticks <= 0 || ticks > 720000) {
                 throw ERR_INVALID_DURATION.create();
             }
             return ticks;

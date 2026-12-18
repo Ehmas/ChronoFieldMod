@@ -63,6 +63,10 @@ public final class FrozenExplosions {
     @Nullable
     private static ChronoField replayMask;
 
+    public static boolean hasReplayMask() {
+        return replayMask != null;
+    }
+
     private final Map<ChronoField, List<Held>> held = new IdentityHashMap<>();
 
     /**
@@ -175,8 +179,12 @@ public final class FrozenExplosions {
             Map.Entry<ChronoField, List<Held>> entry = it.next();
             ChronoField field = entry.getKey();
             boolean registered = manager.getField(field.getId()) == field;
-            if (registered && (field.isPausedUnloadedChunk() || (field.isOperational()
-                    && (field.getMode() == TimeMode.STASIS || field.getMode() == TimeMode.REWIND)))) {
+            if (registered && field.isOperational() && field.getMode() == TimeMode.REWIND) {
+                // Rewinding plays past the explosion: discard held blasts from the undone timeline
+                it.remove();
+                continue;
+            }
+            if (registered && (field.isPausedUnloadedChunk() || (field.isOperational() && field.getMode() == TimeMode.STASIS))) {
                 if (flicker) {
                     for (Held h : entry.getValue()) {
                         if (h.mask() != null) continue;

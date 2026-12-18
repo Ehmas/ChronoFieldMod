@@ -18,7 +18,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -60,6 +59,8 @@ public class RestorationSealBlockEntity extends BlockEntity {
      * otherwise it would later hand the same block out a second time.
      */
     private static final Map<ResourceKey<Level>, Long2ObjectOpenHashMap<RestorationSealBlockEntity>> HELD = new HashMap<>();
+    /** Loaded Restoration Seals per dimension, letting explosions skip chunk scanning when none exist. */
+    private static final Map<ResourceKey<Level>, Set<RestorationSealBlockEntity>> ACTIVE_SEALS = new HashMap<>();
     /** True while a seal changes blocks itself. */
     private static boolean editing;
 
@@ -145,22 +146,27 @@ public class RestorationSealBlockEntity extends BlockEntity {
     }
 
     private static List<RestorationSealBlockEntity> findSeals(ServerLevel level, List<BlockPos> blocks) {
-        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        Set<RestorationSealBlockEntity> dimSeals = ACTIVE_SEALS.get(level.dimension());
+        if (dimSeals == null || dimSeals.isEmpty()) return List.of();
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
         for (BlockPos pos : blocks) {
             minX = Math.min(minX, pos.getX());
             maxX = Math.max(maxX, pos.getX());
+            minY = Math.min(minY, pos.getY());
+            maxY = Math.max(maxY, pos.getY());
             minZ = Math.min(minZ, pos.getZ());
             maxZ = Math.max(maxZ, pos.getZ());
         }
-        int r = radius();
+        int r = radius() + 1;
         List<RestorationSealBlockEntity> seals = new ArrayList<>(1);
-        for (int cx = (minX - r) >> 4; cx <= (maxX + r) >> 4; cx++) {
-            for (int cz = (minZ - r) >> 4; cz <= (maxZ + r) >> 4; cz++) {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk == null) continue;
-                for (BlockEntity be : chunk.getBlockEntities().values()) {
-                    if (be instanceof RestorationSealBlockEntity seal && !seal.isRemoved()) seals.add(seal);
-                }
+        for (RestorationSealBlockEntity seal : dimSeals) {
+            if (seal.isRemoved() || seal.getLevel() != level) continue;
+            BlockPos sp = seal.worldPosition;
+            if (sp.getX() >= minX - r && sp.getX() <= maxX + r
+                    && sp.getY() >= minY - r && sp.getY() <= maxY + r
+                    && sp.getZ() >= minZ - r && sp.getZ() <= maxZ + r) {
+                seals.add(seal);
             }
         }
         return seals;
@@ -223,10 +229,40 @@ public class RestorationSealBlockEntity extends BlockEntity {
 
     public static void clearHeld() {
         HELD.clear();
+        ACTIVE_SEALS.clear();
+    }
+
+    private void trackSeal(Level lvl) {
+        if (lvl instanceof ServerLevel serverLevel) {
+            ACTIVE_SEALS.computeIfAbsent(serverLevel.dimension(), k -> new HashSet<>(2)).add(this);
+        }
+    }
+
+    private void untrackSeal() {
+        if (level instanceof ServerLevel serverLevel) {
+            Set<RestorationSealBlockEntity> set = ACTIVE_SEALS.get(serverLevel.dimension());
+            if (set != null) {
+                set.remove(this);
+                if (set.isEmpty()) ACTIVE_SEALS.remove(serverLevel.dimension());
+            }
+        }
+    }
+
+    @Override
+    public void setLevel(Level level) {
+        super.setLevel(level);
+        if (!isRemoved()) trackSeal(level);
+    }
+
+    @Override
+    public void clearRemoved() {
+        super.clearRemoved();
+        trackSeal(level);
     }
 
     @Override
     public void setRemoved() {
+        untrackSeal();
         letGoOfAll();
         super.setRemoved();
     }
@@ -237,10 +273,14 @@ public class RestorationSealBlockEntity extends BlockEntity {
         if (!(level instanceof ServerLevel serverLevel)) return;
         if (!seal.registered) {
             seal.registered = true;
+            seal.trackSeal(serverLevel);
             for (Pending p : seal.pending) seal.hold(serverLevel, p.pos());
         }
         if (!seal.toDrop.isEmpty()) {
-            for (Pending p : seal.toDrop) Block.dropResources(p.state(), serverLevel, p.pos());
+            for (Pending p : seal.toDrop) {
+                BlockPos dropAt = serverLevel.isLoaded(p.pos()) ? p.pos() : pos;
+                Block.dropResources(p.state(), serverLevel, dropAt);
+            }
             seal.toDrop.clear();
             seal.setChanged();
         }
@@ -264,14 +304,16 @@ public class RestorationSealBlockEntity extends BlockEntity {
         if (done == 0 && ++seal.waited > MAX_WAIT_TICKS) {
             // Someone has been standing in the way for a minute: hand the blocks back as items
             for (Pending stuck : seal.pending) {
-                Block.dropResources(stuck.state(), serverLevel, stuck.pos());
+                BlockPos dropAt = serverLevel.isLoaded(stuck.pos()) ? stuck.pos() : pos;
+                Block.dropResources(stuck.state(), serverLevel, dropAt);
             }
             seal.letGoOfAll();
             seal.pending.clear();
+            seal.setChanged();
         } else if (done > 0) {
             seal.waited = 0;
+            seal.setChanged();
         }
-        seal.setChanged();
     }
 
     private enum Outcome { DONE, WAIT }
@@ -321,13 +363,26 @@ public class RestorationSealBlockEntity extends BlockEntity {
         super.preRemoveSideEffects(pos, state);
         if (!(level instanceof ServerLevel serverLevel)) return;
         letGoOfAll();
-        for (Pending p : toDrop) Block.dropResources(p.state(), serverLevel, p.pos());
+        for (Pending p : toDrop) {
+            BlockPos dropAt = serverLevel.isLoaded(p.pos()) ? p.pos() : worldPosition;
+            Block.dropResources(p.state(), serverLevel, dropAt);
+        }
         for (Pending p : List.copyOf(pending)) {
+            if (!serverLevel.isLoaded(p.pos())) {
+                Block.dropResources(p.state(), serverLevel, worldPosition);
+                continue;
+            }
             BlockState current = serverLevel.getBlockState(p.pos());
             if (current.isAir() || current.canBeReplaced()) {
                 setBlockQuietly(serverLevel, p.pos(), p.state(), Block.UPDATE_ALL);
             } else {
                 Block.dropResources(p.state(), serverLevel, p.pos());
+            }
+        }
+        for (BlockPos restoredPos : restored) {
+            if (serverLevel.isLoaded(restoredPos)) {
+                BlockState restoredState = serverLevel.getBlockState(restoredPos);
+                serverLevel.updateNeighborsAt(restoredPos, restoredState.getBlock(), null);
             }
         }
         pending.clear();

@@ -33,7 +33,7 @@ public final class HourglassBubbles {
 
     /** Opens a bubble around the player; returns false if one is already open. */
     public static boolean start(ServerPlayer player) {
-        if (ACTIVE.containsKey(player.getUUID())) return false;
+        if (!player.isAlive() || player.isSpectator() || ACTIVE.containsKey(player.getUUID())) return false;
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         ChronoField field = ChronoFieldManager.get(player.level()).createTemporarySphereField(ChronoFieldManager.HOURGLASS_PREFIX,
                 center(player), cfg.hourglassRadius, TimeMode.DILATION, cfg.hourglassTimeScale,
@@ -57,7 +57,7 @@ public final class HourglassBubbles {
                 it.remove();
                 continue;
             }
-            if (player == null || !player.isAlive() || player.isRemoved() || player.level() != level) {
+            if (player == null || !player.isAlive() || player.isRemoved() || player.isSpectator() || player.level() != level) {
                 manager.removeField(field.getId());
                 it.remove();
                 continue;

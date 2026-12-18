@@ -74,6 +74,9 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
     @Override
     protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                           Player player, InteractionHand hand, BlockHitResult hit) {
+        if (player.isSpectator()) {
+            return InteractionResult.PASS;
+        }
         double fluxPerItem = getFuelFlux(stack.getItem());
         if (fluxPerItem <= 0.0) {
             return InteractionResult.TRY_WITH_EMPTY_HAND;
@@ -90,6 +93,7 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
      * player holds an item, so ChronoFieldMod catches it first.
      */
     public static InteractionResult feed(ServerLevel serverLevel, BlockPos pos, Player player, ItemStack stack, boolean bulk) {
+        if (player.isSpectator() || !serverLevel.mayInteract(player, pos)) return InteractionResult.PASS;
         double fluxPerItem = getFuelFlux(stack.getItem());
         if (fluxPerItem <= 0.0) return InteractionResult.PASS;
         BlockEntity be = serverLevel.getBlockEntity(pos);
@@ -124,8 +128,14 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (player.isSpectator()) {
+            return InteractionResult.PASS;
+        }
         if (level.isClientSide()) {
             return InteractionResult.SUCCESS;
+        }
+        if (level instanceof ServerLevel serverLevel && !serverLevel.mayInteract(player, pos)) {
+            return InteractionResult.PASS;
         }
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof TemporalCapacitorBlockEntity cap && level instanceof ServerLevel serverLevel) {
@@ -166,12 +176,13 @@ public class TemporalCapacitorBlock extends BaseEntityBlock {
      * The experience the player has right now. {@code totalExperience} is no use: spending levels
      * at an enchanting table or anvil does not lower it.
      */
-    private static int experiencePoints(Player player) {
-        int level = player.experienceLevel;
-        double whole = level <= 16 ? level * level + 6.0 * level
+    public static int experiencePoints(Player player) {
+        int level = Math.max(0, player.experienceLevel);
+        double whole = level <= 16 ? level * (double) level + 6.0 * level
                 : level <= 31 ? 2.5 * level * level - 40.5 * level + 360.0
                 : 4.5 * level * level - 162.5 * level + 2220.0;
-        return (int) whole + Math.round(player.experienceProgress * player.getXpNeededForNextLevel());
+        double total = whole + Math.round(player.experienceProgress * player.getXpNeededForNextLevel());
+        return (int) Math.clamp(total, 0.0, Integer.MAX_VALUE);
     }
 
     @Override

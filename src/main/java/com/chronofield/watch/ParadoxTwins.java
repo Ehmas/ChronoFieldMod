@@ -19,6 +19,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ArrowItem;
 import net.minecraft.world.item.ItemStack;
@@ -171,7 +172,7 @@ public final class ParadoxTwins {
             Twin twin = entry.getValue();
             ServerPlayer owner = server.getPlayerList().getPlayer(entry.getKey());
             ServerLevel level = server.getLevel(twin.dimension);
-            if (owner == null || !owner.isAlive() || level == null || owner.level() != level || twin.entity.isRemoved()) {
+            if (owner == null || !owner.isAlive() || owner.isSpectator() || level == null || owner.level() != level || twin.entity.isRemoved()) {
                 twin.entity.discard();
                 it.remove();
                 continue;
@@ -210,6 +211,7 @@ public final class ParadoxTwins {
 
     private static void strike(ServerLevel level, ServerPlayer owner, EchoPhantomEntity twin, Strike strike) {
         if (!(level.getEntity(strike.victim()) instanceof LivingEntity victim) || !victim.isAlive()) return;
+        if (victim instanceof Player p && (p.isCreative() || p.isSpectator() || !owner.canHarmPlayer(p))) return;
         Vec3 eye = twin.position().add(0.0, EYE_HEIGHT, 0.0);
         if (victim.getBoundingBox().distanceToSqr(eye) > STRIKE_REACH * STRIKE_REACH) return;
 

@@ -71,7 +71,6 @@ public class AnchorFilterScreen extends Screen {
     private record Entry(Identifier id, String displayName, String searchKey) {}
 
     private final ChronoAnchorScreen parent;
-    private final String fieldId;
     private TargetFilterMode filterMode;
     private final Set<Identifier> selectedEntities = new LinkedHashSet<>();
 
@@ -92,13 +91,11 @@ public class AnchorFilterScreen extends Screen {
 
     public AnchorFilterScreen(
             ChronoAnchorScreen parent,
-            String fieldId,
             TargetFilterMode initialMode,
             Collection<Identifier> initialEntities
     ) {
         super(Component.translatable("screen.chronofield.anchor_filter"));
         this.parent = parent;
-        this.fieldId = fieldId;
         this.filterMode = initialMode;
         this.selectedEntities.addAll(initialEntities);
         buildAllEntries();

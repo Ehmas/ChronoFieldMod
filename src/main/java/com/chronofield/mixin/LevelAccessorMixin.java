@@ -23,7 +23,7 @@ public interface LevelAccessorMixin {
     )
     private <T> int chronofield$scaleDelayWithPriority(int delay, BlockPos pos, T type, int originalDelay, TickPriority priority) {
         if ((Object) this instanceof ServerLevel serverLevel) {
-            return TemporalTickScheduler.scaleScheduledTickDelay(serverLevel, pos, delay);
+            return TemporalTickScheduler.scaleScheduledTickDelay(serverLevel, pos, type, delay);
         }
         return delay;
     }
@@ -36,7 +36,7 @@ public interface LevelAccessorMixin {
     )
     private <T> int chronofield$scaleDelay(int delay, BlockPos pos, T type, int originalDelay) {
         if ((Object) this instanceof ServerLevel serverLevel) {
-            return TemporalTickScheduler.scaleScheduledTickDelay(serverLevel, pos, delay);
+            return TemporalTickScheduler.scaleScheduledTickDelay(serverLevel, pos, type, delay);
         }
         return delay;
     }

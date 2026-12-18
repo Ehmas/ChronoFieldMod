@@ -66,6 +66,11 @@ public class ChronoFieldSavedData extends SavedData {
         return nextOrder++;
     }
 
+    /** Allocates a monotonic order id for temporary fields without marking world data dirty. */
+    public long allocateTransientOrder() {
+        return nextOrder++;
+    }
+
     public Map<String, ChronoField> getFieldsMap() {
         return fields;
     }

@@ -624,7 +624,7 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
                 level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
                 ChronoOrbEntity orb = new ChronoOrbEntity(
                         level, pad.getX() + 0.5, pad.getY() + 1.5, pad.getZ() + 0.5,
-                        new ItemStack(ModRegistry.CHRONO_ORB_ITEM), true
+                        new ItemStack(ModRegistry.CHRONO_ORB_ITEM), com.chronofield.item.ChronoOrbItem.OrbMode.STASIS
                 );
                 orb.setOwner(player);
                 orb.setDeltaMovement(0.0, -0.8, 0.0);

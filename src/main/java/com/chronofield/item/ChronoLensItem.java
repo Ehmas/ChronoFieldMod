@@ -62,7 +62,8 @@ public class ChronoLensItem extends Item {
             };
             player.sendSystemMessage(line.withStyle(ChatFormatting.GRAY));
         }
-        var state = ChronoFieldManager.get(level).resolveAtBlock(pos);
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+        var state = mgr != null ? mgr.resolveAtBlock(pos) : ChronoFieldManager.ResolvedFieldState.NORMAL;
         if (state.primaryField() != null) {
             player.sendSystemMessage(Component.translatable("message.chronofield.lens_field",
                     state.primaryField().getId(), state.effectiveMode().name(),

@@ -1,6 +1,7 @@
 package com.chronofield.registry;
 
 import com.chronofield.ChronoFieldMod;
+import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.block.ChronoAnchorBlock;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoRecorderBlock;
@@ -28,6 +29,7 @@ import com.chronofield.loop.EchoPhantomEntity;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -40,6 +42,10 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.TooltipDisplay;
+import java.util.Locale;
+import java.util.function.Consumer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -206,7 +212,10 @@ public final class ModRegistry {
         HOURGLASS_ITEM = Registry.register(BuiltInRegistries.ITEM, HOURGLASS_ITEM_KEY,
                 new HourglassItem(new Item.Properties().setId(HOURGLASS_ITEM_KEY).stacksTo(1)));
         AGING_WAND_ITEM = Registry.register(BuiltInRegistries.ITEM, AGING_WAND_ITEM_KEY,
-                new AgingWandItem(new Item.Properties().setId(AGING_WAND_ITEM_KEY).durability(128)));
+                new AgingWandItem(new Item.Properties().setId(AGING_WAND_ITEM_KEY)
+                        .durability(128)
+                        .repairable(net.minecraft.world.item.Items.AMETHYST_SHARD)
+                        .enchantable(12)));
         CHRONO_LENS_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_LENS_ITEM_KEY,
                 new ChronoLensItem(new Item.Properties().setId(CHRONO_LENS_ITEM_KEY).stacksTo(1)));
         CHRONO_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_ARROW_ITEM_KEY,
@@ -231,7 +240,27 @@ public final class ModRegistry {
                 TEMPORAL_CAPACITOR_ITEM_KEY,
                 new BlockItem(TEMPORAL_CAPACITOR_BLOCK, new Item.Properties()
                         .setId(TEMPORAL_CAPACITOR_ITEM_KEY)
-                        .useBlockDescriptionPrefix())
+                        .useBlockDescriptionPrefix()) {
+                    @Override
+                    public void appendHoverText(ItemStack stack, TooltipContext context,
+                                                TooltipDisplay tooltipDisplay,
+                                                Consumer<Component> tooltipAdder,
+                                                TooltipFlag flag) {
+                        super.appendHoverText(stack, context, tooltipDisplay, tooltipAdder, flag);
+                        double stored = TemporalCapacitorBlockEntity.getStoredFluxFromStack(stack);
+                        if (stored > 0.0) {
+                            double max = Math.max(100.0, ChronoFieldConfig.get().capacitorMaxFlux);
+                            double clamped = Math.min(stored, max);
+                            int pct = (int) Math.round((clamped / max) * 100.0);
+                            tooltipAdder.accept(Component.translatable(
+                                    "message.chronofield.capacitor_status",
+                                    String.format(Locale.ROOT, "%.0f", clamped),
+                                    String.format(Locale.ROOT, "%.0f", max),
+                                    pct
+                            ).withStyle(ChatFormatting.LIGHT_PURPLE));
+                        }
+                    }
+                }
         );
 
         PHASE_CALIPER_ITEM = Registry.register(

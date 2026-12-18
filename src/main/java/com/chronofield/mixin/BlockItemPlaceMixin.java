@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(BlockItem.class)
 public abstract class BlockItemPlaceMixin {
     @Unique
-    private record PendingPlace(BlockState before, int virtualStackSize) {}
+    private record PendingPlace(BlockState before, ItemStack virtualRestore) {}
 
     @Unique
     private static final ThreadLocal<PendingPlace> CHRONOFIELD$PENDING_PLACE = new ThreadLocal<>();
@@ -33,7 +33,7 @@ public abstract class BlockItemPlaceMixin {
     private void chronofield$beforePlace(BlockPlaceContext context, CallbackInfoReturnable<InteractionResult> cir) {
         if (context.getLevel() instanceof ServerLevel level) {
             BlockPos clicked = context.getClickedPos();
-            int virtualStackSize = -1;
+            ItemStack virtualRestore = ItemStack.EMPTY;
             if (context.getPlayer() instanceof ServerPlayer player) {
                 ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
                 if (manager != null && manager.hasAnyFields()) {
@@ -44,7 +44,7 @@ public abstract class BlockItemPlaceMixin {
                         return;
                     }
                     if (!player.getAbilities().instabuild && manager.isOverdubbedAt(clicked)) {
-                        virtualStackSize = context.getItemInHand().getCount();
+                        virtualRestore = context.getItemInHand().copy();
                     }
                 }
                 ItemStack refund = player.getAbilities().instabuild
@@ -52,7 +52,7 @@ public abstract class BlockItemPlaceMixin {
                         : context.getItemInHand().copyWithCount(1);
                 BlockActionCapture.begin(player, refund);
             }
-            CHRONOFIELD$PENDING_PLACE.set(new PendingPlace(level.getBlockState(clicked), virtualStackSize));
+            CHRONOFIELD$PENDING_PLACE.set(new PendingPlace(level.getBlockState(clicked), virtualRestore));
         }
     }
 
@@ -63,8 +63,13 @@ public abstract class BlockItemPlaceMixin {
         CHRONOFIELD$PENDING_PLACE.remove();
         if (context.getPlayer() instanceof ServerPlayer player) {
             BlockActionCapture.end();
-            if (pending != null && pending.virtualStackSize() >= 0 && cir.getReturnValue().consumesAction()) {
-                context.getItemInHand().setCount(pending.virtualStackSize());
+            if (pending != null && !pending.virtualRestore().isEmpty() && cir.getReturnValue().consumesAction()) {
+                ItemStack inHand = context.getItemInHand();
+                if (inHand.isEmpty()) {
+                    player.setItemInHand(context.getHand(), pending.virtualRestore());
+                } else {
+                    inHand.setCount(pending.virtualRestore().getCount());
+                }
                 player.containerMenu.sendAllDataToRemote();
             }
         }

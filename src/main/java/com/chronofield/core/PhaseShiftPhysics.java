@@ -1,5 +1,6 @@
 package com.chronofield.core;
 
+import com.chronofield.mixin.AbstractArrowAccessor;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -37,6 +38,7 @@ public final class PhaseShiftPhysics {
     private static final class MomentumState {
         Vec3 storedVelocity;
         double baseSpeed;
+        double baseArrowDamage;
         int kineticCharges;
         boolean originalNoGravity;
         double lastAppliedScale;
@@ -44,14 +46,17 @@ public final class PhaseShiftPhysics {
         boolean isProjectile;
         int ticksSinceSeen;
 
-        MomentumState(Vec3 storedVelocity, boolean originalNoGravity, double lastAppliedScale, boolean frozenInStasis, boolean isProjectile) {
+        MomentumState(Vec3 storedVelocity, boolean originalNoGravity, double lastAppliedScale, boolean frozenInStasis, Entity entity) {
             this.storedVelocity = storedVelocity;
             this.baseSpeed = Math.max(0.8, storedVelocity.length());
+            this.baseArrowDamage = entity instanceof AbstractArrow arrow
+                    ? Math.max(2.0, ((AbstractArrowAccessor) arrow).chronofield$getBaseDamage())
+                    : 2.0;
             this.kineticCharges = 0;
             this.originalNoGravity = originalNoGravity;
             this.lastAppliedScale = lastAppliedScale;
             this.frozenInStasis = frozenInStasis;
-            this.isProjectile = isProjectile;
+            this.isProjectile = entity instanceof Projectile;
             this.ticksSinceSeen = 0;
         }
     }
@@ -93,7 +98,7 @@ public final class PhaseShiftPhysics {
             if (state == null) {
                 Vec3 originalVel = entity.getDeltaMovement();
                 boolean origNoGrav = entity.isNoGravity();
-                state = new MomentumState(originalVel, origNoGrav, effectiveScale, isStasisNow, entity instanceof Projectile);
+                state = new MomentumState(originalVel, origNoGrav, effectiveScale, isStasisNow, entity);
                 tracked.put(id, state);
                 if (isStasisNow) {
                     applyStasisLock(entity);
@@ -133,7 +138,9 @@ public final class PhaseShiftPhysics {
             // Entity exited ChronoField back into normal 1.0x world!
             if (state.frozenInStasis) {
                 releaseMomentum(entity, state, true);
-            } else if (state.lastAppliedScale < 1.0 && state.storedVelocity.lengthSqr() > 1e-6) {
+            } else if (state.lastAppliedScale < 1.0
+                    && state.storedVelocity.lengthSqr() > 1e-6
+                    && entity.getDeltaMovement().lengthSqr() > 1e-6) {
                 entity.setDeltaMovement(state.storedVelocity);
                 entity.needsSync = true;
                 entity.syncVelocity = true;
@@ -189,7 +196,7 @@ public final class PhaseShiftPhysics {
         if (state != null) {
             state.storedVelocity = updated;
         } else {
-            tracked.put(entity.getUUID(), new MomentumState(updated, entity.isNoGravity(), 0.0, true, entity instanceof Projectile));
+            tracked.put(entity.getUUID(), new MomentumState(updated, entity.isNoGravity(), 0.0, true, entity));
             recomputeFrozenProjectileCount();
         }
         orientEntityToVelocity(entity, updated);
@@ -211,7 +218,7 @@ public final class PhaseShiftPhysics {
         UUID id = projectile.getUUID();
         MomentumState state = tracked.get(id);
         if (state == null) {
-            state = new MomentumState(strikeDirection.normalize().scale(1.6), projectile.isNoGravity(), 0.0, true, true);
+            state = new MomentumState(strikeDirection.normalize().scale(1.6), projectile.isNoGravity(), 0.0, true, projectile);
             tracked.put(id, state);
             applyStasisLock(projectile);
             recomputeFrozenProjectileCount();
@@ -227,7 +234,7 @@ public final class PhaseShiftPhysics {
 
         if (projectile instanceof AbstractArrow arrow) {
             arrow.setCritArrow(true);
-            arrow.setBaseDamage(2.0 + 1.5 * state.kineticCharges);
+            arrow.setBaseDamage(state.baseArrowDamage + 1.5 * state.kineticCharges);
         }
 
         orientEntityToVelocity(projectile, updated);
@@ -258,11 +265,6 @@ public final class PhaseShiftPhysics {
             state.storedVelocity = Vec3.ZERO;
             state.kineticCharges = 0;
         }
-    }
-
-    public int getKineticCharges(UUID entityId) {
-        MomentumState state = tracked.get(entityId);
-        return state != null ? state.kineticCharges : 0;
     }
 
     private static void orientEntityToVelocity(Entity entity, Vec3 vel) {

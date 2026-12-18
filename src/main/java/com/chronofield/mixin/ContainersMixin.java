@@ -18,9 +18,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ContainersMixin {
     @Inject(method = "dropItemStack", at = @At("HEAD"), cancellable = true)
     private static void chronofield$onDropItemStack(Level level, double x, double y, double z, ItemStack stack, CallbackInfo ci) {
-        if (level instanceof ServerLevel serverLevel
-                && ChronoFieldManager.get(serverLevel).isLoopVirtualAt(BlockPos.containing(x, y, z))) {
-            ci.cancel();
+        if (level instanceof ServerLevel serverLevel) {
+            ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(serverLevel);
+            if (mgr != null && mgr.isLoopVirtualAt(BlockPos.containing(x, y, z))) {
+                ci.cancel();
+            }
         }
     }
 }

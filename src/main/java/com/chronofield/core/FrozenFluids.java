@@ -51,10 +51,25 @@ public final class FrozenFluids {
         Entity entity = entityContext.getEntity();
         if (entity == null) return shape;
         Level level = entity.level();
-        if (level.isClientSide() ? !clientStasis : !ChronoFieldManager.anyOperationalStasis()) return shape;
-
+        if (level.isClientSide()) {
+            if (!clientStasis) return shape;
+            VoxelShape surface = fluid.getShape(getter, pos);
+            if (surface.isEmpty() || !context.isAbove(surface, pos, false) || !clientFrozenAt.test(pos)) return shape;
+            return shape.isEmpty() ? surface : Shapes.or(shape, surface);
+        }
+        if (!ChronoFieldManager.anyOperationalStasis()) return shape;
+        if (!(level instanceof ServerLevel serverLevel)) return shape;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(serverLevel);
+        if (manager == null || !manager.hasOperationalStasis()
+                || !manager.getSpatialIndex().hasFieldsInChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+            return shape;
+        }
         VoxelShape surface = fluid.getShape(getter, pos);
-        if (surface.isEmpty() || !context.isAbove(surface, pos, false) || !isFrozenAt(level, pos)) return shape;
+        if (surface.isEmpty() || !context.isAbove(surface, pos, false)) return shape;
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null || resolved.effectiveScale() > 0.0 || resolved.effectiveMode() == TimeMode.REWIND) {
+            return shape;
+        }
         return shape.isEmpty() ? surface : Shapes.or(shape, surface);
     }
 

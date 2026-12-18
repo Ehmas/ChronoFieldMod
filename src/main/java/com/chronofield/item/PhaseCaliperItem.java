@@ -104,12 +104,11 @@ public class PhaseCaliperItem extends Item {
 
         // Interaction with a Chrono Anchor block
         if (be instanceof ChronoAnchorBlockEntity anchor) {
-            ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
-            ChronoField clickedField = anchor.getOrCreateField(serverLevel);
-
             if (player.isShiftKeyDown()) {
                 // Chrono-Link workflow
                 if (!anchor.mayConfigure(serverPlayer)) return InteractionResult.CONSUME;
+                ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
+                ChronoField clickedField = anchor.getOrCreateField(serverLevel);
                 String linkSource = getLinkSourceField(stack);
                 if (linkSource == null) {
                     updateCustomData(stack, tag -> tag.putString(KEY_LINK_SOURCE_FIELD, anchor.getFieldId()));
@@ -133,6 +132,11 @@ public class PhaseCaliperItem extends Item {
                     if (newSource == null) {
                         updateCustomData(stack, tag -> tag.remove(KEY_LINK_SOURCE_FIELD));
                         player.sendOverlayMessage(Component.translatable("message.chronofield.selection_cleared"));
+                    } else if (newSource.getAnchorPos() != null
+                            && serverLevel.isLoaded(newSource.getAnchorPos())
+                            && serverLevel.getBlockEntity(newSource.getAnchorPos()) instanceof ChronoAnchorBlockEntity sourceAnchor
+                            && !sourceAnchor.mayConfigure(serverPlayer)) {
+                        return InteractionResult.CONSUME;
                     } else if (clickedField != null) {
                         String oldSourceId = clickedField.getLinkedRedstoneFieldId();
                         clickedField.setLinkedRedstoneFieldId(linkSource);
@@ -185,7 +189,9 @@ public class PhaseCaliperItem extends Item {
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand) {
         // Cancelling a player's server tick would break their connection
-        if (target instanceof Player) return InteractionResult.PASS;
+        if (player.isSpectator() || target instanceof Player || !target.isAlive()) {
+            return InteractionResult.PASS;
+        }
         if (player.level().isClientSide()) return InteractionResult.SUCCESS;
         if (target.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
             player.sendOverlayMessage(Component.translatable("message.chronofield.entity_immune"));
@@ -251,8 +257,10 @@ public class PhaseCaliperItem extends Item {
         }
 
         // 2. Plain Right-Click: Raycast for nearby projectile/entity in front of player (Single Redirect or Local Stasis)
-        Vec3 end = eye.add(look.scale(6.0));
-        AABB searchBox = player.getBoundingBox().expandTowards(look.scale(6.0)).inflate(1.5);
+        Vec3 farEnd = eye.add(look.scale(6.0));
+        HitResult blockHit = serverLevel.clip(new ClipContext(eye, farEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        Vec3 end = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : farEnd;
+        AABB searchBox = player.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1.5);
         List<Entity> candidates = serverLevel.getEntities(player, searchBox,
                 e -> !e.isSpectator() && !(e instanceof Player) && !(e instanceof EchoPhantomEntity)
                         && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES));

@@ -98,7 +98,9 @@ public class ChronophageEntity extends Monster {
         double eaten = 0.0;
         for (Direction dir : Direction.values()) {
             if (eaten >= FLUX_PER_SECOND) break;
-            if (level.getBlockEntity(anchor.relative(dir)) instanceof TemporalCapacitorBlockEntity capacitor) {
+            BlockPos neighbor = anchor.relative(dir);
+            if (!level.isLoaded(neighbor)) continue;
+            if (level.getBlockEntity(neighbor) instanceof TemporalCapacitorBlockEntity capacitor) {
                 eaten += capacitor.drainFlux(FLUX_PER_SECOND - eaten);
             }
         }

@@ -116,10 +116,12 @@ public final class PhaseCaliperHud {
         lines.add(new HudLine(Component.translatable("hud.chronofield.title"), COLOR_TITLE));
 
         // Determine inspected field: standing field, or closest field within 32 blocks
+        ClientFieldCache.ClientField[] allFields = ClientFieldCache.getFieldArray();
         ClientFieldCache.ClientField targetField = standingField;
         if (targetField == null) {
             double bestDist = 32.0 * 32.0;
-            for (ClientFieldCache.ClientField f : ClientFieldCache.getFields()) {
+            for (int i = 0; i < allFields.length; i++) {
+                ClientFieldCache.ClientField f = allFields[i];
                 double d = f.center.distanceToSqr(player.position());
                 if (d < bestDist) {
                     bestDist = d;
@@ -223,7 +225,7 @@ public final class PhaseCaliperHud {
             }
         } else {
             lines.add(new HudLine(
-                    Component.translatable("hud.chronofield.no_field", ClientFieldCache.getFields().size()),
+                    Component.translatable("hud.chronofield.no_field", allFields.length),
                     COLOR_NORMAL
             ));
         }
@@ -232,13 +234,19 @@ public final class PhaseCaliperHud {
         HitResult hit = mc.hitResult;
         if (hit instanceof EntityHitResult ehr) {
             Entity e = ehr.getEntity();
-            ClientFieldCache.ClientField ef = ClientFieldCache.findPrimaryAtForEntity(
-                    e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ(), e
-            );
-            Component state = ef == null
-                    ? Component.translatable("hud.chronofield.target_normal")
-                    : ChronoAnchorScreen.modeLabel(ef.mode).copy()
-                    .append(Component.literal(String.format(Locale.ROOT, " %.2fx", ef.effectiveScale)));
+            Component state;
+            if (ClientFieldCache.isEntityInLocalStasis(e.getId())) {
+                state = ChronoAnchorScreen.modeLabel(TimeMode.STASIS).copy()
+                        .append(Component.literal(" 0.00x"));
+            } else {
+                ClientFieldCache.ClientField ef = ClientFieldCache.findPrimaryAtForEntity(
+                        e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ(), e
+                );
+                state = ef == null
+                        ? Component.translatable("hud.chronofield.target_normal")
+                        : ChronoAnchorScreen.modeLabel(ef.mode).copy()
+                        .append(Component.literal(String.format(Locale.ROOT, " %.2fx", ef.effectiveScale)));
+            }
             lines.add(new HudLine(
                     Component.translatable("hud.chronofield.target", e.getName(), state),
                     COLOR_NORMAL

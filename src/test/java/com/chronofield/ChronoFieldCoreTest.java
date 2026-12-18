@@ -322,6 +322,19 @@ class ChronoFieldCoreTest {
         assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("Infinitys"));
         assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("-10t"));
         assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("0"));
+        assertThrows(Exception.class, () -> ChronoFieldCommand.parseDurationTicks("9999999t"));
+    }
+
+    @Test
+    void switchingModeAwayFromRewindClearsRewindState() {
+        ChronoField field = ChronoField.createSphere("rw_clear", 1, new Vec3(0, 64, 0), 5.0, TimeMode.DILATION, 0.5);
+        field.setCreativeMode(true);
+        field.startRewind(40, -1.5);
+        assertEquals(40, field.getRewindRemainingTicks());
+
+        field.setMode(TimeMode.STASIS);
+        assertEquals(0, field.getRewindRemainingTicks(), "Leaving REWIND via setMode must clear rewindRemainingTicks");
+        assertEquals(0, field.consumeRewindSteps(), "Leaving REWIND must yield 0 rewind steps");
     }
 
     @Test
