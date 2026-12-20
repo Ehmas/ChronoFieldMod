@@ -348,6 +348,10 @@ public final class ChronoFieldManager {
     public static final String RIFT_PREFIX = "rift_";
 
     public ChronoField createTemporalRift(Vec3 center, double baseRadius, int durationTicks) {
+        return createTemporalRift(center, baseRadius, durationTicks, null);
+    }
+
+    public ChronoField createTemporalRift(Vec3 center, double baseRadius, int durationTicks, @Nullable ChronoField sourceAnchorField) {
         long order = savedData.allocateTransientOrder();
         String id = RIFT_PREFIX + order;
         double clamped = Math.max(4.0, Math.min(20.0, baseRadius));
@@ -360,6 +364,18 @@ public final class ChronoFieldManager {
         field.setAnomalyTick(0);
         savedData.getFieldsMap().put(id, field);
         spatialIndex.indexField(field);
+        if (sourceAnchorField != null) {
+            if (sourceAnchorField.getMode() == TimeMode.REWIND) {
+                sourceAnchorField.getCausalityRecorder().releaseRewoundEntities(level);
+                sourceAnchorField.finishRewind();
+            } else if (sourceAnchorField.getMode() == TimeMode.LOOP) {
+                sourceAnchorField.getLoopRecorder().stop(level);
+            }
+            field.setSuppressedAnchorFieldId(sourceAnchorField.getId());
+            sourceAnchorField.setSuppressedByRiftId(field.getId());
+            onFieldOperationalStateChanged(sourceAnchorField);
+            broadcastFieldSync(sourceAnchorField);
+        }
         refreshCachedFlags();
         broadcastFieldSync(field);
         return field;
@@ -408,6 +424,20 @@ public final class ChronoFieldManager {
     public boolean removeField(String id) {
         ChronoField removed = savedData.getFieldsMap().remove(id);
         if (removed == null) return false;
+        if (removed.getSuppressedAnchorFieldId() != null) {
+            ChronoField anchorField = savedData.getFieldsMap().get(removed.getSuppressedAnchorFieldId());
+            if (anchorField != null && id.equals(anchorField.getSuppressedByRiftId())) {
+                anchorField.setSuppressedByRiftId(null);
+                onFieldOperationalStateChanged(anchorField);
+                broadcastFieldSync(anchorField);
+            }
+        }
+        if (removed.getSuppressedByRiftId() != null) {
+            ChronoField riftField = savedData.getFieldsMap().get(removed.getSuppressedByRiftId());
+            if (riftField != null && id.equals(riftField.getSuppressedAnchorFieldId())) {
+                riftField.setSuppressedAnchorFieldId(null);
+            }
+        }
         removed.getCausalityRecorder().releaseRewoundEntities(level);
         removed.getLoopRecorder().stop(level);
         removed.getCausalityRecorder().clear();
@@ -477,6 +507,16 @@ public final class ChronoFieldManager {
      * Propagates Active / Mode (DILATION / STASIS) / TimeScale changes down the synchronized Anchor chain.
      * Does not force LOOP playback onto followers since Loops are local to one Anchor's bounds.
      */
+    private boolean isFieldAnchorLocked(ChronoField field) {
+        if (field.isSuppressedByRift()) return true;
+        BlockPos anchorPos = field.getAnchorPos();
+        if (anchorPos != null && level.isLoaded(anchorPos)
+                && level.getBlockEntity(anchorPos) instanceof ChronoAnchorBlockEntity anchorBe) {
+            return anchorBe.hasLivingBoundChronophage(level);
+        }
+        return false;
+    }
+
     public void propagateChainModeAndStatus(ChronoField master) {
         List<ChronoField> followers = collectChainFollowers(master.getId());
         if (followers.isEmpty()) return;
@@ -486,6 +526,7 @@ public final class ChronoFieldManager {
         double masterScale = master.getConfiguredTimeScale();
 
         for (ChronoField follower : followers) {
+            if (isFieldAnchorLocked(follower)) continue;
             if (!masterActive && follower.getMode() == TimeMode.REWIND) {
                 follower.getCausalityRecorder().releaseRewoundEntities(level);
                 follower.finishRewind();
@@ -513,7 +554,7 @@ public final class ChronoFieldManager {
         List<ChronoField> followers = collectChainFollowers(master.getId());
         int triggered = 0;
         for (ChronoField follower : followers) {
-            if (follower.isTemporary()) continue;
+            if (follower.isTemporary() || isFieldAnchorLocked(follower)) continue;
             int recorded = follower.getCausalityRecorder().recordedTickCount();
             if (recorded <= 0) continue;
             if (follower.getMode() == TimeMode.LOOP) {
@@ -533,6 +574,7 @@ public final class ChronoFieldManager {
      */
     public void propagateChainClearHistory(ChronoField master) {
         for (ChronoField follower : collectChainFollowers(master.getId())) {
+            if (isFieldAnchorLocked(follower)) continue;
             if (follower.getMode() == TimeMode.REWIND) {
                 follower.getCausalityRecorder().releaseRewoundEntities(level);
                 follower.finishRewind();
@@ -974,7 +1016,7 @@ public final class ChronoFieldManager {
         boolean recording = false;
         for (ChronoField field : savedData.getFieldsMap().values()) {
             String linkedId = field.getLinkedRedstoneFieldId();
-            if (linkedId != null) {
+            if (linkedId != null && !field.isSuppressedByRift()) {
                 field.setRedstoneOverridePower(resolveChainAnalogPower(linkedId));
             }
             if (periodicChunkVerify || field.isChunkStatusDirty()) {
@@ -1189,6 +1231,7 @@ public final class ChronoFieldManager {
                 | (field.isAutoRewindOnExplosion() ? (1L << 22) : 0L)
                 | (field.isCreativeMode() ? (1L << 23) : 0L)
                 | (field.getCausalityRecorder().recordedTickCount() > 0 ? (1L << 24) : 0L)
+                | (field.isSuppressedByRift() ? (1L << 25) : 0L)
                 | ((long) Float.floatToIntBits(loop.getProgress()) << 32);
         h1 = mix64(h1, packedFlags);                           h2 = mix64b(h2, packedFlags);
         long packedInts1 = ((long) field.getMaxRewindTicks() << 32)

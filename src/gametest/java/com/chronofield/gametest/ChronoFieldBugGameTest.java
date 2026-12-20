@@ -18,6 +18,8 @@ import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronoOrbEntity;
+import com.chronofield.entity.ChronophageEntity;
+import com.chronofield.feature.ChronophageSpawner;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.feature.TemporalRiftSpawner;
@@ -27,6 +29,7 @@ import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
+import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.UpdateAnchorPayload;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
@@ -57,6 +60,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.animal.equine.Horse;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -176,6 +180,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("stasis_look_lock_verify: non-exempt player cannot turn in stasis or chrono orb, but can open chat and inventory", this::stasisLookLockAndGui);
             scenario("temporal_ward_verify: temporal ward armor protects players and mobs from all temporal effects", this::temporalWardArmor);
             scenario("v13_features_verify: temporal immunity potion, time siphon + arrows, accelerated player, flux relay, and chaotic anomaly rift", this::v13FeaturesVerify);
+            scenario("chronophage_v2_verify: enderman scale, 1x safety, stress, small-anchor spawn, tether, wither targeting, and relay flux drain", this::chronophageV2Verify);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             boolean runReloadFrozen = matchesFilter("a frozen item falls again after a restart");
@@ -2687,6 +2692,262 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
                 level.setBlock(relayPos, Blocks.AIR.defaultBlockState(), 3);
                 level.setBlock(capPos, Blocks.AIR.defaultBlockState(), 3);
+            });
+        }
+    }
+
+    private void chronophageV2Verify(BlockPos c) {
+        BlockPos anchorPos = c.offset(0, 0, 6);
+        BlockPos adjCapPos = anchorPos.below();
+        BlockPos relayPos = anchorPos.offset(10, 0, 0);
+        BlockPos farCapPos = anchorPos.offset(20, 0, 0);
+        AtomicReference<ChronophageEntity> mobRef = new AtomicReference<>();
+        AtomicReference<Cow> cowRef = new AtomicReference<>();
+        AtomicReference<Cow> farCowRef = new AtomicReference<>();
+        AtomicReference<Double> relayFluxBefore = new AtomicReference<>(0.0);
+        AtomicReference<String> riftIdRef = new AtomicReference<>();
+
+        try {
+            // 1. Setup survival Anchor (radius 3.0 to test small-anchor fallback) with adjacent Capacitor
+            standAt(Vec3.atBottomCenterOf(c));
+            server((level, player) -> {
+                player.setGameMode(GameType.SURVIVAL);
+                level.setBlock(adjCapPos, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+                ((TemporalCapacitorBlockEntity) level.getBlockEntity(adjCapPos)).addFlux(5000.0);
+                level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+                ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                anchor.initializeField(level, player);
+                ChronoField field = anchor.getOrCreateField(level);
+                field.setCreativeMode(false);
+                field.setSphereBounds(Vec3.atCenterOf(anchorPos), 3.0);
+                field.setMode(TimeMode.DILATION);
+                field.setConfiguredTimeScale(1.0);
+                field.resetTemporalStress();
+                field.resetRewindsSinceChronophage();
+            });
+
+            // 2. Verify 1.0x Dilation NEVER builds stress or spawns a Chronophage
+            context.waitTicks(30);
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                check(field.getTemporalStress() == 0.0,
+                        "1.0x Dilation must build 0 temporalStress, got=" + field.getTemporalStress());
+                check(!ChronophageSpawner.isTimeDistorted(field), "1.0x Dilation must not be marked distorted");
+                check(ChronophageSpawner.spawnChance(field) == 0.0, "1.0x Dilation spawnChance must be 0.0");
+                check(ChronophageSpawner.trySpawnFor(level, field) == null,
+                        "1.0x Dilation Anchor must NEVER spawn a Chronophage");
+            });
+
+            // 3. Verify stress builds on STASIS, Slow-Mo, Accel, and Rewind
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                field.setMode(TimeMode.STASIS);
+            });
+            context.waitTicks(20);
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                double afterStasis = field.getTemporalStress();
+                check(afterStasis > 0.3, "STASIS must build temporalStress, got=" + afterStasis);
+
+                field.setMode(TimeMode.DILATION);
+                field.setConfiguredTimeScale(0.25);
+                field.resetTemporalStress();
+            });
+            context.waitTicks(20);
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                double afterSlow = field.getTemporalStress();
+                check(afterSlow > 0.1, "Slow-Motion must build temporalStress, got=" + afterSlow);
+
+                field.setConfiguredTimeScale(2.5);
+                field.resetTemporalStress();
+            });
+            context.waitTicks(20);
+            server((level, player) -> {
+                ChronoField field = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                double afterAccel = field.getTemporalStress();
+                check(afterAccel > 0.1, "Acceleration must build temporalStress, got=" + afterAccel);
+
+                field.resetTemporalStress();
+                field.startRewind(20, -1.0);
+                check(field.getTemporalStress() >= 20.0, "startRewind must burst temporalStress, got=" + field.getTemporalStress());
+                check(ChronophageSpawner.spawnChance(field) > 0.0, "Distorted field with stress must have >0 spawnChance");
+                check(ChronophageSpawner.chance(1) > ChronophageSpawner.chance(0), "chance(1) must exceed chance(0)");
+
+                // 4. Small-radius Anchor spawn with 3-block headroom + Enderman dimensions
+                field.finishRewind();
+                field.setMode(TimeMode.DILATION);
+                field.setConfiguredTimeScale(2.0);
+                ChronophageEntity mob = ChronophageSpawner.trySpawnFor(level, field);
+                check(mob != null, "Small-radius (3.0) survival Anchor must spawn a Chronophage via fallback");
+                mobRef.set(mob);
+                check(Math.abs(mob.getBbWidth() - 0.7f) < 0.05f, "Expected width ~0.7, got=" + mob.getBbWidth());
+                check(Math.abs(mob.getBbHeight() - 2.9f) < 0.05f, "Expected height ~2.9, got=" + mob.getBbHeight());
+                check(Math.abs(mob.getEyeHeight() - 2.55f) < 0.05f, "Expected eyeHeight ~2.55, got=" + mob.getEyeHeight());
+                check(mob.getMaxHealth() == 48.0f, "Expected maxHealth 48.0, got=" + mob.getMaxHealth());
+                check(anchorPos.equals(mob.getAnchor()), "Chronophage must bind to its Anchor");
+                check(mob.distanceToSqr(player) >= 16.0, "Chronophage must spawn >=4 blocks from player");
+                check(field.getTemporalStress() == 0.0 && field.getRewindsSinceChronophage() == 0,
+                        "Spawning must reset stress and rewind count");
+
+                // 5. Anchor lock while Chronophage is alive
+                ChronoAnchorBlockEntity anchorBe = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                check(!anchorBe.mayConfigure(player), "Anchor settings must be locked while bound Chronophage is alive");
+                UpdateAnchorPayload lockedUpdate = new UpdateAnchorPayload(
+                        anchorPos, TimeMode.STASIS, FieldShape.SPHERE, 10.0, 0.0,
+                        ExemptionMode.LISTED_ONLY, 0, false, 60, 200, -1.0, false, 0, 2,
+                        FieldVisibility.FULL, TargetFilterMode.ALL, List.of(), UpdateAnchorPayload.Action.APPLY_SETTINGS);
+                anchorBe.handleConfigUpdate(player, lockedUpdate);
+                check(field.getMode() == TimeMode.DILATION && Math.abs(field.getRadius() - 3.0) < 0.01,
+                        "handleConfigUpdate must be ignored while Chronophage is alive");
+                // Multiplayer chain-link propagation must also respect the Chronophage lock
+                ChronoFieldManager mgr = ChronoFieldManager.get(level);
+                ChronoField dummyMaster = mgr.createSphereField("bt_chain_master", Vec3.atCenterOf(anchorPos.offset(30, 0, 0)), 4.0, TimeMode.STASIS, 0.0, true);
+                field.setLinkedRedstoneFieldId(dummyMaster.getId());
+                mgr.propagateChainModeAndStatus(dummyMaster);
+                field.setLinkedRedstoneFieldId(null);
+                mgr.removeField(dummyMaster.getId());
+                check(field.getMode() == TimeMode.DILATION && Math.abs(field.getRadius() - 3.0) < 0.01,
+                        "Chrono-Link propagation must not bypass Chronophage Anchor lock");
+
+                // 6. Stasis freeze outside Anchor boundary (and unfreeze back inside)
+                double r = mob.getTetherRadius(field);
+                check(r >= 5.0, "Small anchor tether radius must be >= 5.0, got=" + r);
+                mob.snapTo(anchorPos.getX() + 0.5 + r + 3.0, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
+            });
+            context.waitTicks(5);
+            server((level, player) -> {
+                ChronophageEntity mob = mobRef.get();
+                check(mob.isFrozenInStasis(), "Chronophage outside Anchor radius must freeze in Stasis");
+                check(mob.getDeltaMovement().lengthSqr() < 1.0E-6, "Frozen Chronophage must have zero velocity");
+                check(mob.getTarget() == null, "Frozen Chronophage must drop its target");
+
+                // Move back inside Anchor radius -> must unfreeze cleanly
+                mob.snapTo(anchorPos.getX() + 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
+            });
+            context.waitTicks(3);
+            server((level, player) -> {
+                ChronophageEntity mob = mobRef.get();
+                check(!mob.isFrozenInStasis(), "Chronophage moved back inside Anchor radius must unfreeze");
+
+                // 7. Wither-style targeting + Player priority + attack swing animation
+                player.setGameMode(GameType.CREATIVE);
+                Cow insideCow = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+                insideCow.setPos(anchorPos.getX() + 2.5, anchorPos.getY(), anchorPos.getZ() + 0.5);
+                level.addFreshEntity(insideCow);
+                cowRef.set(insideCow);
+
+                Cow outsideCow = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+                outsideCow.setPos(anchorPos.getX() + 18.0, anchorPos.getY(), anchorPos.getZ() + 0.5);
+                level.addFreshEntity(outsideCow);
+                farCowRef.set(outsideCow);
+
+                mob.doHurtTarget(level, insideCow);
+                check(mob.isSwinging(), "Chronophage melee attack must trigger arm swing animation");
+                mob.setTarget(outsideCow);
+            });
+            context.waitTicks(20);
+            server((level, player) -> {
+                ChronophageEntity mob = mobRef.get();
+                Cow insideCow = cowRef.get();
+                Cow outsideCow = farCowRef.get();
+                check(mob.getTarget() != outsideCow, "Chronophage must drop targets outside its tether radius");
+                check(mob.getTarget() == insideCow,
+                        "Chronophage must target living mobs inside its Anchor radius like a Wither! got=" + mob.getTarget());
+
+                // Switch player to Survival inside the radius -> must switch priority to Player!
+                player.setGameMode(GameType.SURVIVAL);
+                player.setHealth(player.getMaxHealth());
+                player.teleportTo(anchorPos.getX() - 2.0, anchorPos.getY(), anchorPos.getZ() + 0.5);
+            });
+            context.waitTicks(15);
+            server((level, player) -> {
+                ChronophageEntity mob = mobRef.get();
+                check(mob.getTarget() == player,
+                        "Chronophage must switch from mob to survival Player inside its Anchor radius! got=" + mob.getTarget());
+
+                // 8. Relay Flux drain: remove adjacent capacitor and pause anchor consumption so 100% of drain is Chronophage via Flux Relay
+                player.setGameMode(GameType.CREATIVE);
+                if (cowRef.get() != null) cowRef.get().discard();
+                if (farCowRef.get() != null) farCowRef.get().discard();
+                cowRef.set(null);
+                farCowRef.set(null);
+                mob.setTarget(null);
+
+                ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level).setActive(false);
+                level.setBlock(adjCapPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(relayPos, ModRegistry.FLUX_RELAY_BLOCK.defaultBlockState(), 3);
+                level.setBlock(farCapPos, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+                TemporalCapacitorBlockEntity farCap = (TemporalCapacitorBlockEntity) level.getBlockEntity(farCapPos);
+                farCap.addFlux(5000.0);
+                relayFluxBefore.set(farCap.getStoredFlux());
+                mob.snapTo(anchorPos.getX() + 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
+            });
+            context.waitTicks(45);
+            server((level, player) -> {
+                TemporalCapacitorBlockEntity farCap = (TemporalCapacitorBlockEntity) level.getBlockEntity(farCapPos);
+                double passiveGen = 45.0 * ChronoFieldConfig.get().capacitorPassiveChargePerTick;
+                double drained = (relayFluxBefore.get() + passiveGen) - farCap.getStoredFlux();
+                check(drained >= ChronophageEntity.FLUX_PER_SECOND,
+                        "Chronophage must drain Flux from wirelessly relayed Capacitor! drained=" + drained);
+
+                // Kill/discard Anchor Chronophage -> Anchor must unlock!
+                ChronoAnchorBlockEntity anchorBe = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                mobRef.get().discard();
+                mobRef.set(null);
+                check(anchorBe.mayConfigure(player), "Anchor settings must unlock after Chronophage is removed");
+
+                // 9. Rift inside Anchor + override + Rift Chronophage stasis freeze + restoration on Rift close
+                ChronoField anchorField = anchorBe.getOrCreateField(level);
+                anchorField.setActive(true);
+                anchorField.setSphereBounds(Vec3.atCenterOf(anchorPos), 10.0);
+                ChronoField rift = TemporalRiftSpawner.openRift(level, anchorField.getCenter(), 6.0, 400, anchorField);
+                check(rift.getCenter().distanceTo(anchorField.getCenter()) < 0.01, "Rift must spawn centered inside its Anchor");
+                check(anchorField.isSuppressedByRift(), "Anchor must be suppressed while Rift is active on it");
+                check(!anchorField.isOperational(), "Suppressed Anchor must not be operational");
+                var syncPayload = FieldSyncPayload.fromField(level.dimension(), anchorField, false, 0);
+                check(!syncPayload.active(), "FieldSyncPayload must hide suppressed Anchor boundary from client");
+                check(!anchorBe.mayConfigure(player), "Anchor settings must be locked while Rift overrides it");
+                riftIdRef.set(rift.getId());
+
+                var riftMobs = level.getEntitiesOfClass(ChronophageEntity.class, rift.getBoundingBox().inflate(6.0),
+                        m -> rift.getId().equals(m.getBoundFieldId()));
+                check(!riftMobs.isEmpty(), "Rift must spawn a Chronophage bound to the Rift");
+                ChronophageEntity riftMob = riftMobs.getFirst();
+                mobRef.set(riftMob);
+                riftMob.snapTo(rift.getCenter().x + rift.getRadius() + 4.0, anchorPos.getY(), rift.getCenter().z, 0.0f, 0.0f);
+            });
+            context.waitTicks(4);
+            server((level, player) -> {
+                ChronophageEntity riftMob = mobRef.get();
+                check(riftMob.isFrozenInStasis(), "Rift Chronophage outside Rift radius must freeze in Stasis");
+                String riftId = riftIdRef.get();
+                riftMob.discard();
+                mobRef.set(null);
+                ChronoFieldManager.get(level).removeField(riftId);
+                riftIdRef.set(null);
+                ChronoAnchorBlockEntity anchorBe = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                ChronoField anchorField = anchorBe.getOrCreateField(level);
+                check(!anchorField.isSuppressedByRift(), "Closing Rift must restore Anchor suppression state");
+                check(anchorBe.mayConfigure(player), "Anchor must be configurable again after Rift and Chronophage are gone");
+            });
+        } finally {
+            server((level, player) -> {
+                player.setGameMode(GameType.SURVIVAL);
+                if (mobRef.get() != null) mobRef.get().discard();
+                if (cowRef.get() != null) cowRef.get().discard();
+                if (farCowRef.get() != null) farCowRef.get().discard();
+                if (riftIdRef.get() != null) {
+                    ChronoFieldManager.get(level).removeField(riftIdRef.get());
+                    riftIdRef.set(null);
+                }
+                if (level.getBlockEntity(anchorPos) instanceof ChronoAnchorBlockEntity anchor && anchor.getFieldId() != null) {
+                    ChronoFieldManager.get(level).removeField(anchor.getFieldId());
+                }
+                level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(adjCapPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(relayPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(farCapPos, Blocks.AIR.defaultBlockState(), 3);
             });
         }
     }

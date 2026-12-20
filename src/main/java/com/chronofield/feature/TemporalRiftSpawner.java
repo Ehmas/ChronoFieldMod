@@ -7,6 +7,7 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
@@ -73,39 +74,49 @@ public final class TemporalRiftSpawner {
         if (activeRifts >= cfg.maxRiftsPerDimension) return;
 
         for (ChronoField field : manager.getAllFields()) {
-            if (field.isTemporary() || field.isCreativeMode() || !field.isOperational() || field.getMode() == TimeMode.ANOMALY) {
+            if (field.isTemporary() || field.isCreativeMode() || !field.isOperational()
+                    || field.isSuppressedByRift()
+                    || field.getMode() == TimeMode.ANOMALY || !ChronophageSpawner.isTimeDistorted(field)) {
                 continue;
             }
             ServerPlayer near = survivalPlayerNear(level, field.getCenter(), field.getRadius() + PLAYER_RANGE);
             if (near == null) continue;
             double chance = BASE_SPAWN_CHANCE + REWIND_STRESS_BONUS * field.getRewindsSinceChronophage();
             if (level.getRandom().nextDouble() < chance) {
-                openRift(level, field.getCenter().add(
-                        (level.getRandom().nextDouble() - 0.5) * 6.0,
-                        1.0,
-                        (level.getRandom().nextDouble() - 0.5) * 6.0
-                ), 8.0, cfg.riftDurationTicks);
+                double riftBaseRadius = Math.max(4.0, Math.min(8.0, field.getRadius() - 3.0));
+                openRift(level, field.getCenter(), riftBaseRadius, cfg.riftDurationTicks, field);
                 break;
             }
         }
     }
 
     public static ChronoField openRift(ServerLevel level, Vec3 center, double baseRadius, int durationTicks) {
-        ChronoField rift = ChronoFieldManager.get(level).createTemporalRift(center, baseRadius, durationTicks);
+        return openRift(level, center, baseRadius, durationTicks, null);
+    }
+
+    public static ChronoField openRift(ServerLevel level, Vec3 center, double baseRadius, int durationTicks,
+                                       @Nullable ChronoField sourceAnchorField) {
+        ChronoField rift = ChronoFieldManager.get(level).createTemporalRift(center, baseRadius, durationTicks, sourceAnchorField);
         level.sendParticles(ParticleTypes.REVERSE_PORTAL, center.x, center.y, center.z, 40, 2.5, 2.5, 2.5, 0.12);
         level.sendParticles(ParticleTypes.END_ROD, center.x, center.y, center.z, 25, 2.0, 2.0, 2.0, 0.08);
         level.playSound(null, center.x, center.y, center.z, SoundEvents.WITHER_SPAWN, SoundSource.HOSTILE, 0.8f, 1.6f);
 
-        // Spawn 2 Chronophages around the Rift if monsters are enabled
+        // Spawn 1 Enderman-scale Chronophage strictly inside the Rift on a spot with 3-block vertical headroom
         if (level.getDifficulty() != Difficulty.PEACEFUL && level.getGameRules().get(GameRules.SPAWN_MONSTERS)) {
             RandomSource rand = level.getRandom();
-            for (int i = 0; i < 2; i++) {
-                ChronophageEntity mob = ModRegistry.CHRONOPHAGE_ENTITY.create(level, EntitySpawnReason.EVENT);
-                if (mob == null) continue;
-                double ox = (rand.nextDouble() - 0.5) * 4.0;
-                double oz = (rand.nextDouble() - 0.5) * 4.0;
-                mob.snapTo(center.x + ox, center.y, center.z + oz, rand.nextFloat() * 360.0f, 0.0f);
+            double spawnRadius = Math.min(rift.getRadius() - 0.5, 4.0);
+            var spot = ChronophageSpawner.findTallSpot(level, BlockPos.containing(center), Math.max(1.5, spawnRadius), null);
+            ChronophageEntity mob = ModRegistry.CHRONOPHAGE_ENTITY.create(level, EntitySpawnReason.EVENT);
+            if (mob != null) {
+                double sx = spot != null ? spot.getX() + 0.5 : center.x + (rand.nextDouble() - 0.5) * 2.0;
+                double sy = spot != null ? spot.getY() : center.y;
+                double sz = spot != null ? spot.getZ() + 0.5 : center.z + (rand.nextDouble() - 0.5) * 2.0;
+                mob.snapTo(sx, sy, sz, rand.nextFloat() * 360.0f, 0.0f);
                 mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.EVENT, null);
+                mob.setBoundFieldId(rift.getId());
+                if (sourceAnchorField != null && sourceAnchorField.getAnchorPos() != null) {
+                    mob.setAnchor(sourceAnchorField.getAnchorPos());
+                }
                 level.addFreshEntity(mob);
             }
         }

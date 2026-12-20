@@ -77,6 +77,8 @@ public final class ChronoField {
     private double rewindAccumulator = 0.0;
     /** Rewinds since a Chronophage last came for this field, up to five; not saved. */
     private int rewindsSinceChronophage;
+    /** Accumulated temporal stress (0..100) from non-1.0x modes; 1.0x Dilation never adds stress. Not saved. */
+    private double temporalStress = 0.0;
     private int maxRewindTicks = Math.clamp(ChronoFieldConfig.get().maxRingBufferTicks, 100, 3600);
     private double rewindSpeed = -1.0;
     private boolean autoRewindOnExplosion = false;
@@ -93,6 +95,10 @@ public final class ChronoField {
     private long anomalySeed = 0L;
     private int anomalyTick = 0;
     private double anomalyBaseRadius = 8.0;
+    @Nullable
+    private String suppressedByRiftId = null;
+    @Nullable
+    private String suppressedAnchorFieldId = null;
 
     // Chunk safety & TPS budget telemetry
     private boolean pausedUnloadedChunk = false;
@@ -269,7 +275,29 @@ public final class ChronoField {
     }
 
     public boolean isOperational() {
-        return active && !pausedUnloadedChunk && !starvedOfFlux;
+        return active && !pausedUnloadedChunk && !starvedOfFlux && suppressedByRiftId == null;
+    }
+
+    public boolean isSuppressedByRift() {
+        return suppressedByRiftId != null;
+    }
+
+    @Nullable
+    public String getSuppressedByRiftId() {
+        return suppressedByRiftId;
+    }
+
+    public void setSuppressedByRiftId(@Nullable String riftId) {
+        this.suppressedByRiftId = riftId;
+    }
+
+    @Nullable
+    public String getSuppressedAnchorFieldId() {
+        return suppressedAnchorFieldId;
+    }
+
+    public void setSuppressedAnchorFieldId(@Nullable String anchorFieldId) {
+        this.suppressedAnchorFieldId = anchorFieldId;
     }
 
     public boolean isTemporary() {
@@ -629,11 +657,51 @@ public final class ChronoField {
 
     public void resetRewindsSinceChronophage() {
         rewindsSinceChronophage = 0;
+        temporalStress = 0.0;
+    }
+
+    public double getTemporalStress() {
+        return temporalStress;
+    }
+
+    public void addTemporalStress(double delta) {
+        if (delta == 0.0) return;
+        this.temporalStress = Math.max(0.0, Math.min(100.0, this.temporalStress + delta));
+    }
+
+    public void resetTemporalStress() {
+        this.temporalStress = 0.0;
+    }
+
+    private void updateTemporalStress(double effectiveScale) {
+        if (creativeMode || isTemporary()) {
+            this.temporalStress = Math.max(0.0, this.temporalStress - 0.02);
+            return;
+        }
+        switch (mode) {
+            case DILATION -> {
+                if (Math.abs(effectiveScale - 1.0) <= 0.02) {
+                    // 1.0x Dilation is completely safe: never builds stress and gently decays existing stress.
+                    this.temporalStress = Math.max(0.0, this.temporalStress - 0.02);
+                } else if (effectiveScale > 1.02) {
+                    addTemporalStress(0.018 * Math.min(3.0, effectiveScale - 1.0));
+                } else {
+                    addTemporalStress(0.028 * (1.0 - effectiveScale));
+                }
+            }
+            case STASIS -> addTemporalStress(0.040);
+            case REWIND -> addTemporalStress(0.060);
+            case ANOMALY -> addTemporalStress(0.035);
+            case LOOP -> addTemporalStress(0.015);
+        }
     }
 
     public void startRewind(int durationTicks, double speed) {
         cancelPendingAutoRewind();
         rewindsSinceChronophage = Math.min(rewindsSinceChronophage + 1, 5);
+        if (!creativeMode && !isTemporary()) {
+            addTemporalStress(24.0);
+        }
         if (this.mode != TimeMode.REWIND) {
             if (this.mode == TimeMode.DILATION) {
                 this.postRewindMode = TimeMode.DILATION;
@@ -725,6 +793,7 @@ public final class ChronoField {
         if (!isOperational()) {
             this.effectiveTimeScale = 1.0;
             this.ticksToRunThisServerTick = 1;
+            this.temporalStress = Math.max(0.0, this.temporalStress - 0.02);
             return;
         }
 
@@ -742,6 +811,7 @@ public final class ChronoField {
         }
 
         this.effectiveTimeScale = desired;
+        updateTemporalStress(desired);
 
         if (mode == TimeMode.STASIS || mode == TimeMode.REWIND) {
             // During Stasis and Rewind, forward ticks are suppressed!
@@ -775,7 +845,7 @@ public final class ChronoField {
     }
 
     public double computeFluxCostPerTick() {
-        if (creativeMode || !active || pausedUnloadedChunk) return 0.0;
+        if (creativeMode || !active || pausedUnloadedChunk || suppressedByRiftId != null) return 0.0;
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         double volumeFactor = Math.max(0.5, Math.cbrt(getApproximateVolume()) / 8.0);
         return switch (mode) {

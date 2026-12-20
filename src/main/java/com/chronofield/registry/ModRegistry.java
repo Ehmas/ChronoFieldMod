@@ -406,7 +406,8 @@ public final class ModRegistry {
                 BuiltInRegistries.ENTITY_TYPE,
                 CHRONOPHAGE_ENTITY_KEY,
                 EntityType.Builder.<ChronophageEntity>of(ChronophageEntity::new, MobCategory.MONSTER)
-                        .sized(0.65f, 0.5f)
+                        .sized(0.7f, 2.9f)
+                        .eyeHeight(2.55f)
                         .clientTrackingRange(8)
                         .build(CHRONOPHAGE_ENTITY_KEY)
         );

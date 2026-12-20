@@ -196,6 +196,8 @@
   "message.chronofield.lens_hours": "%s sa önce",
   "message.chronofield.lens_someone": "biri",
   "message.chronofield.lens_field": "  Alan %s: %s, %s",
+  "message.chronofield.anchor_locked_chronophage": "Kronofaj öldürülene kadar Zaman Çapası ayarları değiştirilemez!",
+  "message.chronofield.anchor_locked_rift": "Aktif bir Zaman Yarığı varken Zaman Çapası ayarları değiştirilemez!",
   "enchantment.chronofield.chrono_guard": "Zaman Kalkanı",
   "enchantment.chronofield.delay": "Gecikme",
   "enchantment.chronofield.paradox": "Paradoks",

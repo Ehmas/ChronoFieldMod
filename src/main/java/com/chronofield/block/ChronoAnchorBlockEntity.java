@@ -7,6 +7,7 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.TimeMode;
+import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.network.OpenAnchorScreenPayload;
 import com.chronofield.network.UpdateAnchorPayload;
@@ -155,15 +156,42 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return field;
     }
 
-    /** Spawn protection and ownership. Tells the player when the answer is no. */
+    public boolean hasLivingBoundChronophage(ServerLevel level) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        ChronoField field = manager != null ? manager.getField(fieldId) : null;
+        double searchR = Math.max(field != null ? field.getRadius() : 12.0, 12.0) + 16.0;
+        AABB search = AABB.ofSize(Vec3.atCenterOf(worldPosition), searchR * 2.0, searchR * 2.0, searchR * 2.0);
+        String riftId = field != null ? field.getSuppressedByRiftId() : null;
+        for (ChronophageEntity mob : level.getEntitiesOfClass(ChronophageEntity.class, search)) {
+            if (!mob.isAlive()) continue;
+            if (worldPosition.equals(mob.getAnchor())) return true;
+            String bf = mob.getBoundFieldId();
+            if (bf != null && (bf.equals(fieldId) || bf.equals(riftId))) return true;
+        }
+        return false;
+    }
+
+    /** Spawn protection, ownership, living Chronophage lock, and active Rift override. */
     public boolean mayConfigure(ServerPlayer player) {
         boolean allowed = player.level().mayInteract(player, worldPosition) && AnchorAccess.mayConfigure(
                 owner, player.getUUID(), player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER),
                 ChronoFieldConfig.get().anchorOwnerOnly);
         if (!allowed) {
             player.sendOverlayMessage(Component.translatable("message.chronofield.anchor_locked"));
+            return false;
         }
-        return allowed;
+        ServerLevel level = player.level();
+        if (hasLivingBoundChronophage(level)) {
+            player.sendOverlayMessage(Component.translatable("message.chronofield.anchor_locked_chronophage"));
+            return false;
+        }
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        ChronoField field = manager != null ? manager.getField(fieldId) : null;
+        if (field != null && field.isSuppressedByRift()) {
+            player.sendOverlayMessage(Component.translatable("message.chronofield.anchor_locked_rift"));
+            return false;
+        }
+        return true;
     }
 
     public boolean applyCustomBoxBounds(ServerLevel level, BlockPos p1, BlockPos p2, ServerPlayer player) {
@@ -394,10 +422,12 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             if (field == null) return;
         }
 
-        // 1. Redstone control (unless controlled externally by a Chrono-Link)
+        // 1. Redstone control (unless controlled externally by a Chrono-Link, overridden by a Rift, or locked by a Chronophage)
         int signal = serverLevel.getBestNeighborSignal(pos);
         boolean powered = signal > 0;
-        if (field.getLinkedRedstoneFieldId() == null) {
+        boolean locked = field.isSuppressedByRift()
+                || (be.redstoneMode != REDSTONE_IGNORE && be.hasLivingBoundChronophage(serverLevel));
+        if (field.getLinkedRedstoneFieldId() == null && !locked) {
             switch (be.redstoneMode) {
                 case REDSTONE_IGNORE -> field.setRedstoneOverridePower(-1);
                 case REDSTONE_TOGGLE -> {

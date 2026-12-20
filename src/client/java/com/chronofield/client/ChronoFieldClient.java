@@ -1,6 +1,7 @@
 package com.chronofield.client;
 
 import com.chronofield.ChronoFieldMod;
+import com.chronofield.client.render.ChronophageModel;
 import com.chronofield.client.render.ChronophageRenderer;
 import com.chronofield.client.render.EchoPhantomRenderer;
 import com.chronofield.client.render.PhaseCaliperHud;
@@ -21,6 +22,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.KeyMapping;
@@ -36,7 +38,8 @@ import net.minecraft.sounds.SoundSource;
 public class ChronoFieldClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
-        // 1. Register EchoPhantomEntity & ChronoOrbEntity renderers
+        // 1. Register EchoPhantomEntity, ChronoOrbEntity & Chronophage model/renderer
+        ModelLayerRegistry.registerModelLayer(ChronophageModel.LAYER, ChronophageModel::createBodyLayer);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.ECHO_PHANTOM_ENTITY, EchoPhantomRenderer::new);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.CHRONO_ORB_ENTITY, ThrownItemRenderer::new);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.CHRONOPHAGE_ENTITY, ChronophageRenderer::new);

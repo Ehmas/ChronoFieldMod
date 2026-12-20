@@ -87,7 +87,7 @@ public record FieldSyncPayload(
                 field.getConfiguredTimeScale(),
                 field.getEffectiveTimeScale(),
                 field.getTickAccumulator(),
-                field.isActive(),
+                field.isActive() && !field.isSuppressedByRift(),
                 field.isPausedUnloadedChunk(),
                 field.isStarvedOfFlux(),
                 field.isOverloaded(),

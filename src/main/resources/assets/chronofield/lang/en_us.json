@@ -201,6 +201,8 @@
   "message.chronofield.lens_hours": "%s h ago",
   "message.chronofield.lens_someone": "someone",
   "message.chronofield.lens_field": "  Field %s: %s at %s",
+  "message.chronofield.anchor_locked_chronophage": "Anchor settings are locked until the Chronophage is slain!",
+  "message.chronofield.anchor_locked_rift": "Anchor settings are overridden by an active Temporal Rift!",
   "enchantment.chronofield.chrono_guard": "Chrono Guard",
   "enchantment.chronofield.delay": "Delay",
   "enchantment.chronofield.paradox": "Paradox",
