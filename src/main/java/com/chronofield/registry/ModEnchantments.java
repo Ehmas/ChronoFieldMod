@@ -4,6 +4,9 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
@@ -19,6 +22,14 @@ public final class ModEnchantments {
     public static final ResourceKey<Enchantment> PARADOX = key("paradox");
     /** Melee weapons: hits on a creature held in Stasis are kept and land together when its time runs again. */
     public static final ResourceKey<Enchantment> TIME_DEBT = key("time_debt");
+    /** Armor (and animal body armor): protects the wearer from temporal fields, Chrono Orbs, Rewind, Time Debt, Paradox echoes, and temporal arrows. */
+    public static final ResourceKey<Enchantment> TEMPORAL_WARD = key("temporal_ward");
+    /** Melee weapons: siphons speed from the target (and its projectiles) into the attacker for 2 seconds. */
+    public static final ResourceKey<Enchantment> TIME_SIPHON = key("time_siphon");
+
+    private static final EquipmentSlot[] WARD_SLOTS = {
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.BODY
+    };
 
     private ModEnchantments() {}
 
@@ -34,5 +45,25 @@ public final class ModEnchantments {
             if (holder.is(enchantment)) return true;
         }
         return false;
+    }
+
+    /** True if this living entity wears any armor piece (or animal body armor) enchanted with Temporal Ward. */
+    public static boolean hasTemporalWard(@Nullable Entity entity) {
+        if (!(entity instanceof LivingEntity living)) return false;
+        for (int i = 0; i < WARD_SLOTS.length; i++) {
+            if (has(living.getItemBySlot(WARD_SLOTS[i]), TEMPORAL_WARD)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True if this living entity is protected by either Temporal Ward armor or the Temporal Immunity potion effect. */
+    public static boolean hasTemporalProtection(@Nullable Entity entity) {
+        if (!(entity instanceof LivingEntity living)) return false;
+        if (ModRegistry.TEMPORAL_IMMUNITY_EFFECT != null && living.hasEffect(ModRegistry.TEMPORAL_IMMUNITY_EFFECT)) {
+            return true;
+        }
+        return hasTemporalWard(living);
     }
 }

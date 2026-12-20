@@ -9,6 +9,7 @@ import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.OverlapRule;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -239,7 +240,39 @@ public final class ChronoFieldCommand {
                                 .then(Commands.argument("mode", StringArgument.word())
                                         .suggests(SUGGEST_CAUSALITY_MODES)
                                         .executes(ChronoFieldCommand::setCausalityMode))))
+                // rift (survival-only chaotic Temporal Rift)
+                .then(Commands.literal("rift")
+                        .then(Commands.literal("spawn")
+                                .executes(ctx -> spawnRift(ctx, 8.0))
+                                .then(Commands.argument("radius", DoubleArgument.doubleArg(4.0, 20.0))
+                                        .executes(ctx -> spawnRift(ctx, DoubleArgument.getDouble(ctx, "radius")))))
+                        .then(Commands.literal("clear")
+                                .executes(ChronoFieldCommand::clearRifts)))
         );
+    }
+
+    private static int spawnRift(CommandContext<CommandSourceStack> ctx, double radius) {
+        ServerLevel level = ctx.getSource().getLevel();
+        Vec3 pos = ctx.getSource().getPosition().add(0.0, 1.0, 0.0);
+        ChronoField rift = TemporalRiftSpawner.openRift(
+                level, pos, radius, ChronoFieldConfig.get().riftDurationTicks);
+        ctx.getSource().sendSuccess(() -> Component.literal("Opened Temporal Rift '" + rift.getId()
+                + "' (base R=" + radius + ", pulsing ±3.0 blocks)."), true);
+        return 1;
+    }
+
+    private static int clearRifts(CommandContext<CommandSourceStack> ctx) {
+        ServerLevel level = ctx.getSource().getLevel();
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+        if (mgr == null) return 0;
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        for (ChronoField f : mgr.getAllFields()) {
+            if (f.getMode() == TimeMode.ANOMALY) ids.add(f.getId());
+        }
+        for (String id : ids) mgr.removeField(id);
+        int count = ids.size();
+        ctx.getSource().sendSuccess(() -> Component.literal("Cleared " + count + " Temporal Rift(s)."), true);
+        return count;
     }
 
     private static int createBox(CommandContext<CommandSourceStack> ctx, double scale) {
@@ -248,7 +281,7 @@ public final class ChronoFieldCommand {
         Vec3 from = Vec3Argument.getVec3(ctx, "from");
         Vec3 to = Vec3Argument.getVec3(ctx, "to");
         TimeMode mode = TimeMode.byName(StringArgument.getString(ctx, "mode"));
-        if (mode == TimeMode.REWIND) {
+        if (mode == TimeMode.REWIND || mode == TimeMode.ANOMALY) {
             mode = TimeMode.DILATION;
             scale = 1.0;
         }
@@ -278,7 +311,7 @@ public final class ChronoFieldCommand {
         Vec3 center = Vec3Argument.getVec3(ctx, "center");
         double radius = DoubleArgument.getDouble(ctx, "radius");
         TimeMode mode = TimeMode.byName(StringArgument.getString(ctx, "mode"));
-        if (mode == TimeMode.REWIND) {
+        if (mode == TimeMode.REWIND || mode == TimeMode.ANOMALY) {
             mode = TimeMode.DILATION;
             scale = 1.0;
         }

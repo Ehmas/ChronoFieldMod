@@ -1,5 +1,6 @@
 package com.chronofield.feature;
 
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -40,6 +41,7 @@ public final class RewindMarks {
     private RewindMarks() {}
 
     public static void mark(ServerLevel level, LivingEntity entity, Snapshot snapshot) {
+        if (ModEnchantments.hasTemporalProtection(entity)) return;
         if (MARKS.size() >= MAX_MARKS || MARKS.containsKey(entity.getUUID())) return;
         MARKS.put(entity.getUUID(), new Mark(level.dimension(), snapshot, level.getServer().getTickCount() + REWIND_TICKS));
         level.playSound(null, entity.getX(), entity.getY(), entity.getZ(), SoundEvents.AMETHYST_BLOCK_RESONATE,
@@ -68,7 +70,8 @@ public final class RewindMarks {
                 continue;
             }
             it.remove();
-            if (level != null && level.getEntity(entry.getKey()) instanceof LivingEntity entity && entity.isAlive()) {
+            if (level != null && level.getEntity(entry.getKey()) instanceof LivingEntity entity && entity.isAlive()
+                    && !ModEnchantments.hasTemporalProtection(entity)) {
                 rewind(level, entity, mark.snapshot());
             }
         }

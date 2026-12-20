@@ -6,6 +6,8 @@ import com.chronofield.block.ChronoAnchorBlock;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoRecorderBlock;
 import com.chronofield.block.ChronoRecorderBlockEntity;
+import com.chronofield.block.FluxRelayBlock;
+import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.ProjectileRedirectorBlock;
 import com.chronofield.block.RestorationSealBlock;
 import com.chronofield.block.RestorationSealBlockEntity;
@@ -30,19 +32,26 @@ import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectCategory;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.alchemy.Potion;
+import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.TooltipDisplay;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -59,6 +68,9 @@ public final class ModRegistry {
 
     public static final ResourceKey<Block> TEMPORAL_CAPACITOR_BLOCK_KEY = blockKey("temporal_capacitor");
     public static final ResourceKey<Item> TEMPORAL_CAPACITOR_ITEM_KEY = itemKey("temporal_capacitor");
+
+    public static final ResourceKey<Block> FLUX_RELAY_BLOCK_KEY = blockKey("flux_relay");
+    public static final ResourceKey<Item> FLUX_RELAY_ITEM_KEY = itemKey("flux_relay");
 
     public static final ResourceKey<Block> RESTORATION_SEAL_BLOCK_KEY = blockKey("restoration_seal");
     public static final ResourceKey<Item> RESTORATION_SEAL_ITEM_KEY = itemKey("restoration_seal");
@@ -89,6 +101,9 @@ public final class ModRegistry {
     public static Block TEMPORAL_CAPACITOR_BLOCK;
     public static Item TEMPORAL_CAPACITOR_ITEM;
 
+    public static Block FLUX_RELAY_BLOCK;
+    public static Item FLUX_RELAY_ITEM;
+
     public static Block RESTORATION_SEAL_BLOCK;
     public static Item RESTORATION_SEAL_ITEM;
     public static Block CHRONO_RECORDER_BLOCK;
@@ -115,6 +130,11 @@ public final class ModRegistry {
 
     public static BlockEntityType<ChronoAnchorBlockEntity> CHRONO_ANCHOR_BE;
     public static BlockEntityType<TemporalCapacitorBlockEntity> TEMPORAL_CAPACITOR_BE;
+    public static BlockEntityType<FluxRelayBlockEntity> FLUX_RELAY_BE;
+
+    public static Holder<MobEffect> TEMPORAL_IMMUNITY_EFFECT;
+    public static Holder<Potion> TEMPORAL_IMMUNITY_POTION;
+    public static Holder<Potion> LONG_TEMPORAL_IMMUNITY_POTION;
 
     public static EntityType<EchoPhantomEntity> ECHO_PHANTOM_ENTITY;
     public static EntityType<ChronoOrbEntity> CHRONO_ORB_ENTITY;
@@ -165,6 +185,18 @@ public final class ModRegistry {
                         .requiresCorrectToolForDrops()
                         .sound(BlockSoundSets.AMETHYST_BLOCK)
                         .lightLevel(state -> state.getValue(TemporalCapacitorBlock.CHARGED) ? 8 : 1))
+        );
+
+        FLUX_RELAY_BLOCK = Registry.register(
+                BuiltInRegistries.BLOCK,
+                FLUX_RELAY_BLOCK_KEY,
+                new FluxRelayBlock(BlockBehaviour.Properties.of()
+                        .setId(FLUX_RELAY_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_PURPLE)
+                        .strength(3.0f, 9.0f)
+                        .requiresCorrectToolForDrops()
+                        .sound(BlockSoundSets.AMETHYST_BLOCK)
+                        .lightLevel(state -> state.getValue(FluxRelayBlock.ACTIVE) ? 9 : 2))
         );
 
         RESTORATION_SEAL_BLOCK = Registry.register(BuiltInRegistries.BLOCK, RESTORATION_SEAL_BLOCK_KEY,
@@ -263,6 +295,14 @@ public final class ModRegistry {
                 }
         );
 
+        FLUX_RELAY_ITEM = Registry.register(
+                BuiltInRegistries.ITEM,
+                FLUX_RELAY_ITEM_KEY,
+                new BlockItem(FLUX_RELAY_BLOCK, new Item.Properties()
+                        .setId(FLUX_RELAY_ITEM_KEY)
+                        .useBlockDescriptionPrefix())
+        );
+
         PHASE_CALIPER_ITEM = Registry.register(
                 BuiltInRegistries.ITEM,
                 PHASE_CALIPER_ITEM_KEY,
@@ -307,6 +347,28 @@ public final class ModRegistry {
                 BuiltInRegistries.BLOCK_ENTITY_TYPE,
                 id("temporal_capacitor"),
                 FabricBlockEntityTypeBuilder.create(TemporalCapacitorBlockEntity::new, TEMPORAL_CAPACITOR_BLOCK).build()
+        );
+
+        FLUX_RELAY_BE = Registry.register(
+                BuiltInRegistries.BLOCK_ENTITY_TYPE,
+                id("flux_relay"),
+                FabricBlockEntityTypeBuilder.create(FluxRelayBlockEntity::new, FLUX_RELAY_BLOCK).build()
+        );
+
+        TEMPORAL_IMMUNITY_EFFECT = Registry.registerForHolder(
+                BuiltInRegistries.MOB_EFFECT,
+                id("temporal_immunity"),
+                new MobEffect(MobEffectCategory.BENEFICIAL, 0xA855F7) {}
+        );
+        TEMPORAL_IMMUNITY_POTION = Registry.registerForHolder(
+                BuiltInRegistries.POTION,
+                id("temporal_immunity"),
+                new Potion("temporal_immunity", new MobEffectInstance(TEMPORAL_IMMUNITY_EFFECT, 3000))
+        );
+        LONG_TEMPORAL_IMMUNITY_POTION = Registry.registerForHolder(
+                BuiltInRegistries.POTION,
+                id("long_temporal_immunity"),
+                new Potion("temporal_immunity", new MobEffectInstance(TEMPORAL_IMMUNITY_EFFECT, 7200))
         );
 
         RESTORATION_SEAL_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("restoration_seal"),
@@ -361,6 +423,7 @@ public final class ModRegistry {
                             output.accept(CHRONO_ANCHOR_ITEM);
                             output.accept(PHASE_CALIPER_ITEM);
                             output.accept(TEMPORAL_CAPACITOR_ITEM);
+                            output.accept(FLUX_RELAY_ITEM);
                             output.accept(CHRONO_ORB_ITEM);
                             output.accept(POCKET_WATCH_ITEM);
                             output.accept(DEATH_INSURANCE_ITEM);
@@ -374,6 +437,8 @@ public final class ModRegistry {
                             output.accept(CHRONO_RECORDER_ITEM);
                             output.accept(TEMPORAL_SENSOR_ITEM);
                             output.accept(PROJECTILE_REDIRECTOR_ITEM);
+                            output.accept(PotionContents.createItemStack(Items.POTION, TEMPORAL_IMMUNITY_POTION));
+                            output.accept(PotionContents.createItemStack(Items.SPLASH_POTION, TEMPORAL_IMMUNITY_POTION));
                         })
                         .build()
         );

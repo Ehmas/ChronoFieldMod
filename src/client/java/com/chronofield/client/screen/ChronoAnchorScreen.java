@@ -485,6 +485,7 @@ public class ChronoAnchorScreen extends Screen {
             String formatted = switch (mode) {
                 case STASIS -> "0.00";
                 case LOOP -> "1.00";
+                case ANOMALY -> "???";
                 case REWIND -> String.format(Locale.ROOT, "%.2f", rewindSpeed);
                 case DILATION -> String.format(Locale.ROOT, "%.2f", timeScale);
             };
@@ -518,7 +519,7 @@ public class ChronoAnchorScreen extends Screen {
         return switch (current) {
             case DILATION -> TimeMode.STASIS;
             case STASIS -> TimeMode.LOOP;
-            case LOOP, REWIND -> TimeMode.DILATION;
+            case LOOP, REWIND, ANOMALY -> TimeMode.DILATION;
         };
     }
 

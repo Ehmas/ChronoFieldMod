@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "chronofield:block/flux_relay"
+    },
+    "active=true": {
+      "model": "chronofield:block/flux_relay_active"
+    }
+  }
+}

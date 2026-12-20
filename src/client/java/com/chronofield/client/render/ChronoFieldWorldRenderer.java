@@ -192,6 +192,13 @@ public final class ChronoFieldWorldRenderer {
             case STASIS -> packRgba(215, 232, 248, (int) (46 * pulse));
             case REWIND -> packRgba(192, 100, 255, (int) (54 * pulse));
             case LOOP -> packRgba(46, 218, 162, (int) (44 * pulse));
+            case ANOMALY -> {
+                float phase = time * 2.3f;
+                int cr = (int) (155 + 100 * Math.sin(phase));
+                int cg = (int) (130 + 110 * Math.sin(phase + 2.1f));
+                int cb = (int) (165 + 90 * Math.sin(phase + 4.2f));
+                yield packRgba(cr, cg, cb, (int) (58 * pulse));
+            }
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {
                     yield packRgba(45, 185, 250, (int) (42 * pulse));
@@ -216,6 +223,13 @@ public final class ChronoFieldWorldRenderer {
             case STASIS -> packRgba(235, 246, 255, 195);
             case REWIND -> packRgba(225, 135, 255, 220);
             case LOOP -> packRgba(75, 245, 185, 210);
+            case ANOMALY -> {
+                float phase = time * 4.5f;
+                int cr = (int) (180 + 75 * Math.sin(phase));
+                int cg = (int) (140 + 115 * Math.sin(phase + 2.4f));
+                int cb = (int) (200 + 55 * Math.sin(phase + 4.8f));
+                yield packRgba(cr, cg, cb, 235);
+            }
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {
                     yield packRgba(80, 220, 255, 200);
@@ -233,7 +247,7 @@ public final class ChronoFieldWorldRenderer {
             Vec3 center, double radius, int rgba, float time, ClientFieldCache.ClientField field
     ) {
         int r = (rgba >>> 24) & 0xFF, g = (rgba >>> 16) & 0xFF, b = (rgba >>> 8) & 0xFF, baseA = rgba & 0xFF;
-        float speed = field.mode == TimeMode.REWIND ? -2.2f : (field.mode == TimeMode.STASIS ? 0.0f : (float) field.effectiveScale);
+        float speed = field.mode == TimeMode.REWIND ? -2.2f : (field.mode == TimeMode.STASIS ? 0.0f : (field.mode == TimeMode.ANOMALY ? 2.4f : (float) field.effectiveScale));
         float phase = time * (0.4f + 0.6f * speed);
         double cx = center.x, cy = center.y, cz = center.z;
 
@@ -272,7 +286,7 @@ public final class ChronoFieldWorldRenderer {
             Vec3 center, double radius, int rgba, float time, ClientFieldCache.ClientField field
     ) {
         int red = (rgba >>> 24) & 0xFF, g = (rgba >>> 16) & 0xFF, b = (rgba >>> 8) & 0xFF, alpha = rgba & 0xFF;
-        float rot = field.mode == TimeMode.STASIS ? 0.0f : time * (float) (field.mode == TimeMode.REWIND ? -1.4 : 0.45 * Math.max(0.2, field.effectiveScale));
+        float rot = field.mode == TimeMode.STASIS ? 0.0f : (field.mode == TimeMode.ANOMALY ? time * 1.9f : time * (float) (field.mode == TimeMode.REWIND ? -1.4 : 0.45 * Math.max(0.2, field.effectiveScale)));
         double rad = radius + 0.02;
         double cx = center.x, cy = center.y, cz = center.z;
 

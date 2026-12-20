@@ -1,7 +1,9 @@
 package com.chronofield.client;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.core.AnomalyChaos;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
@@ -12,8 +14,10 @@ import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.network.EntityStasisSyncPayload;
+import com.chronofield.network.EntityTimeOverridePayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -104,6 +108,8 @@ public final class ClientFieldCache {
         public Set<Identifier> filteredEntityTypes = Set.of();
         public String linkedFieldId;
         public int linkedFollowerCount;
+        public long anomalySeed;
+        public int anomalyTick;
 
         ClientField(FieldSyncPayload p) {
             this.dimension = p.dimension();
@@ -162,6 +168,10 @@ public final class ClientFieldCache {
                     : Collections.unmodifiableSet(new LinkedHashSet<>(p.filteredEntities()));
             this.linkedFieldId = p.linkedFieldId();
             this.linkedFollowerCount = p.linkedFollowerCount();
+            this.anomalySeed = p.anomalySeed();
+            if (prevMode != TimeMode.ANOMALY || Math.abs(this.anomalyTick - p.anomalyTick()) > 2) {
+                this.anomalyTick = p.anomalyTick();
+            }
 
             // Re-anchor client accumulator on mode/scale change or significant phase drift
             // (allow 1-tick network phase difference without snapping slow-motion every 2 ticks)
@@ -224,6 +234,12 @@ public final class ClientFieldCache {
                 this.clientTicksToRun = 1;
                 return;
             }
+            if (mode == TimeMode.ANOMALY) {
+                this.anomalyTick++;
+                this.clientAccumulator = 0.0;
+                this.clientTicksToRun = 1;
+                return;
+            }
             // Dilation Fractional Tick Accumulator (mirrors ChronoField.advanceTickAccumulator)
             this.clientAccumulator += this.effectiveScale;
             int ticks = Math.clamp((int) Math.floor(this.clientAccumulator), 0, 4);
@@ -260,7 +276,21 @@ public final class ClientFieldCache {
     /** Snapshot array rebuilt only on add/remove/clear so hot render/collision paths iterate with zero allocation. */
     private static volatile ClientField[] fieldArray = EMPTY_FIELDS;
     private static final Map<Integer, Integer> LOCAL_STASIS_ENTITIES = new ConcurrentHashMap<>();
+    private static final Map<Integer, ClientEntityOverride> ENTITY_OVERRIDES = new ConcurrentHashMap<>();
     private static final java.util.Set<Integer> REWIND_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
+
+    private static final class ClientEntityOverride {
+        float scale;
+        double accumulator;
+        int ticksToRun = 1;
+        int remainingTicks;
+
+        ClientEntityOverride(float scale, int remainingTicks) {
+            this.scale = scale;
+            this.remainingTicks = remainingTicks;
+            this.ticksToRun = scale < 0.0f ? 1 : (scale == 0.0f ? 0 : Math.min(4, (int) Math.floor(scale)));
+        }
+    }
     @Nullable
     private static ResourceKey<Level> currentDimension;
     private static volatile boolean hasOperationalStasis = false;
@@ -288,7 +318,7 @@ public final class ClientFieldCache {
     }
 
     public static boolean hasAnyActiveEffect() {
-        return fieldArray.length > 0 || !LOCAL_STASIS_ENTITIES.isEmpty();
+        return fieldArray.length > 0 || !LOCAL_STASIS_ENTITIES.isEmpty() || !ENTITY_OVERRIDES.isEmpty();
     }
 
     public static boolean hasOperationalStasisField() {
@@ -299,7 +329,7 @@ public final class ClientFieldCache {
         ClientField[] arr = fieldArray;
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
-            if (f.isOperational() && f.mode == TimeMode.STASIS) {
+            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY)) {
                 setOperationalStasis(true);
                 return;
             }
@@ -320,6 +350,7 @@ public final class ClientFieldCache {
         if (currentDimension != null && !currentDimension.equals(payload.dimension())) {
             FIELDS.clear();
             LOCAL_STASIS_ENTITIES.clear();
+            ENTITY_OVERRIDES.clear();
             REWIND_SYNCED_THIS_TICK.clear();
             structureChanged = true;
         }
@@ -353,8 +384,31 @@ public final class ClientFieldCache {
         }
     }
 
+    public static void handleEntityTimeOverride(EntityTimeOverridePayload payload) {
+        if (payload.remainingTicks() <= 0) {
+            ENTITY_OVERRIDES.remove(payload.entityId());
+        } else {
+            ENTITY_OVERRIDES.put(payload.entityId(), new ClientEntityOverride(payload.scale(), payload.remainingTicks()));
+        }
+    }
+
     public static boolean isEntityInLocalStasis(int entityId) {
         return LOCAL_STASIS_ENTITIES.containsKey(entityId);
+    }
+
+    public static boolean isEntityInsideAnomaly(Entity entity) {
+        if (fieldArray.length == 0 || entity == null) return false;
+        double x = entity.getX();
+        double y = entity.getY() + entity.getBbHeight() * 0.5;
+        double z = entity.getZ();
+        ClientField[] arr = fieldArray;
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
+            if (f.isOperational() && f.mode == TimeMode.ANOMALY && f.contains(x, y, z)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static void clear() {
@@ -365,6 +419,7 @@ public final class ClientFieldCache {
         FIELDS.clear();
         fieldArray = EMPTY_FIELDS;
         LOCAL_STASIS_ENTITIES.clear();
+        ENTITY_OVERRIDES.clear();
         REWIND_SYNCED_THIS_TICK.clear();
         currentDimension = dim;
         setOperationalStasis(false);
@@ -398,7 +453,7 @@ public final class ClientFieldCache {
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
             f.clientTick();
-            if (f.isOperational() && f.mode == TimeMode.STASIS) {
+            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY)) {
                 stasis = true;
             }
         }
@@ -415,6 +470,25 @@ public final class ClientFieldCache {
                 }
             }
         }
+        if (!ENTITY_OVERRIDES.isEmpty()) {
+            Iterator<Map.Entry<Integer, ClientEntityOverride>> it = ENTITY_OVERRIDES.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<Integer, ClientEntityOverride> entry = it.next();
+                ClientEntityOverride ov = entry.getValue();
+                ov.remainingTicks--;
+                if (ov.remainingTicks <= 0) {
+                    it.remove();
+                    continue;
+                }
+                if (ov.scale > 0.0f) {
+                    ov.accumulator += ov.scale;
+                    int ticks = Math.clamp((int) Math.floor(ov.accumulator), 0, 4);
+                    ov.accumulator -= ticks;
+                    if (ov.accumulator < 0.0) ov.accumulator = 0.0;
+                    ov.ticksToRun = ticks;
+                }
+            }
+        }
     }
 
     @Nullable
@@ -427,26 +501,83 @@ public final class ClientFieldCache {
         return findPrimaryMatching(x, y, z, null, false, true);
     }
 
-    /** Effective movement time scale for a non-exempt local player: 0.0 in Stasis/Rewind, (0, 1) in slow-mo, 1.0 otherwise. */
+    @Nullable
+    private static ClientField findAnomalyAt(double x, double y, double z) {
+        ClientField[] arr = fieldArray;
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
+            if (f.isOperational() && f.mode == TimeMode.ANOMALY && f.contains(x, y, z)) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    /** Effective movement time scale for a local player: 0.0 in Stasis/Rewind, (0, 1) in slow-mo, (1, 2.5] in acceleration. */
     public static double localPlayerTimeScale(@Nullable Player player) {
-        if (fieldArray.length == 0 || player == null || player.isSpectator() || player.isPassenger()) {
+        if ((fieldArray.length == 0 && ENTITY_OVERRIDES.isEmpty()) || player == null || player.isSpectator() || player.isPassenger()) {
             return 1.0;
         }
-        ClientField inside = findPrimaryAtForPlayer(
-                player.getX(),
-                player.getY() + player.getBbHeight() * 0.5,
-                player.getZ()
-        );
-        if (inside == null || !inside.isOperational()) {
-            return 1.0;
+        double px = player.getX();
+        double py = player.getY() + player.getBbHeight() * 0.5;
+        double pz = player.getZ();
+
+        // ANOMALY bypasses Temporal Ward & Temporal Immunity for survival/adventure players
+        if (!player.isCreative()) {
+            ClientField anomaly = findAnomalyAt(px, py, pz);
+            if (anomaly != null) {
+                AnomalyChaos.AnomalyState st = AnomalyChaos.evaluate(anomaly.anomalySeed, player.getUUID(), anomaly.anomalyTick);
+                if (st.mode() == TimeMode.STASIS || st.scale() <= 0.0) {
+                    return 0.0;
+                }
+                return Math.clamp(st.scale(), 0.01, 2.5);
+            }
         }
-        if (inside.mode == TimeMode.STASIS || inside.mode == TimeMode.REWIND || inside.effectiveScale <= 0.0) {
-            return 0.0;
+
+        double scale = 1.0;
+        if (!ModEnchantments.hasTemporalProtection(player) && fieldArray.length > 0) {
+            ClientField inside = findPrimaryAtForPlayer(px, py, pz);
+            if (inside != null && inside.isOperational()) {
+                if (inside.mode == TimeMode.STASIS || inside.mode == TimeMode.REWIND || inside.effectiveScale <= 0.0) {
+                    return 0.0;
+                }
+                if (Math.abs(inside.effectiveScale - 1.0) > 0.001) {
+                    scale = Math.clamp(inside.effectiveScale, 0.01, 2.5);
+                }
+            }
         }
-        if (inside.effectiveScale < 0.999) {
-            return Math.clamp(inside.effectiveScale, 0.01, 1.0);
+
+        ClientEntityOverride ov = ENTITY_OVERRIDES.get(player.getId());
+        if (ov != null && ov.scale > 0.0f) {
+            if (ov.scale < 1.0f && ModEnchantments.hasTemporalProtection(player)) {
+                return scale;
+            }
+            scale = Math.clamp(scale * ov.scale, 0.01, 2.5);
         }
-        return 1.0;
+        return scale;
+    }
+
+    /** True when the local player is non-exempt inside operational Stasis, Rewind, or an Anomaly rolling Stasis. */
+    public static boolean isLocalPlayerLookLocked(@Nullable Player player) {
+        if (fieldArray.length == 0 || player == null || player.isSpectator()) {
+            return false;
+        }
+        double px = player.getX();
+        double py = player.getY() + player.getBbHeight() * 0.5;
+        double pz = player.getZ();
+        if (!player.isCreative()) {
+            ClientField anomaly = findAnomalyAt(px, py, pz);
+            if (anomaly != null) {
+                AnomalyChaos.AnomalyState st = AnomalyChaos.evaluate(anomaly.anomalySeed, player.getUUID(), anomaly.anomalyTick);
+                return st.mode() == TimeMode.STASIS || st.scale() <= 0.0;
+            }
+        }
+        if (ModEnchantments.hasTemporalProtection(player)) {
+            return false;
+        }
+        ClientField inside = findPrimaryAtForPlayer(px, py, pz);
+        return inside != null && inside.isOperational()
+                && (inside.mode == TimeMode.STASIS || inside.mode == TimeMode.REWIND || inside.effectiveScale <= 0.0);
     }
 
     @Nullable
@@ -466,6 +597,15 @@ public final class ClientFieldCache {
         return false;
     }
 
+    private static boolean carriesExemptLocalPlayer(Entity vehicle, ClientField field) {
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (passenger instanceof Player rider && rider.isLocalPlayer()) {
+                return field.localPlayerExempt || ModEnchantments.hasTemporalProtection(rider);
+            }
+        }
+        return false;
+    }
+
     @Nullable
     private static ClientField findPrimaryMatching(
             double x, double y, double z, @Nullable Entity entity, boolean blockQuery, boolean skipLocalPlayerExempt
@@ -480,9 +620,9 @@ public final class ClientFieldCache {
             if (entity != null && !(entity instanceof Player)) {
                 if (!f.affectsEntity(entity)) continue;
                 // The vehicle carrying this player is exempt wherever the player is
-                if (f.localPlayerExempt && entity.isVehicle() && carriesLocalPlayer(entity)) continue;
+                if (entity.isVehicle() && carriesExemptLocalPlayer(entity, f)) continue;
             }
-            if (blockQuery && !f.affectsBlocks()) continue;
+            if (blockQuery && (!f.affectsBlocks() || f.mode == TimeMode.ANOMALY)) continue;
             if (chosen == null) {
                 chosen = f;
             } else if (f.mode == TimeMode.REWIND && chosen.mode != TimeMode.REWIND) {
@@ -503,6 +643,7 @@ public final class ClientFieldCache {
     public static boolean freezeAtStasisEdge(Entity entity, StasisEdge.Flight flight) {
         if (!hasOperationalStasis) return false;
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        if (ModEnchantments.hasTemporalProtection(entity)) return false;
         Vec3 stopPos = StasisEdge.stopPosition(entity, flight, (e, from, move) -> {
             double toX = from.x + move.x;
             double toY = from.y + move.y;
@@ -546,6 +687,24 @@ public final class ClientFieldCache {
         if (LOCAL_STASIS_ENTITIES.containsKey(entity.getId())) {
             return ClientTickDecision.STASIS;
         }
+        // ANOMALY overrides Temporal Ward & potion immunity with chaotic per-entity timing
+        ClientField anomaly = fieldArray.length > 0
+                ? findAnomalyAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ())
+                : null;
+        if (anomaly != null && anomaly.affectsEntity(entity)) {
+            AnomalyChaos.AnomalyState st = AnomalyChaos.evaluate(anomaly.anomalySeed, entity.getUUID(), anomaly.anomalyTick);
+            if (st.mode() == TimeMode.STASIS) return ClientTickDecision.STASIS;
+            if (st.ticksToRun() <= 0) return ClientTickDecision.SKIP;
+            if (st.ticksToRun() == 1) return ClientTickDecision.NORMAL;
+            return ClientTickDecision.accelerated(st.ticksToRun());
+        }
+        ClientEntityOverride ov = ENTITY_OVERRIDES.get(entity.getId());
+        if (ov != null && ov.scale < 0.0f) {
+            return ClientTickDecision.NORMAL;
+        }
+        if (ModEnchantments.hasTemporalProtection(entity)) {
+            return ClientTickDecision.NORMAL;
+        }
         // Another player's horse, boat or minecart: this client cannot tell whether that player is exempt, and
         // it only follows the server's positions anyway, so let it follow them
         if (entity.isVehicle() && !carriesLocalPlayer(entity)) {
@@ -555,6 +714,11 @@ public final class ClientFieldCache {
         }
         ClientField field = findPrimaryAtForEntity(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
         if (field == null) {
+            if (ov != null && ov.scale > 0.0f) {
+                if (ov.ticksToRun <= 0) return ClientTickDecision.SKIP;
+                if (ov.ticksToRun == 1) return ClientTickDecision.NORMAL;
+                return ClientTickDecision.accelerated(ov.ticksToRun);
+            }
             return ClientTickDecision.NORMAL;
         }
         if (field.mode == TimeMode.STASIS) {
@@ -564,6 +728,9 @@ public final class ClientFieldCache {
             return ClientTickDecision.REWIND;
         }
         int ticks = field.clientTicksToRun;
+        if (ov != null && ov.scale > 0.0f) {
+            ticks = Math.clamp((int) Math.round(ticks * ov.scale), 0, 4);
+        }
         if (ticks <= 0) {
             return ClientTickDecision.SKIP;
         }
@@ -582,6 +749,7 @@ public final class ClientFieldCache {
         if (field == null) return 1;
         var be = level.getBlockEntity(pos);
         if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity
+                || be instanceof FluxRelayBlockEntity
                 || level.getBlockState(pos).is(ChronoFieldTags.IMMUNE_BLOCKS)) {
             return 1;
         }
@@ -599,6 +767,20 @@ public final class ClientFieldCache {
     }
 
     public static float computeSubTickPartialTickForEntity(Entity entity, float vanillaPartialTick) {
+        ClientField anomaly = fieldArray.length > 0
+                ? findAnomalyAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ())
+                : null;
+        if (anomaly != null && anomaly.affectsEntity(entity)) {
+            AnomalyChaos.AnomalyState st = AnomalyChaos.evaluate(anomaly.anomalySeed, entity.getUUID(), anomaly.anomalyTick);
+            if (st.mode() == TimeMode.STASIS) return 1.0f;
+            if (st.scale() > 0.0 && st.scale() < 1.0) {
+                return (float) Math.clamp(st.fractionalAccumulator() + st.scale() * vanillaPartialTick, 0.0, 1.0);
+            }
+            return vanillaPartialTick;
+        }
+        ClientEntityOverride ov = ENTITY_OVERRIDES.get(entity.getId());
+        if (ov != null && ov.scale < 0.0f) return vanillaPartialTick;
+        if (ModEnchantments.hasTemporalProtection(entity)) return vanillaPartialTick;
         if (entity.isVehicle() && !carriesLocalPlayer(entity)) {
             for (Entity passenger : entity.getPassengers()) {
                 if (passenger instanceof Player) return vanillaPartialTick;
@@ -607,7 +789,12 @@ public final class ClientFieldCache {
         ClientField field = findPrimaryAtForEntity(
                 entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity
         );
-        if (field == null) return vanillaPartialTick;
+        if (field == null) {
+            if (ov != null && ov.scale > 0.0f && ov.scale < 1.0f) {
+                return (float) Math.clamp(ov.accumulator + ov.scale * vanillaPartialTick, 0.0, 1.0);
+            }
+            return vanillaPartialTick;
+        }
         return field.computeLocalPartialTick(vanillaPartialTick);
     }
 
@@ -627,6 +814,7 @@ public final class ClientFieldCache {
             case STASIS -> 0.25f;
             case REWIND -> 0.55f;
             case LOOP -> 1.08f;
+            case ANOMALY -> (float) (0.65 + 0.55 * Math.abs(Math.sin(field.anomalyTick * 0.17)));
             case DILATION -> {
                 double s = field.effectiveScale;
                 if (s < 1.0) {
@@ -647,6 +835,7 @@ public final class ClientFieldCache {
         return switch (field.mode) {
             case STASIS -> 0.22f;
             case REWIND -> 0.85f;
+            case ANOMALY -> 0.8f;
             default -> 1.0f;
         };
     }

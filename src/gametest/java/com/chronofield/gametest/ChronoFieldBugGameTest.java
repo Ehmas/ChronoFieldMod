@@ -2,10 +2,12 @@ package com.chronofield.gametest;
 
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.client.ClientFieldCache;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.AnomalyChaos;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ExemptionMode;
@@ -13,13 +15,20 @@ import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.OverlapRule;
 import com.chronofield.core.TargetFilterMode;
+import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronoOrbEntity;
+import com.chronofield.feature.ParadoxEchoes;
+import com.chronofield.feature.RewindMarks;
+import com.chronofield.feature.TemporalRiftSpawner;
+import com.chronofield.feature.TimeDebts;
+import com.chronofield.feature.TimeSiphons;
 import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.network.UpdateAnchorPayload;
+import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -27,11 +36,18 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.EnchantmentTags;
+import net.minecraft.util.Mth;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
@@ -44,6 +60,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.equine.Horse;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.inventory.ContainerInput;
@@ -51,6 +68,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
@@ -155,6 +173,9 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
             scenario("v12_verify: held frozen explosions are discarded when rewind begins", this::frozenExplosionClearedOnRewind);
             scenario("v12_verify: multiplayer range-entry sync, custom box preservation, and survival stasis flag", this::multiplayerSyncAndConfigSafety);
             scenario("player_time_verify: non-exempt player freezes in stasis and scales walk speed in slow-motion", this::nonExemptPlayerStasisAndSlowMo);
+            scenario("stasis_look_lock_verify: non-exempt player cannot turn in stasis or chrono orb, but can open chat and inventory", this::stasisLookLockAndGui);
+            scenario("temporal_ward_verify: temporal ward armor protects players and mobs from all temporal effects", this::temporalWardArmor);
+            scenario("v13_features_verify: temporal immunity potion, time siphon + arrows, accelerated player, flux relay, and chaotic anomaly rift", this::v13FeaturesVerify);
 
             AtomicReference<BlockPos> frozen = new AtomicReference<>(origin);
             boolean runReloadFrozen = matchesFilter("a frozen item falls again after a restart");
@@ -2179,5 +2200,494 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
         removeField(id);
         context.waitTicks(3);
         return dist.get();
+    }
+
+    private static ItemStack enchantedItem(ServerLevel level, Item item, ResourceKey<Enchantment> key) {
+        ItemStack stack = new ItemStack(item);
+        Holder<Enchantment> holder = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(key);
+        stack.enchant(holder, 1);
+        return stack;
+    }
+
+    private void stasisLookLockAndGui(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<String> orbFieldId = new AtomicReference<>();
+        try {
+            // 1. Anchor Stasis look lock (client + server snapback) + Chat & Inventory usability
+            standAt(Vec3.atBottomCenterOf(c));
+            look(15.0f, 10.0f);
+            context.waitTicks(2);
+            server((level, player) -> {
+                ChronoField f = ChronoFieldManager.get(level)
+                        .createSphereField("bt_look_lock", Vec3.atCenterOf(c), 8.0, TimeMode.STASIS, 0.0, true);
+                f.setExemptionMode(ExemptionMode.NONE);
+                ChronoFieldManager.get(level).markDirtyAndSync(f);
+            });
+            context.waitTicks(4);
+
+            AtomicReference<Float> lockedYaw = new AtomicReference<>(0.0f);
+            AtomicReference<Float> lockedPitch = new AtomicReference<>(0.0f);
+            server((level, player) -> {
+                lockedYaw.set(player.getYRot());
+                lockedPitch.set(player.getXRot());
+            });
+
+            // Client turn() must be blocked
+            context.runOnClient(client -> {
+                check(ClientFieldCache.isLocalPlayerLookLocked(client.player), "player must be look-locked inside non-exempt Stasis");
+                client.player.turn(200.0, 100.0);
+                check(Math.abs(Mth.degreesDifference(client.player.getYRot(), lockedYaw.get())) < 0.5f,
+                        "client yaw changed in Stasis: " + client.player.getYRot() + " vs " + lockedYaw.get());
+                check(Math.abs(client.player.getXRot() - lockedPitch.get()) < 0.5f,
+                        "client pitch changed in Stasis: " + client.player.getXRot() + " vs " + lockedPitch.get());
+            });
+            context.waitTicks(2);
+            server((level, player) -> {
+                check(Math.abs(Mth.degreesDifference(player.getYRot(), lockedYaw.get())) < 1.5f,
+                        "server yaw changed in Stasis: " + player.getYRot() + " vs " + lockedYaw.get());
+                check(Math.abs(player.getXRot() - lockedPitch.get()) < 1.5f,
+                        "server pitch changed in Stasis: " + player.getXRot() + " vs " + lockedPitch.get());
+                // Simulate spoofed server-side rotation packet -> must snap back within 2 ticks
+                player.setYRot(lockedYaw.get() + 60.0f);
+                player.setXRot(Math.clamp(lockedPitch.get() - 35.0f, -90.0f, 90.0f));
+            });
+            context.waitTicks(3);
+            server((level, player) -> {
+                check(Math.abs(Mth.degreesDifference(player.getYRot(), lockedYaw.get())) < 1.5f,
+                        "server failed to snap spoofed yaw back in Stasis: " + player.getYRot() + " vs " + lockedYaw.get());
+                check(Math.abs(player.getXRot() - lockedPitch.get()) < 1.5f,
+                        "server failed to snap spoofed pitch back in Stasis: " + player.getXRot() + " vs " + lockedPitch.get());
+            });
+
+            // Chat and Inventory screens must open cleanly while frozen in Stasis
+            context.runOnClient(client -> {
+                client.gui.setScreen(new ChatScreen("", false));
+                check(client.gui.screen() instanceof ChatScreen, "ChatScreen must open while in Stasis");
+            });
+            context.waitTicks(2);
+            context.runOnClient(client -> {
+                client.gui.setScreen(new InventoryScreen(client.player));
+                check(client.gui.screen() instanceof InventoryScreen, "InventoryScreen must open while in Stasis");
+            });
+            context.waitTicks(2);
+            context.runOnClient(client -> {
+                client.gui.setScreen(null);
+                check(ClientFieldCache.isLocalPlayerLookLocked(client.player), "look lock must persist after closing GUI");
+                client.player.turn(180.0, 90.0);
+                check(Math.abs(Mth.degreesDifference(client.player.getYRot(), lockedYaw.get())) < 0.5f,
+                        "client yaw changed after closing GUI in Stasis");
+            });
+
+            removeField("bt_look_lock");
+            context.waitTicks(4);
+
+            // 2. Chrono Orb Stasis bubble (thrown by someone else) must also lock movement AND rotation
+            AtomicReference<Vec3> orbStartPos = new AtomicReference<>();
+            server((level, player) -> {
+                orbStartPos.set(player.position());
+                lockedYaw.set(player.getYRot());
+                lockedPitch.set(player.getXRot());
+                ChronoField orbField = ChronoFieldManager.get(level).createTemporarySphereField(
+                        player.position().add(0, 1, 0),
+                        ChronoOrbItem.STASIS_RADIUS,
+                        TimeMode.STASIS,
+                        0.0,
+                        ChronoOrbItem.STASIS_DURATION_TICKS,
+                        java.util.UUID.randomUUID()
+                );
+                orbFieldId.set(orbField.getId());
+            });
+            context.waitTicks(4);
+            context.runOnClient(client -> {
+                check(ClientFieldCache.isLocalPlayerLookLocked(client.player),
+                        "player must be look-locked inside non-exempt Chrono Orb Stasis");
+                client.player.turn(180.0, 60.0);
+                check(Math.abs(Mth.degreesDifference(client.player.getYRot(), lockedYaw.get())) < 0.5f,
+                        "client yaw changed inside Chrono Orb Stasis");
+            });
+            context.getInput().holdKeyFor(options -> options.keyUp, 15);
+            context.waitTicks(2);
+            server((level, player) -> {
+                double moved = player.position().distanceTo(orbStartPos.get());
+                check(moved < 0.05, "non-exempt player moved inside Chrono Orb Stasis: moved=" + moved);
+            });
+
+            // After Stasis ends, looking around works normally again
+            removeField(orbFieldId.get());
+            orbFieldId.set(null);
+            context.waitTicks(4);
+            context.runOnClient(client -> {
+                check(!ClientFieldCache.isLocalPlayerLookLocked(client.player), "look lock must clear once Stasis ends");
+                client.player.turn(120.0, 0.0);
+                check(Math.abs(Mth.degreesDifference(client.player.getYRot(), lockedYaw.get())) > 10.0f,
+                        "player could not turn after Stasis ended: yaw=" + client.player.getYRot());
+            });
+        } finally {
+            context.runOnClient(client -> {
+                if (client.gui.screen() != null) client.gui.setScreen(null);
+            });
+            removeField("bt_look_lock");
+            if (orbFieldId.get() != null) removeField(orbFieldId.get());
+        }
+    }
+
+    private void temporalWardArmor(BlockPos unused) {
+        BlockPos c = arena();
+        AtomicReference<Zombie> wardZombieRef = new AtomicReference<>();
+        AtomicReference<Horse> wardHorseRef = new AtomicReference<>();
+        AtomicReference<ItemStack> savedHelmet = new AtomicReference<>(ItemStack.EMPTY);
+        try {
+            server((level, player) -> {
+                savedHelmet.set(player.getItemBySlot(EquipmentSlot.HEAD).copy());
+                var reg = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+                Holder<Enchantment> ward = reg.getOrThrow(ModEnchantments.TEMPORAL_WARD);
+                check(ward.is(EnchantmentTags.NON_TREASURE),
+                        "chronofield:temporal_ward must be in #minecraft:non_treasure");
+            });
+
+            // 1. Player with Temporal Ward moves AND turns freely inside Stasis (ExemptionMode.NONE)
+            standAt(Vec3.atBottomCenterOf(c));
+            look(0.0f, 0.0f);
+            server((level, player) -> {
+                player.setItemSlot(EquipmentSlot.HEAD, enchantedItem(level, Items.DIAMOND_HELMET, ModEnchantments.TEMPORAL_WARD));
+                ChronoField f = ChronoFieldManager.get(level)
+                        .createSphereField("bt_ward_stasis", Vec3.atCenterOf(c), 12.0, TimeMode.STASIS, 0.0, true);
+                f.setExemptionMode(ExemptionMode.NONE);
+                ChronoFieldManager.get(level).markDirtyAndSync(f);
+            });
+            context.waitTicks(4);
+            AtomicReference<Vec3> startPos = new AtomicReference<>();
+            AtomicReference<Float> startYaw = new AtomicReference<>(0.0f);
+            server((level, player) -> {
+                startPos.set(player.position());
+                startYaw.set(player.getYRot());
+            });
+            context.runOnClient(client -> {
+                check(!ClientFieldCache.isLocalPlayerLookLocked(client.player),
+                        "Temporal Ward player must NOT be look-locked in Stasis");
+                client.player.turn(120.0, 0.0);
+                check(Math.abs(Mth.degreesDifference(client.player.getYRot(), startYaw.get())) > 10.0f,
+                        "Temporal Ward player must turn freely in Stasis");
+            });
+            context.getInput().holdKeyFor(options -> options.keyUp, 15);
+            context.waitTicks(2);
+            server((level, player) -> {
+                double moved = Math.hypot(player.getX() - startPos.get().x, player.getZ() - startPos.get().z);
+                check(moved > 1.5, "Temporal Ward player must walk freely in Stasis, moved=" + moved);
+            });
+
+            // Dynamic unequip / re-equip inside Stasis must update immediately
+            server((level, player) -> player.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY));
+            context.waitTicks(3);
+            context.runOnClient(client -> check(ClientFieldCache.isLocalPlayerLookLocked(client.player),
+                    "removing Temporal Ward inside Stasis must immediately lock the player"));
+            server((level, player) -> player.setItemSlot(EquipmentSlot.HEAD,
+                    enchantedItem(level, Items.DIAMOND_HELMET, ModEnchantments.TEMPORAL_WARD)));
+            context.waitTicks(3);
+            context.runOnClient(client -> check(!ClientFieldCache.isLocalPlayerLookLocked(client.player),
+                    "re-equipping Temporal Ward inside Stasis must immediately unlock the player"));
+
+            // 2. Player with Temporal Ward walks at full speed in 0.05x Slow-Motion
+            removeField("bt_ward_stasis");
+            context.waitTicks(3);
+            double wardWalk = measureWalkDistance(c, "bt_ward_slow05", 0.05, ExemptionMode.NONE);
+            check(wardWalk > 3.0, "Temporal Ward player in 0.05x Slow-Motion must walk at full speed, got=" + wardWalk);
+
+            // 3. Mobs wearing Temporal Ward (Zombie helmet & Horse body armor) are immune to all temporal systems
+            server((level, player) -> {
+                ChronoField f = ChronoFieldManager.get(level)
+                        .createSphereField("bt_ward_mob_stasis", Vec3.atCenterOf(c), 12.0, TimeMode.STASIS, 0.0, true);
+                f.setExemptionMode(ExemptionMode.NONE);
+                ChronoFieldManager.get(level).markDirtyAndSync(f);
+
+                Zombie zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+                zombie.snapTo(c.getX() + 2.5, c.getY(), c.getZ() + 0.5, 0.0f, 0.0f);
+                zombie.setItemSlot(EquipmentSlot.HEAD, enchantedItem(level, Items.IRON_HELMET, ModEnchantments.TEMPORAL_WARD));
+                level.addFreshEntity(zombie);
+                wardZombieRef.set(zombie);
+
+                Horse horse = EntityTypes.HORSE.create(level, EntitySpawnReason.COMMAND);
+                horse.snapTo(c.getX() - 2.5, c.getY(), c.getZ() + 0.5, 0.0f, 0.0f);
+                horse.setItemSlot(EquipmentSlot.BODY, enchantedItem(level, Items.IRON_HORSE_ARMOR, ModEnchantments.TEMPORAL_WARD));
+                level.addFreshEntity(horse);
+                wardHorseRef.set(horse);
+            });
+            context.waitTicks(4);
+
+            server((level, player) -> {
+                Zombie zombie = wardZombieRef.get();
+                Horse horse = wardHorseRef.get();
+                ChronoFieldManager mgr = ChronoFieldManager.get(level);
+
+                check(TemporalTickScheduler.evaluateEntityTick(level, zombie) == 1,
+                        "Temporal Ward zombie must tick normally inside Stasis");
+                check(TemporalTickScheduler.evaluateEntityTick(level, horse) == 1,
+                        "Temporal Ward horse (BODY slot) must tick normally inside Stasis");
+
+                // Phase Caliper local stasis must refuse to freeze warded zombie
+                mgr.applyLocalEntityStasis(zombie.getUUID(), 100);
+                check(!mgr.isEntityInLocalStasis(zombie.getUUID()),
+                        "local stasis must NOT freeze a Temporal Ward zombie");
+
+                // Rewind Arrow mark must refuse warded zombie
+                RewindMarks.mark(level, zombie, RewindMarks.Snapshot.of(zombie));
+                check(!RewindMarks.isMarked(zombie.getUUID()),
+                        "RewindMarks must NOT mark a Temporal Ward zombie");
+
+                // Time Debt must treat warded zombie as NOT held
+                check(!TimeDebts.isHeld(level, zombie),
+                        "TimeDebts.isHeld must return false for a Temporal Ward zombie");
+
+                // Paradox Echo must NOT schedule an echo on warded zombie
+                ItemStack prevHand = player.getMainHandItem().copy();
+                player.setItemInHand(InteractionHand.MAIN_HAND, enchantedItem(level, Items.IRON_SWORD, ModEnchantments.PARADOX));
+                float hpBefore = zombie.getHealth();
+                ParadoxEchoes.onDamaged(zombie, level.damageSources().playerAttack(player), 5.0f, false);
+                player.setItemInHand(InteractionHand.MAIN_HAND, prevHand);
+                zombie.setHealth(hpBefore);
+            });
+            context.runOnClient(client -> {
+                Entity cz = client.level.getEntity(wardZombieRef.get().getId());
+                Entity ch = client.level.getEntity(wardHorseRef.get().getId());
+                check(cz != null && ClientFieldCache.evaluateClientEntityTick(cz).ticksToRun() == 1,
+                        "client must tick Temporal Ward zombie normally inside Stasis");
+                check(ch != null && ClientFieldCache.evaluateClientEntityTick(ch).ticksToRun() == 1,
+                        "client must tick Temporal Ward horse normally inside Stasis");
+            });
+            // Confirm no Paradox echo hit lands after 25 ticks
+            AtomicReference<Float> zHp = new AtomicReference<>(0.0f);
+            server((level, player) -> zHp.set(wardZombieRef.get().getHealth()));
+            context.waitTicks(25);
+            server((level, player) -> check(Math.abs(wardZombieRef.get().getHealth() - zHp.get()) < 0.01f,
+                    "Paradox echo must NOT damage a Temporal Ward zombie"));
+        } finally {
+            removeField("bt_ward_stasis");
+            removeField("bt_ward_slow05");
+            removeField("bt_ward_mob_stasis");
+            server((level, player) -> {
+                player.setItemSlot(EquipmentSlot.HEAD, savedHelmet.get());
+                if (wardZombieRef.get() != null) wardZombieRef.get().discard();
+                if (wardHorseRef.get() != null) wardHorseRef.get().discard();
+            });
+        }
+    }
+
+    private void v13FeaturesVerify(BlockPos unused) {
+        BlockPos c = arena();
+        BlockPos capPos = c.offset(-16, 0, 0);
+        BlockPos relayPos = c.offset(-8, 0, 0);
+        BlockPos anchorPos = c.offset(0, 0, 0);
+        AtomicReference<Zombie> z1 = new AtomicReference<>();
+        AtomicReference<Zombie> z2 = new AtomicReference<>();
+        AtomicReference<Arrow> a1 = new AtomicReference<>();
+        AtomicReference<String> riftId = new AtomicReference<>();
+        AtomicReference<ItemStack> savedHelmet = new AtomicReference<>(ItemStack.EMPTY);
+        try {
+            // 1. Temporal Immunity Potion protects player & mob in Stasis
+            standAt(Vec3.atBottomCenterOf(c));
+            look(0.0f, 0.0f);
+            server((level, player) -> {
+                savedHelmet.set(player.getItemBySlot(EquipmentSlot.HEAD).copy());
+                check(ModRegistry.TEMPORAL_IMMUNITY_EFFECT != null
+                                && ModRegistry.TEMPORAL_IMMUNITY_POTION != null
+                                && ModRegistry.LONG_TEMPORAL_IMMUNITY_POTION != null,
+                        "Temporal Immunity effect & potions must be registered");
+                player.addEffect(new net.minecraft.world.effect.MobEffectInstance(ModRegistry.TEMPORAL_IMMUNITY_EFFECT, 200));
+                ChronoField f = ChronoFieldManager.get(level)
+                        .createSphereField("bt_v13_stasis", Vec3.atCenterOf(c), 12.0, TimeMode.STASIS, 0.0, true);
+                f.setExemptionMode(ExemptionMode.NONE);
+                ChronoFieldManager.get(level).markDirtyAndSync(f);
+
+                Zombie zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+                zombie.snapTo(c.getX() + 3.0, c.getY(), c.getZ() + 0.5, 0.0f, 0.0f);
+                zombie.addEffect(new net.minecraft.world.effect.MobEffectInstance(ModRegistry.TEMPORAL_IMMUNITY_EFFECT, 200));
+                level.addFreshEntity(zombie);
+                z1.set(zombie);
+            });
+            context.waitTicks(4);
+            context.runOnClient(client -> check(!ClientFieldCache.isLocalPlayerLookLocked(client.player),
+                    "Temporal Immunity potion must prevent Stasis look lock"));
+            server((level, player) -> {
+                check(TemporalTickScheduler.evaluateEntityTick(level, z1.get()) == 1,
+                        "Temporal Immunity mob must tick normally in Stasis");
+                player.removeEffect(ModRegistry.TEMPORAL_IMMUNITY_EFFECT);
+                z1.get().discard();
+                z1.set(null);
+            });
+            removeField("bt_v13_stasis");
+            context.waitTicks(3);
+
+            // 2. Accelerated non-exempt player walks noticeably faster in 2.5x Dilation field
+            double distNormal = measureWalkDistance(c, "bt_v13_norm", 1.0, ExemptionMode.NONE);
+            double distAccel = measureWalkDistance(c, "bt_v13_accel", 2.5, ExemptionMode.NONE);
+            ChronoFieldMod.LOGGER.info("[BugTest] accel walk distances (20t): 1.0x={}, 2.5x={}",
+                    String.format(java.util.Locale.ROOT, "%.3f", distNormal),
+                    String.format(java.util.Locale.ROOT, "%.3f", distAccel));
+            check(distAccel > distNormal * 1.45,
+                    "2.5x Dilation must accelerate non-exempt player! norm=" + distNormal + " accel=" + distAccel);
+
+            // 3. Time Siphon slows victim + victim's arrow and accelerates attacker; blocked by Temporal Ward
+            server((level, player) -> {
+                Zombie victim = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+                victim.snapTo(c.getX() + 1.5, c.getY(), c.getZ() + 0.5, 0.0f, 0.0f);
+                level.addFreshEntity(victim);
+                z1.set(victim);
+
+                Arrow arrow = new Arrow(level, victim, new ItemStack(Items.ARROW), null);
+                arrow.setPos(c.getX() + 2.0, c.getY() + 1.5, c.getZ() + 0.5);
+                level.addFreshEntity(arrow);
+                a1.set(arrow);
+
+                Zombie warded = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+                warded.snapTo(c.getX() - 2.0, c.getY(), c.getZ() + 0.5, 0.0f, 0.0f);
+                warded.setItemSlot(EquipmentSlot.HEAD, enchantedItem(level, Items.IRON_HELMET, ModEnchantments.TEMPORAL_WARD));
+                level.addFreshEntity(warded);
+                z2.set(warded);
+
+                ItemStack prev = player.getMainHandItem().copy();
+                player.setItemInHand(InteractionHand.MAIN_HAND, enchantedItem(level, Items.IRON_SWORD, ModEnchantments.TIME_SIPHON));
+                TimeSiphons.onDamaged(victim, level.damageSources().playerAttack(player), 4.0f, false);
+                TimeSiphons.onDamaged(warded, level.damageSources().playerAttack(player), 4.0f, false);
+                player.setItemInHand(InteractionHand.MAIN_HAND, prev);
+
+                ChronoFieldManager mgr = ChronoFieldManager.get(level);
+                var vDil = mgr.getEntityDilation(victim.getUUID());
+                var aDil = mgr.getEntityDilation(arrow.getUUID());
+                var pDil = mgr.getEntityDilation(player.getUUID());
+                var wDil = mgr.getEntityDilation(warded.getUUID());
+                check(vDil != null && vDil.scale < 0.5, "Time Siphon must slow victim");
+                check(aDil != null && aDil.scale < 0.5, "Time Siphon must slow victim's projectile");
+                check(pDil != null && pDil.scale > 1.2, "Time Siphon must accelerate attacker");
+                check(wDil == null, "Temporal Ward must block Time Siphon slow");
+
+                // Clean up before next section
+                mgr.removeEntityDilation(victim.getUUID());
+                mgr.removeEntityDilation(arrow.getUUID());
+                mgr.removeEntityDilation(player.getUUID());
+                victim.discard();
+                arrow.discard();
+                warded.discard();
+                z1.set(null);
+                z2.set(null);
+                a1.set(null);
+            });
+
+            // 4. Flux Relay wirelessly powers a survival Chrono Anchor 16 blocks from a Temporal Capacitor
+            server((level, player) -> {
+                level.setBlock(capPos, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
+                level.setBlock(relayPos, ModRegistry.FLUX_RELAY_BLOCK.defaultBlockState(), 3);
+                level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+                if (level.getBlockEntity(capPos) instanceof TemporalCapacitorBlockEntity cap) {
+                    cap.addFlux(5000.0);
+                }
+                if (level.getBlockEntity(anchorPos) instanceof ChronoAnchorBlockEntity anchor) {
+                    anchor.initializeField(level, null);
+                    ChronoField f = ChronoFieldManager.get(level).getField(anchor.getFieldId());
+                    check(f != null, "relay anchor field must exist");
+                    f.setCreativeMode(false);
+                    f.setMode(TimeMode.DILATION);
+                    f.setConfiguredTimeScale(0.25);
+                    f.setStarvedOfFlux(true);
+                }
+            });
+            context.waitTicks(25);
+            server((level, player) -> {
+                ChronoAnchorBlockEntity anchor = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                TemporalCapacitorBlockEntity cap = (TemporalCapacitorBlockEntity) level.getBlockEntity(capPos);
+                ChronoField f = ChronoFieldManager.get(level).getField(anchor.getFieldId());
+                check(f != null && !f.isStarvedOfFlux() && f.isOperational(),
+                        "Flux Relay must wirelessly power survival Anchor 16 blocks away! starved=" + (f != null && f.isStarvedOfFlux()));
+                check(cap.getStoredFlux() < 5100.0, "Capacitor must supply Flux through Relay");
+                ChronoFieldManager.get(level).removeField(anchor.getFieldId());
+                level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(relayPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(capPos, Blocks.AIR.defaultBlockState(), 3);
+            });
+
+            // 5. Chaotic Temporal Rift (TimeMode.ANOMALY)
+            standAt(Vec3.atBottomCenterOf(c));
+            server((level, player) -> {
+                player.setGameMode(GameType.SURVIVAL);
+                player.setItemSlot(EquipmentSlot.HEAD, enchantedItem(level, Items.DIAMOND_HELMET, ModEnchantments.TEMPORAL_WARD));
+                player.addEffect(new net.minecraft.world.effect.MobEffectInstance(ModRegistry.TEMPORAL_IMMUNITY_EFFECT, 400));
+
+                ChronoField rift = ChronoFieldManager.get(level).createTemporalRift(Vec3.atCenterOf(c), 8.0, 400);
+                riftId.set(rift.getId());
+
+                // Anchor cannot be configured to ANOMALY
+                check(!rift.isPlayerExempt(player),
+                        "ANOMALY must affect survival players even with Temporal Ward & Immunity potion");
+                player.setGameMode(GameType.CREATIVE);
+                check(rift.isPlayerExempt(player),
+                        "ANOMALY must exempt creative players");
+                player.setGameMode(GameType.SURVIVAL);
+
+                // Verify per-entity chaotic variance & mode switching across 1..3s (20..60 ticks)
+                long seed = rift.getAnomalySeed();
+                java.util.Set<Double> distinctScalesAtT0 = new java.util.HashSet<>();
+                for (int i = 0; i < 12; i++) {
+                    java.util.UUID id = new java.util.UUID(i * 1337L + 1, i * 97L + 5);
+                    distinctScalesAtT0.add(AnomalyChaos.evaluate(seed, id, 0).scale());
+                }
+                check(distinctScalesAtT0.size() >= 3,
+                        "ANOMALY must place different entities in different modes simultaneously! got=" + distinctScalesAtT0);
+
+                java.util.UUID sampleId = new java.util.UUID(42L, 99L);
+                double initialScale = AnomalyChaos.evaluate(seed, sampleId, 0).scale();
+                boolean switched = false;
+                for (int t = 1; t <= 65; t++) {
+                    if (AnomalyChaos.evaluate(seed, sampleId, t).scale() != initialScale) {
+                        switched = true;
+                        break;
+                    }
+                }
+                check(switched, "ANOMALY entity must switch temporal mode within 65 ticks (1..3s)");
+            });
+
+            // Confirm radius actually pulses dynamically over server ticks
+            AtomicReference<Double> minR = new AtomicReference<>(999.0);
+            AtomicReference<Double> maxR = new AtomicReference<>(0.0);
+            for (int step = 0; step < 6; step++) {
+                context.waitTicks(8);
+                server((level, player) -> {
+                    ChronoField r = ChronoFieldManager.get(level).getField(riftId.get());
+                    if (r != null) {
+                        minR.set(Math.min(minR.get(), r.getRadius()));
+                        maxR.set(Math.max(maxR.get(), r.getRadius()));
+                    }
+                });
+            }
+            check(maxR.get() - minR.get() > 1.5,
+                    "ANOMALY radius must pulse dynamically! minR=" + minR.get() + " maxR=" + maxR.get());
+
+            // Confirm Phase Caliper collapses Rift and removes it
+            server((level, player) -> {
+                ChronoField r = ChronoFieldManager.get(level).getField(riftId.get());
+                player.snapTo(r.getCenter().x, r.getCenter().y - 1.0, r.getCenter().z);
+                check(TemporalRiftSpawner.tryCollapseRift(level, player),
+                        "tryCollapseRift must collapse nearby ANOMALY Rift");
+                check(ChronoFieldManager.get(level).getField(riftId.get()) == null,
+                        "collapsed Rift must be removed from ChronoFieldManager");
+                riftId.set(null);
+            });
+        } finally {
+            removeField("bt_v13_stasis");
+            removeField("bt_v13_norm");
+            removeField("bt_v13_accel");
+            if (riftId.get() != null) removeField(riftId.get());
+            server((level, player) -> {
+                player.setGameMode(GameType.SURVIVAL);
+                player.removeEffect(ModRegistry.TEMPORAL_IMMUNITY_EFFECT);
+                player.setItemSlot(EquipmentSlot.HEAD, savedHelmet.get());
+                ChronoFieldManager.get(level).removeEntityDilation(player.getUUID());
+                TemporalTickScheduler.clearPlayerAccelerationAttributes(player);
+                if (z1.get() != null) z1.get().discard();
+                if (z2.get() != null) z2.get().discard();
+                if (a1.get() != null) a1.get().discard();
+                level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(relayPos, Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(capPos, Blocks.AIR.defaultBlockState(), 3);
+            });
+        }
     }
 }

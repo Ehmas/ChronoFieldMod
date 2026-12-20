@@ -7,7 +7,9 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.PhaseShiftPhysics;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -193,7 +195,7 @@ public class PhaseCaliperItem extends Item {
             return InteractionResult.PASS;
         }
         if (player.level().isClientSide()) return InteractionResult.SUCCESS;
-        if (target.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
+        if (target.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES) || ModEnchantments.hasTemporalProtection(target)) {
             player.sendOverlayMessage(Component.translatable("message.chronofield.entity_immune"));
             return InteractionResult.FAIL;
         }
@@ -216,6 +218,9 @@ public class PhaseCaliperItem extends Item {
         if (level.isClientSide()) return InteractionResult.SUCCESS;
 
         ServerLevel serverLevel = (ServerLevel) level;
+        if (!player.isShiftKeyDown() && TemporalRiftSpawner.tryCollapseRift(serverLevel, (ServerPlayer) player)) {
+            return InteractionResult.CONSUME;
+        }
         ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
 
         Vec3 eye = player.getEyePosition();
@@ -291,6 +296,10 @@ public class PhaseCaliperItem extends Item {
                 player.sendOverlayMessage(Component.translatable("message.chronofield.projectile_redirected"));
                 return InteractionResult.CONSUME;
             } else {
+                if (ModEnchantments.hasTemporalProtection(bestTarget)) {
+                    player.sendOverlayMessage(Component.translatable("message.chronofield.entity_immune"));
+                    return InteractionResult.FAIL;
+                }
                 // Apply single-entity local stasis
                 int ticks = ChronoFieldConfig.get().caliperEntityStasisTicks;
                 manager.applyLocalEntityStasis(bestTarget.getUUID(), ticks);

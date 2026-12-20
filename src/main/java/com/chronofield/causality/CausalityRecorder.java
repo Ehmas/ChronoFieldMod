@@ -9,6 +9,7 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.mixin.LivingEntityAccessor;
+import com.chronofield.registry.ModEnchantments;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -148,6 +149,7 @@ public final class CausalityRecorder {
         List<Entity> entities = level.getEntities((Entity) null, box, e ->
                 !(e instanceof EchoPhantomEntity)
                         && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                        && !ModEnchantments.hasTemporalProtection(e)
                         && !isPlayerDrop(e)
                         && field.contains(e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ())
                         && (e instanceof Player p ? !field.isPlayerExempt(p) : field.affectsEntity(e))
@@ -425,6 +427,7 @@ public final class CausalityRecorder {
                     !(e instanceof Player)
                             && !(e instanceof EchoPhantomEntity)
                             && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                            && !ModEnchantments.hasTemporalProtection(e)
                             && !isPlayerDrop(e)
                             && field.affectsEntity(e)
             );
@@ -659,6 +662,9 @@ public final class CausalityRecorder {
             if (p instanceof ServerPlayer serverPlayer) {
                 applyFrameToPlayer(serverPlayer, frame);
             }
+            return false;
+        }
+        if (ModEnchantments.hasTemporalProtection(existing)) {
             return false;
         }
         applyFrameToEntity(level, existing, frame, broadcastSync);

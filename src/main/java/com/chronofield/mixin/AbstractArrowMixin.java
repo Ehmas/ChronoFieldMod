@@ -8,6 +8,7 @@ import com.chronofield.feature.RewindMarks;
 import com.chronofield.item.ChronoArrowItem;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.registry.ModAdvancements;
+import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
@@ -66,14 +67,16 @@ public abstract class AbstractArrowMixin {
         AbstractArrow self = (AbstractArrow) (Object) this;
         if (!(self.level() instanceof ServerLevel level)) return;
         if (chronofield$beforeHit != null && !(living instanceof Player) && living.isAlive()
-                && !living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
+                && !living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                && !ModEnchantments.hasTemporalProtection(living)) {
             RewindMarks.mark(level, living, chronofield$beforeHit);
             chronofield$beforeHit = null;
             if (self.getOwner() instanceof ServerPlayer shooter) ModAdvancements.award(shooter, ModAdvancements.REWIND_ARROW);
             return;
         }
         if (!chronofield$isChronoArrow()) return;
-        if (living instanceof Player || !living.isAlive() || living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
+        if (living instanceof Player || !living.isAlive() || living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                || ModEnchantments.hasTemporalProtection(living)) {
             return;
         }
         ChronoFieldManager.get(level).applyLocalEntityStasis(living.getUUID(), ChronoFieldConfig.get().chronoArrowStasisTicks);

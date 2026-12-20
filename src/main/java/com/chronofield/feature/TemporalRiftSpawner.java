@@ -1,0 +1,195 @@
+package com.chronofield.feature;
+
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.TimeMode;
+import com.chronofield.entity.ChronophageEntity;
+import com.chronofield.registry.ModEnchantments;
+import com.chronofield.registry.ModRegistry;
+import net.minecraft.core.Holder;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
+
+/**
+ * Survival-only chaotic Temporal Rift ({@link TimeMode#ANOMALY}) event spawner and closer.
+ * Never spawns in creative-only worlds or for creative fields.
+ * Collapsing a Rift with a Phase Caliper drops Amethyst Shards, Echo Shards, and a ChronoField Enchanted Book.
+ */
+public final class TemporalRiftSpawner {
+    private static final double BASE_SPAWN_CHANCE = 0.04;
+    private static final double REWIND_STRESS_BONUS = 0.08;
+    private static final double PLAYER_RANGE = 24.0;
+    private static final List<ResourceKey<Enchantment>> REWARD_BOOKS = List.of(
+            ModEnchantments.TEMPORAL_WARD,
+            ModEnchantments.TIME_SIPHON,
+            ModEnchantments.CHRONO_GUARD,
+            ModEnchantments.TIME_DEBT,
+            ModEnchantments.PARADOX
+    );
+
+    private TemporalRiftSpawner() {}
+
+    public static void tick(ServerLevel level) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return;
+        long gameTime = level.getGameTime();
+
+        // Ambient chaotic particles inside active Temporal Rifts (every 4 ticks when players are nearby)
+        if (gameTime % 4L == 0L && !level.players().isEmpty()) {
+            for (ChronoField field : manager.getAllFields()) {
+                if (field.getMode() != TimeMode.ANOMALY || !field.isOperational()) continue;
+                emitRiftParticles(level, field);
+            }
+        }
+
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        if (!cfg.enableTemporalRifts) return;
+        if (gameTime % Math.max(200, cfg.riftCheckIntervalTicks) != 0L) return;
+        if (level.getDifficulty() == Difficulty.PEACEFUL || !level.getGameRules().get(GameRules.SPAWN_MONSTERS)) return;
+
+        int activeRifts = 0;
+        for (ChronoField field : manager.getAllFields()) {
+            if (field.getMode() == TimeMode.ANOMALY) activeRifts++;
+        }
+        if (activeRifts >= cfg.maxRiftsPerDimension) return;
+
+        for (ChronoField field : manager.getAllFields()) {
+            if (field.isTemporary() || field.isCreativeMode() || !field.isOperational() || field.getMode() == TimeMode.ANOMALY) {
+                continue;
+            }
+            ServerPlayer near = survivalPlayerNear(level, field.getCenter(), field.getRadius() + PLAYER_RANGE);
+            if (near == null) continue;
+            double chance = BASE_SPAWN_CHANCE + REWIND_STRESS_BONUS * field.getRewindsSinceChronophage();
+            if (level.getRandom().nextDouble() < chance) {
+                openRift(level, field.getCenter().add(
+                        (level.getRandom().nextDouble() - 0.5) * 6.0,
+                        1.0,
+                        (level.getRandom().nextDouble() - 0.5) * 6.0
+                ), 8.0, cfg.riftDurationTicks);
+                break;
+            }
+        }
+    }
+
+    public static ChronoField openRift(ServerLevel level, Vec3 center, double baseRadius, int durationTicks) {
+        ChronoField rift = ChronoFieldManager.get(level).createTemporalRift(center, baseRadius, durationTicks);
+        level.sendParticles(ParticleTypes.REVERSE_PORTAL, center.x, center.y, center.z, 40, 2.5, 2.5, 2.5, 0.12);
+        level.sendParticles(ParticleTypes.END_ROD, center.x, center.y, center.z, 25, 2.0, 2.0, 2.0, 0.08);
+        level.playSound(null, center.x, center.y, center.z, SoundEvents.WITHER_SPAWN, SoundSource.HOSTILE, 0.8f, 1.6f);
+
+        // Spawn 2 Chronophages around the Rift if monsters are enabled
+        if (level.getDifficulty() != Difficulty.PEACEFUL && level.getGameRules().get(GameRules.SPAWN_MONSTERS)) {
+            RandomSource rand = level.getRandom();
+            for (int i = 0; i < 2; i++) {
+                ChronophageEntity mob = ModRegistry.CHRONOPHAGE_ENTITY.create(level, EntitySpawnReason.EVENT);
+                if (mob == null) continue;
+                double ox = (rand.nextDouble() - 0.5) * 4.0;
+                double oz = (rand.nextDouble() - 0.5) * 4.0;
+                mob.snapTo(center.x + ox, center.y, center.z + oz, rand.nextFloat() * 360.0f, 0.0f);
+                mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.EVENT, null);
+                level.addFreshEntity(mob);
+            }
+        }
+
+        double notifySq = 48.0 * 48.0;
+        for (ServerPlayer player : level.players()) {
+            if (!player.isCreative() && player.position().distanceToSqr(center) <= notifySq) {
+                player.sendOverlayMessage(Component.translatable("message.chronofield.rift_opened"));
+            }
+        }
+        return rift;
+    }
+
+    public static boolean tryCollapseRift(ServerLevel level, ServerPlayer player) {
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasAnyFields()) return false;
+
+        ChronoField target = null;
+        double bestDistSq = 4.5 * 4.5;
+        for (ChronoField field : manager.getAllFields()) {
+            if (field.getMode() != TimeMode.ANOMALY) continue;
+            double dSq = player.getEyePosition().distanceToSqr(field.getCenter());
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq;
+                target = field;
+            }
+        }
+        if (target == null) return false;
+
+        Vec3 center = target.getCenter();
+        manager.removeField(target.getId());
+
+        level.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z, 2, 0.4, 0.4, 0.4, 0.0);
+        level.sendParticles(ParticleTypes.END_ROD, center.x, center.y, center.z, 35, 1.5, 1.5, 1.5, 0.1);
+        level.playSound(null, center.x, center.y, center.z, SoundEvents.BEACON_DEACTIVATE, SoundSource.PLAYERS, 1.0f, 1.3f);
+
+        // Survival reward drops
+        RandomSource rand = level.getRandom();
+        spawnDrop(level, center, new ItemStack(Items.AMETHYST_SHARD, 4 + rand.nextInt(5)));
+        spawnDrop(level, center, new ItemStack(Items.ECHO_SHARD, 1 + rand.nextInt(2)));
+        ItemStack book = new ItemStack(Items.ENCHANTED_BOOK);
+        ResourceKey<Enchantment> picked = REWARD_BOOKS.get(rand.nextInt(REWARD_BOOKS.size()));
+        var reg = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        Holder<Enchantment> holder = reg.getOrThrow(picked);
+        book.enchant(holder, 1);
+        spawnDrop(level, center, book);
+
+        player.sendOverlayMessage(Component.translatable("message.chronofield.rift_collapsed"));
+        return true;
+    }
+
+    private static void spawnDrop(ServerLevel level, Vec3 pos, ItemStack stack) {
+        ItemEntity item = new ItemEntity(level, pos.x, pos.y, pos.z, stack);
+        item.setDeltaMovement((level.getRandom().nextDouble() - 0.5) * 0.2, 0.25, (level.getRandom().nextDouble() - 0.5) * 0.2);
+        level.addFreshEntity(item);
+    }
+
+    private static void emitRiftParticles(ServerLevel level, ChronoField field) {
+        Vec3 c = field.getCenter();
+        boolean near = false;
+        for (ServerPlayer player : level.players()) {
+            if (player.position().distanceToSqr(c) <= 48.0 * 48.0) {
+                near = true;
+                break;
+            }
+        }
+        if (!near) return;
+        double r = field.getRadius() * 0.7;
+        RandomSource rand = level.getRandom();
+        level.sendParticles(ParticleTypes.REVERSE_PORTAL, c.x, c.y, c.z, 6, r * 0.5, r * 0.5, r * 0.5, 0.05);
+        if (rand.nextBoolean()) {
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, c.x, c.y, c.z, 3, 0.6, 0.6, 0.6, 0.08);
+        }
+        level.sendParticles(ParticleTypes.END_ROD, c.x, c.y, c.z, 1, 0.25, 0.25, 0.25, 0.02);
+    }
+
+    @Nullable
+    private static ServerPlayer survivalPlayerNear(ServerLevel level, Vec3 center, double range) {
+        double rangeSq = range * range;
+        for (ServerPlayer player : level.players()) {
+            if (!player.isCreative() && !player.isSpectator() && player.distanceToSqr(center) <= rangeSq) {
+                return player;
+            }
+        }
+        return null;
+    }
+}

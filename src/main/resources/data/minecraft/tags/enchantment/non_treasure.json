@@ -2,6 +2,8 @@
   "values": [
     "chronofield:chrono_guard",
     "chronofield:delay",
-    "chronofield:time_debt"
+    "chronofield:temporal_ward",
+    "chronofield:time_debt",
+    "chronofield:time_siphon"
   ]
 }

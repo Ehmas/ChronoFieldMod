@@ -1,7 +1,9 @@
 package com.chronofield;
 
+import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.RestorationSealBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlock;
+import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.command.ChronoFieldCommand;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoFieldManager;
@@ -17,7 +19,9 @@ import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.RewindMarks;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.feature.TimeDebts;
+import com.chronofield.feature.TimeSiphons;
 import com.chronofield.watch.BlockActionCapture;
 import com.chronofield.watch.BlockHistoryLog;
 import com.chronofield.watch.ParadoxTwins;
@@ -65,6 +69,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.START_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onStartServerTick());
         ServerTickEvents.END_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onEndServerTick());
         ServerTickEvents.END_LEVEL_TICK.register(ChronophageSpawner::tick);
+        ServerTickEvents.END_LEVEL_TICK.register(TemporalRiftSpawner::tick);
 
         // Chunk load/unload safety: auto-pause fields spanning unloaded chunks
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> {
@@ -87,6 +92,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
             ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked);
             ParadoxTwins.onDamaged(entity, source, baseDamage, blocked);
+            TimeSiphons.onDamaged(entity, source, baseDamage, blocked);
         });
         ServerTickEvents.END_SERVER_TICK.register(ParadoxTwins::tick);
         // Raising a Chrono Guard shield throws what it caught
@@ -117,7 +123,10 @@ public class ChronoFieldMod implements ModInitializer {
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var playerId = handler.getPlayer().getUUID();
+            TemporalTickScheduler.clearPlayerAccelerationAttributes(handler.getPlayer());
             ChronoFieldManager.releaseStasisPlayerEverywhere(playerId);
+            ChronoFieldManager.releaseEntityDilationEverywhere(playerId);
+            TimeSiphons.forget(playerId);
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
             HeldProjectiles.forget(server, playerId);
@@ -127,6 +136,9 @@ public class ChronoFieldMod implements ModInitializer {
 
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             BlockActionCapture.onEntityAdded(entity, level);
+            if (entity instanceof Projectile proj) {
+                TimeSiphons.onProjectileSpawned(level, proj);
+            }
             // Freshly shot, not loaded with a chunk: a new arrow starts right at the shooter's eyes
             // (a Paradox twin's arrow has the player as owner, but the player did not shoot it)
             if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player
@@ -196,14 +208,18 @@ public class ChronoFieldMod implements ModInitializer {
         });
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
             var server = destination.getServer();
+            TemporalTickScheduler.clearPlayerAccelerationAttributes(player);
             ChronoFieldManager.releaseStasisPlayerEverywhere(player.getUUID());
+            ChronoFieldManager.releaseEntityDilationEverywhere(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
             HeldProjectiles.forget(server, player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             var server = newPlayer.level().getServer();
+            TemporalTickScheduler.clearPlayerAccelerationAttributes(newPlayer);
             ChronoFieldManager.releaseStasisPlayerEverywhere(oldPlayer.getUUID());
+            ChronoFieldManager.releaseEntityDilationEverywhere(oldPlayer.getUUID());
             if (!alive) {
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
                 HeldProjectiles.forget(server, oldPlayer.getUUID());
@@ -213,10 +229,17 @@ public class ChronoFieldMod implements ModInitializer {
         });
 
         // Clean up managers on world unload / server stop
-        ServerLevelEvents.UNLOAD.register((server, level) -> ChronoFieldManager.clearLevel(level));
+        ServerLevelEvents.UNLOAD.register((server, level) -> {
+            ChronoFieldManager.clearLevel(level);
+            FluxRelayBlockEntity.clearLevel(level);
+            TemporalCapacitorBlockEntity.clearLevel(level);
+        });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             ChronoFieldManager.clearAll();
+            FluxRelayBlockEntity.clearAll();
+            TemporalCapacitorBlockEntity.clearAll();
+            TimeSiphons.clearAll();
             PocketWatchRewinder.clearAll();
             BlockActionCapture.clear();
             BlockHistoryLog.clear();

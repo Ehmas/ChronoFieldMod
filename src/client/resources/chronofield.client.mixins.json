@@ -3,10 +3,12 @@
   "package": "com.chronofield.client.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "ClientEntityMixin",
     "ClientLevelMixin",
     "ClientLivingEntityMixin",
     "ClientPacketListenerMixin",
     "LocalPlayerMixin",
+    "MouseHandlerMixin",
     "ParticleAccessor",
     "ParticleGroupMixin",
     "EntityRenderDispatcherMixin",

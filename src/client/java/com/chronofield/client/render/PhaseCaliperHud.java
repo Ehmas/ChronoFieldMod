@@ -2,8 +2,10 @@ package com.chronofield.client.render;
 
 import com.chronofield.client.ClientFieldCache;
 import com.chronofield.client.screen.ChronoAnchorScreen;
+import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
 import com.chronofield.item.PhaseCaliperItem;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -77,6 +79,12 @@ public final class PhaseCaliperHud {
             case LOOP -> {
                 tintColor = 0x1434D399;
                 borderColor = 0x5534D399;
+            }
+            case ANOMALY -> {
+                long t = System.currentTimeMillis();
+                int shift = (int) ((t / 250L) % 3L);
+                tintColor = shift == 0 ? 0x22E879F9 : (shift == 1 ? 0x2222D3EE : 0x22FBBF24);
+                borderColor = shift == 0 ? 0x88E879F9 : (shift == 1 ? 0x8822D3EE : 0x88FBBF24);
             }
             case DILATION -> {
                 if (field.effectiveScale < 0.98) {
@@ -235,7 +243,10 @@ public final class PhaseCaliperHud {
         if (hit instanceof EntityHitResult ehr) {
             Entity e = ehr.getEntity();
             Component state;
-            if (ClientFieldCache.isEntityInLocalStasis(e.getId())) {
+            if (e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                    || (!ClientFieldCache.isEntityInsideAnomaly(e) && ModEnchantments.hasTemporalProtection(e))) {
+                state = Component.translatable("hud.chronofield.target_normal");
+            } else if (ClientFieldCache.isEntityInLocalStasis(e.getId())) {
                 state = ChronoAnchorScreen.modeLabel(TimeMode.STASIS).copy()
                         .append(Component.literal(" 0.00x"));
             } else {

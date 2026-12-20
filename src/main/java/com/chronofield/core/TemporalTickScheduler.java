@@ -1,6 +1,7 @@
 package com.chronofield.core;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.causality.ItemMerge;
 import com.chronofield.loop.EchoPhantomEntity;
@@ -8,17 +9,24 @@ import com.chronofield.loop.LoopRecorder;
 import com.chronofield.loop.WorkerAction;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.mixin.CompoundContainerAccessor;
+import com.chronofield.registry.ModEnchantments;
+import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.SteppedInterpolationTracker;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
@@ -55,6 +63,8 @@ import java.util.function.Consumer;
 public final class TemporalTickScheduler {
     private static final ThreadLocal<Boolean> IN_EXTRA_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> IN_TICK_DEFERRAL = ThreadLocal.withInitial(() -> false);
+    private static final Identifier TEMPORAL_ACCEL_ATTACK_ID = ModRegistry.id("temporal_accel_attack");
+    private static final Identifier TEMPORAL_ACCEL_BREAK_ID = ModRegistry.id("temporal_accel_break");
 
     /**
      * Optional client-side hook registered by ChronoFieldClient to evaluate BlockEntity ticks on ClientLevel
@@ -87,30 +97,55 @@ public final class TemporalTickScheduler {
 
         // Single-entity local stasis from Phase Caliper
         if (manager.isEntityInLocalStasis(entity.getUUID())) {
+            if (ModEnchantments.hasTemporalProtection(entity)) {
+                manager.releaseLocalEntityStasis(entity.getUUID());
+                return 1;
+            }
             manager.getPhaseShiftPhysics().updateBoundaryState(entity, 0.0, true);
             return 0;
         }
 
         double cy = entity.getY() + entity.getBbHeight() * 0.5;
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAt(entity.getX(), cy, entity.getZ(), entity);
+        ChronoFieldManager.EntityDilation dilation = manager.getEntityDilation(entity.getUUID());
+
+        // Sync mob Temporal Immunity potion state to clients when inside a chunk with fields
+        if (!(entity instanceof Player) && entity instanceof LivingEntity living
+                && ModRegistry.TEMPORAL_IMMUNITY_EFFECT != null
+                && living.hasEffect(ModRegistry.TEMPORAL_IMMUNITY_EFFECT)
+                && manager.getSpatialIndex().hasFieldsInChunk(entity.getBlockX() >> 4, entity.getBlockZ() >> 4)) {
+            manager.syncMobPotionImmunity(living);
+        }
 
         // Players are never hard-cancelled on server tick (which would break packets/kick them);
-        // instead non-exempt players are locked in place in Stasis and protected from fly-kicks in Slow-Motion/Rewind!
+        // instead non-exempt players are locked in Stasis, protected from fly-kicks in Slow-Mo/Accel,
+        // and granted transient attack/mining speed modifiers while accelerated!
         if (entity instanceof Player player) {
             if (player instanceof ServerPlayer sp) {
-                if (!sp.isSpectator() && sp.isAlive() && !sp.isPassenger()
+                boolean fieldActive = !sp.isSpectator() && sp.isAlive()
                         && !PocketWatchRewinder.isRewinding(sp.getUUID())
-                        && resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(sp)) {
-                    if (resolved.effectiveMode() == TimeMode.STASIS) {
-                        holdNonExemptPlayerInStasis(manager, sp);
+                        && resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(sp);
+                boolean inStasis = fieldActive && resolved.effectiveMode() == TimeMode.STASIS;
+                double effectiveScale = 1.0;
+                if (fieldActive) {
+                    effectiveScale = resolved.effectiveScale();
+                }
+                if (dilation != null && !inStasis) {
+                    if (dilation.scale < 1.0 && ModEnchantments.hasTemporalProtection(sp)) {
+                        // Protected against external slows
                     } else {
-                        manager.releaseStasisPlayer(sp.getUUID());
-                        if (resolved.effectiveScale() < 0.999 && sp.connection != null) {
-                            sp.connection.resetFlyingTicks();
-                        }
+                        effectiveScale = Math.clamp(effectiveScale * dilation.scale, 0.01, 3.0);
                     }
+                }
+                if (inStasis) {
+                    clearPlayerAccelerationAttributes(sp);
+                    holdNonExemptPlayerInStasis(manager, sp);
                 } else {
                     manager.releaseStasisPlayer(sp.getUUID());
+                    updatePlayerAccelerationAttributes(sp, effectiveScale);
+                    if (!sp.isPassenger() && Math.abs(effectiveScale - 1.0) > 0.01 && sp.connection != null) {
+                        sp.connection.resetFlyingTicks();
+                    }
                 }
             }
             return 1;
@@ -122,16 +157,38 @@ public final class TemporalTickScheduler {
         }
 
         boolean inField = resolved.primaryField() != null;
-        manager.getPhaseShiftPhysics().updateBoundaryState(entity, resolved.effectiveScale(), inField);
+        if (inField && resolved.effectiveMode() == TimeMode.STASIS) {
+            manager.getPhaseShiftPhysics().updateBoundaryState(entity, 0.0, true);
+            return 0;
+        }
 
-        if (!inField) {
+        double finalScale = inField ? resolved.effectiveScale() : 1.0;
+        int finalTicks = inField ? resolved.ticksToRun() : 1;
+        boolean hasOverride = false;
+        if (dilation != null) {
+            boolean protectedFromSlow = dilation.scale < 1.0 && ModEnchantments.hasTemporalProtection(entity)
+                    && !(inField && resolved.primaryField().getMode() == TimeMode.ANOMALY);
+            if (!protectedFromSlow) {
+                hasOverride = true;
+                finalScale = Math.clamp(finalScale * dilation.scale, 0.05, 3.5);
+                finalTicks = inField ? Math.clamp((int) Math.round(finalTicks * dilation.scale), 0, 4) : dilation.ticksToRun;
+                if (inField && resolved.effectiveScale() > 0.0) {
+                    long phase = level.getGameTime() & 0xFFFFL;
+                    finalTicks = Math.clamp((int) (Math.floor((phase + 1) * finalScale) - Math.floor(phase * finalScale)), 0, 4);
+                }
+            }
+        }
+
+        manager.getPhaseShiftPhysics().updateBoundaryState(entity, finalScale, inField || hasOverride);
+
+        if (!inField && !hasOverride) {
             return 1;
         }
 
-        if (resolved.primaryField().isOverBudgetRightNow() && resolved.ticksToRun() > 1) {
+        if (inField && resolved.primaryField().isOverBudgetRightNow() && finalTicks > 1) {
             return 1;
         }
-        return resolved.ticksToRun();
+        return finalTicks;
     }
 
     public static boolean hasOperationalStasis(ServerLevel level) {
@@ -148,6 +205,7 @@ public final class TemporalTickScheduler {
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.hasOperationalStasis()) return false;
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        if (ModEnchantments.hasTemporalProtection(entity)) return false;
 
         Vec3 stopPos = StasisEdge.stopPosition(entity, flight, (e, from, move) -> {
             double toX = from.x + move.x;
@@ -181,14 +239,60 @@ public final class TemporalTickScheduler {
         return true;
     }
 
+    public static void updatePlayerAccelerationAttributes(ServerPlayer player, double effectiveScale) {
+        if (effectiveScale > 1.01) {
+            double bonus = Math.min(1.5, effectiveScale - 1.0);
+            AttributeInstance atk = player.getAttribute(Attributes.ATTACK_SPEED);
+            if (atk != null) {
+                atk.addOrUpdateTransientModifier(new AttributeModifier(
+                        TEMPORAL_ACCEL_ATTACK_ID, bonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            }
+            AttributeInstance brk = player.getAttribute(Attributes.BLOCK_BREAK_SPEED);
+            if (brk != null) {
+                brk.addOrUpdateTransientModifier(new AttributeModifier(
+                        TEMPORAL_ACCEL_BREAK_ID, bonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            }
+        } else {
+            clearPlayerAccelerationAttributes(player);
+        }
+    }
+
+    public static void clearPlayerAccelerationAttributes(ServerPlayer player) {
+        AttributeInstance atk = player.getAttribute(Attributes.ATTACK_SPEED);
+        if (atk != null && atk.hasModifier(TEMPORAL_ACCEL_ATTACK_ID)) {
+            atk.removeModifier(TEMPORAL_ACCEL_ATTACK_ID);
+        }
+        AttributeInstance brk = player.getAttribute(Attributes.BLOCK_BREAK_SPEED);
+        if (brk != null && brk.hasModifier(TEMPORAL_ACCEL_BREAK_ID)) {
+            brk.removeModifier(TEMPORAL_ACCEL_BREAK_ID);
+        }
+    }
+
     private static void holdNonExemptPlayerInStasis(ChronoFieldManager manager, ServerPlayer player) {
+        ChronoFieldManager.LockedPose locked = manager.getOrLockStasisPlayerPose(player);
+        boolean turned = Math.abs(Mth.degreesDifference(player.getYRot(), locked.yRot())) > 1.5f
+                || Math.abs(player.getXRot() - locked.xRot()) > 1.5f;
+        if (player.isPassenger()) {
+            if (turned) {
+                player.setYRot(locked.yRot());
+                player.setXRot(locked.xRot());
+                player.setYHeadRot(locked.yRot());
+                player.setYBodyRot(locked.yRot());
+            }
+            return;
+        }
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0;
         if (player.connection != null) {
             player.connection.resetFlyingTicks();
-            Vec3 locked = manager.getOrLockStasisPlayerPos(player);
-            if (player.position().distanceToSqr(locked) > 0.01) {
-                player.connection.teleport(locked.x, locked.y, locked.z, player.getYRot(), player.getXRot());
+            boolean moved = player.position().distanceToSqr(locked.pos()) > 0.01;
+            if (moved || turned) {
+                player.connection.teleport(locked.pos().x, locked.pos().y, locked.pos().z, locked.yRot(), locked.xRot());
+                player.setYHeadRot(locked.yRot());
+                player.setYBodyRot(locked.yRot());
+            } else if (Math.abs(Mth.degreesDifference(player.getYHeadRot(), locked.yRot())) > 1.5f) {
+                player.setYHeadRot(locked.yRot());
+                player.setYBodyRot(locked.yRot());
             }
         }
     }
@@ -368,7 +472,8 @@ public final class TemporalTickScheduler {
         }
 
         BlockEntity be = serverLevel.getBlockEntity(pos);
-        if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity) {
+        if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity
+                || be instanceof FluxRelayBlockEntity) {
             ticker.tick();
             return;
         }

@@ -39,6 +39,7 @@ public class TemporalSensorBlockEntity extends BlockEntity {
             case STASIS -> 15;
             case REWIND -> 14;
             case LOOP -> 13;
+            case ANOMALY -> 15;
             case DILATION -> scale <= 0.0 ? 15 : Math.clamp((int) Math.round(1.0 + (Math.min(scale, 4.0) - 0.05) / 3.95 * 10.0), 1, 11);
         };
     }

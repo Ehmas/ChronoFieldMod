@@ -1,6 +1,7 @@
 package com.chronofield.item;
 
 import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -95,6 +96,10 @@ public class AgingWandItem extends Item {
         boolean backwards = player.isShiftKeyDown();
         if (backwards == mob.isBaby()) return InteractionResult.PASS;
         if (!(player.level() instanceof ServerLevel level)) return InteractionResult.SUCCESS;
+        if (ModEnchantments.hasTemporalProtection(mob)) {
+            player.sendOverlayMessage(Component.translatable("message.chronofield.entity_immune"));
+            return InteractionResult.FAIL;
+        }
         if (!level.mayInteract(player, target.blockPosition())) return InteractionResult.PASS;
         mob.setAge(backwards ? BABY_AGE : 0);
         effects(level, mob.getX(), mob.getY() + mob.getBbHeight() * 0.5, mob.getZ(), backwards);

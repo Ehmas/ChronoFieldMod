@@ -4,6 +4,7 @@ import com.chronofield.ChronoFieldMod;
 import com.chronofield.causality.CausalityRecorder;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.loop.LoopRecorder;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -88,6 +89,11 @@ public final class ChronoField {
     // Temporary pocket field lifetime (-1 = permanent, >= 0 = auto-expire countdown; skips causality recording!)
     private int temporaryTicksRemaining = -1;
 
+    // Chaotic Temporal Rift (TimeMode.ANOMALY) state
+    private long anomalySeed = 0L;
+    private int anomalyTick = 0;
+    private double anomalyBaseRadius = 8.0;
+
     // Chunk safety & TPS budget telemetry
     private boolean pausedUnloadedChunk = false;
     private boolean chunkStatusDirty = true;
@@ -137,6 +143,7 @@ public final class ChronoField {
             case STASIS -> 0.0;
             case REWIND -> Math.max(-2.0, Math.min(-0.5, scale < 0 ? scale : -1.0));
             case LOOP -> 1.0;
+            case ANOMALY -> 1.0;
             case DILATION -> Math.max(cfg.minTimeScale, Math.min(cfg.maxTimeScale, scale));
         };
     }
@@ -279,6 +286,30 @@ public final class ChronoField {
         return temporaryTicksRemaining <= 0;
     }
 
+    public long getAnomalySeed() {
+        return anomalySeed;
+    }
+
+    public void setAnomalySeed(long anomalySeed) {
+        this.anomalySeed = anomalySeed;
+    }
+
+    public int getAnomalyTick() {
+        return anomalyTick;
+    }
+
+    public void setAnomalyTick(int anomalyTick) {
+        this.anomalyTick = anomalyTick;
+    }
+
+    public double getAnomalyBaseRadius() {
+        return anomalyBaseRadius;
+    }
+
+    public void setAnomalyBaseRadius(double anomalyBaseRadius) {
+        this.anomalyBaseRadius = Math.max(3.0, anomalyBaseRadius);
+    }
+
     public boolean isCreativeMode() {
         return creativeMode;
     }
@@ -323,13 +354,21 @@ public final class ChronoField {
         return exemptPlayers.remove(uuid);
     }
 
-    public boolean isPlayerExempt(Player player) {
+    /** Whether this field's own rules (Spectator, ALL_PLAYERS, LISTED_ONLY) exempt this player. */
+    public boolean isPlayerFieldExempt(Player player) {
         if (player.isSpectator()) return true;
+        if (this.mode == TimeMode.ANOMALY) return player.isCreative();
         return switch (exemptionMode) {
             case ALL_PLAYERS -> true;
             case LISTED_ONLY -> exemptPlayers.contains(player.getUUID());
             case NONE -> false;
         };
+    }
+
+    /** Whether this player is effectively exempt (by field rules or by wearing Temporal Ward armor / Immunity potion). */
+    public boolean isPlayerExempt(Player player) {
+        if (this.mode == TimeMode.ANOMALY) return player.isSpectator() || player.isCreative();
+        return isPlayerFieldExempt(player) || ModEnchantments.hasTemporalProtection(player);
     }
 
     public TargetFilterMode getFilterMode() {
@@ -693,6 +732,7 @@ public final class ChronoField {
             case STASIS -> 0.0;
             case REWIND -> configuredTimeScale; // negative
             case LOOP -> 1.0;
+            case ANOMALY -> 1.0;
             case DILATION -> computeDesiredDilationScale();
         };
 
@@ -710,6 +750,13 @@ public final class ChronoField {
         }
 
         if (mode == TimeMode.LOOP) {
+            this.ticksToRunThisServerTick = 1;
+            this.tickAccumulator = 0.0;
+            return;
+        }
+
+        if (mode == TimeMode.ANOMALY) {
+            this.anomalyTick++;
             this.ticksToRunThisServerTick = 1;
             this.tickAccumulator = 0.0;
             return;
@@ -735,6 +782,7 @@ public final class ChronoField {
             case STASIS -> cfg.fluxCostPerTickStasis * volumeFactor;
             case REWIND -> cfg.fluxCostPerTickRewind * volumeFactor;
             case LOOP -> cfg.fluxCostPerTickLoop * volumeFactor;
+            case ANOMALY -> 0.0;
             case DILATION -> {
                 // Use desired scale rather than effectiveTimeScale so starvedOfFlux doesn't zero out the cost
                 double deviation = Math.abs(computeDesiredDilationScale() - 1.0);

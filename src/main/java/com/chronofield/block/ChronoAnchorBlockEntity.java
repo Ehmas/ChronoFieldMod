@@ -31,7 +31,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -53,6 +56,10 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     @Nullable
     private UUID owner;
     private final TemporalCapacitorBlockEntity[] capacitorScratch = new TemporalCapacitorBlockEntity[6];
+    private final List<TemporalCapacitorBlockEntity> wirelessCapacitorCache = new ArrayList<>();
+    private final List<BlockPos> wirelessRelayBeamSources = new ArrayList<>();
+    private int cachedRelayNetworkVersion = -1;
+    private long lastRelayScanTick = -100L;
 
     public ChronoAnchorBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.CHRONO_ANCHOR_BE, pos, state);
@@ -95,17 +102,19 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             manager.markDirtyAndSync(field);
         }
         if (placer != null && !creativeOwner && ChronoFieldConfig.get().requireFluxInSurvival) {
-            double adjacentFlux = measureAdjacentFlux(level, worldPosition);
-            if (adjacentFlux < field.computeFluxCostPerTick()) {
+            double availableFlux = measureAvailableFlux(level, worldPosition);
+            if (availableFlux < field.computeFluxCostPerTick()) {
                 field.setStarvedOfFlux(true);
                 manager.onFieldOperationalStateChanged(field);
             }
-            boolean hasCapacitor = false;
-            for (Direction dir : Direction.values()) {
-                BlockPos neighbor = worldPosition.relative(dir);
-                if (level.isLoaded(neighbor) && level.getBlockEntity(neighbor) instanceof TemporalCapacitorBlockEntity) {
-                    hasCapacitor = true;
-                    break;
+            boolean hasCapacitor = availableFlux > 0.0;
+            if (!hasCapacitor) {
+                for (Direction dir : Direction.values()) {
+                    BlockPos neighbor = worldPosition.relative(dir);
+                    if (level.isLoaded(neighbor) && level.getBlockEntity(neighbor) instanceof TemporalCapacitorBlockEntity) {
+                        hasCapacitor = true;
+                        break;
+                    }
                 }
             }
             if (!hasCapacitor) {
@@ -115,11 +124,20 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         setChanged();
     }
 
-    private static double measureAdjacentFlux(ServerLevel level, BlockPos pos) {
+    private static double measureAvailableFlux(ServerLevel level, BlockPos pos) {
         double total = 0.0;
+        Set<BlockPos> seen = new HashSet<>();
         for (Direction dir : Direction.values()) {
             BlockPos neighbor = pos.relative(dir);
             if (level.isLoaded(neighbor) && level.getBlockEntity(neighbor) instanceof TemporalCapacitorBlockEntity cap) {
+                seen.add(neighbor.immutable());
+                total += cap.getStoredFlux();
+            }
+        }
+        if (FluxRelayBlockEntity.hasAnyRelays(level)) {
+            List<TemporalCapacitorBlockEntity> wireless = new ArrayList<>();
+            FluxRelayBlockEntity.collectWirelessCapacitors(level, pos, seen, wireless, null);
+            for (TemporalCapacitorBlockEntity cap : wireless) {
                 total += cap.getStoredFlux();
             }
         }
@@ -268,15 +286,18 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             ));
         }
 
+        // Anchor GUI can never assign the special ANOMALY mode (Temporal Rift only)
+        TimeMode requestedMode = payload.mode() == TimeMode.ANOMALY ? field.getMode() : payload.mode();
+
         switch (payload.action()) {
             case APPLY_SETTINGS -> {
-                if (field.getMode() == TimeMode.LOOP && payload.mode() != TimeMode.LOOP) {
+                if (field.getMode() == TimeMode.LOOP && requestedMode != TimeMode.LOOP) {
                     field.getLoopRecorder().stop(level);
                 }
-                if (field.getMode() == TimeMode.REWIND && payload.mode() != TimeMode.REWIND) {
+                if (field.getMode() == TimeMode.REWIND && requestedMode != TimeMode.REWIND) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);
                 }
-                if (payload.active() && payload.mode() == TimeMode.REWIND && field.getMode() != TimeMode.REWIND) {
+                if (payload.active() && requestedMode == TimeMode.REWIND && field.getMode() != TimeMode.REWIND) {
                     int recorded = field.getCausalityRecorder().recordedTickCount();
                     if (recorded > 0) {
                         double speed = field.getRewindSpeed();
@@ -287,8 +308,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     } else {
                         player.sendOverlayMessage(Component.translatable("message.chronofield.rewind_empty"));
                     }
-                } else if (payload.mode() != TimeMode.REWIND) {
-                    field.setMode(payload.mode());
+                } else if (requestedMode != TimeMode.REWIND && requestedMode != TimeMode.ANOMALY) {
+                    field.setMode(requestedMode);
                     if (Double.isFinite(payload.timeScale())) field.setConfiguredTimeScale(payload.timeScale());
                     manager.propagateChainModeAndStatus(field);
                 } else {
@@ -355,7 +376,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
 
         if (cfg.requireFluxInSurvival && !field.isCreativeMode()) {
             double cost = field.computeFluxCostPerTick();
-            field.setStarvedOfFlux(cost > 0.0 && measureAdjacentFlux(level, worldPosition) < cost);
+            field.setStarvedOfFlux(cost > 0.0 && measureAvailableFlux(level, worldPosition) < cost);
         } else {
             field.setStarvedOfFlux(false);
         }
@@ -411,7 +432,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         }
         be.lastRedstonePowered = powered;
 
-        // 2. Survival Temporal Flux consumption from adjacent Temporal Capacitors (zero-allocation scan)
+        // 2. Survival Temporal Flux consumption from adjacent AND wirelessly relayed Temporal Capacitors
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         double totalFlux = 0.0;
         double maxFlux = 0.0;
@@ -426,6 +447,36 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 maxFlux += cap.getMaxFlux();
             }
         }
+        long gameTime = serverLevel.getGameTime();
+        if (FluxRelayBlockEntity.hasAnyRelays(serverLevel)) {
+            int netVer = FluxRelayBlockEntity.getNetworkVersion(serverLevel);
+            if (netVer != be.cachedRelayNetworkVersion || (gameTime - be.lastRelayScanTick) >= 20L) {
+                be.cachedRelayNetworkVersion = netVer;
+                be.lastRelayScanTick = gameTime;
+                be.wirelessCapacitorCache.clear();
+                be.wirelessRelayBeamSources.clear();
+                Set<BlockPos> seen = new HashSet<>();
+                for (int i = 0; i < capCount; i++) {
+                    seen.add(be.capacitorScratch[i].getBlockPos());
+                }
+                FluxRelayBlockEntity.collectWirelessCapacitors(
+                        serverLevel, pos, seen, be.wirelessCapacitorCache, be.wirelessRelayBeamSources);
+            }
+            for (int i = be.wirelessCapacitorCache.size() - 1; i >= 0; i--) {
+                TemporalCapacitorBlockEntity wcap = be.wirelessCapacitorCache.get(i);
+                if (wcap.isRemoved() || !serverLevel.isLoaded(wcap.getBlockPos())) {
+                    be.wirelessCapacitorCache.remove(i);
+                    be.wirelessRelayBeamSources.remove(i);
+                    continue;
+                }
+                totalFlux += wcap.getStoredFlux();
+                maxFlux += wcap.getMaxFlux();
+            }
+        } else if (!be.wirelessCapacitorCache.isEmpty()) {
+            be.wirelessCapacitorCache.clear();
+            be.wirelessRelayBeamSources.clear();
+            be.cachedRelayNetworkVersion = -1;
+        }
         field.setFluxTelemetry(totalFlux, maxFlux);
 
         boolean wasStarved = field.isStarvedOfFlux();
@@ -436,6 +487,23 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     double remaining = cost;
                     for (int i = 0; i < capCount && remaining > 0.0; i++) {
                         remaining -= be.capacitorScratch[i].drainFlux(remaining);
+                    }
+                    boolean showBeam = (gameTime % 10L == 0L);
+                    for (int i = 0; i < be.wirelessCapacitorCache.size() && remaining > 0.0; i++) {
+                        TemporalCapacitorBlockEntity wcap = be.wirelessCapacitorCache.get(i);
+                        double taken = wcap.drainFlux(remaining);
+                        if (taken > 0.0) {
+                            remaining -= taken;
+                            BlockPos relayPos = be.wirelessRelayBeamSources.get(i);
+                            if (serverLevel.isLoaded(relayPos)
+                                    && serverLevel.getBlockEntity(relayPos) instanceof FluxRelayBlockEntity relay) {
+                                relay.markTransfer(gameTime);
+                            }
+                            if (showBeam) {
+                                FluxRelayBlockEntity.spawnTransferBeam(serverLevel, wcap.getBlockPos(), relayPos);
+                                FluxRelayBlockEntity.spawnTransferBeam(serverLevel, relayPos, pos);
+                            }
+                        }
                     }
                     field.setStarvedOfFlux(false);
                 } else {
@@ -470,6 +538,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return switch (field.getMode()) {
             case STASIS -> 15;
             case REWIND -> 12;
+            case ANOMALY -> 15;
             case LOOP -> Math.max(1, (int) Math.round(field.getLoopRecorder().getProgress() * 15.0));
             case DILATION -> Math.max(1, Math.min(15, (int) Math.round(field.getEffectiveTimeScale() * 4.0)));
         };

@@ -208,7 +208,8 @@ public final class HeldProjectiles {
         EntityHitResult hit = ProjectileUtil.getEntityHitResult(player, eye, end, area,
                 e -> e instanceof LivingEntity living && living.isAlive() && !e.isSpectator() && e != player
                         && !(e instanceof Player other && (other.isCreative() || !player.canHarmPlayer(other)))
-                        && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES), eye.distanceToSqr(end));
+                        && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                        && !ModEnchantments.hasTemporalProtection(e), eye.distanceToSqr(end));
         return hit != null && hit.getEntity() instanceof LivingEntity living ? living : null;
     }
 
@@ -357,7 +358,8 @@ public final class HeldProjectiles {
             if (level == null || --homing.ticksLeft < 0
                     || !(level.getEntity(homing.arrow) instanceof AbstractArrow arrow) || !arrow.isAlive()
                     || ((AbstractArrowAccessor) arrow).chronofield$isInGround()
-                    || !(level.getEntity(homing.target) instanceof LivingEntity creature) || !creature.isAlive()) {
+                    || !(level.getEntity(homing.target) instanceof LivingEntity creature) || !creature.isAlive()
+                    || ModEnchantments.hasTemporalProtection(creature)) {
                 it.remove();
                 continue;
             }

@@ -8,6 +8,7 @@ import com.chronofield.client.screen.ChronoAnchorScreen;
 import com.chronofield.core.FrozenFluids;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.EntityStasisSyncPayload;
+import com.chronofield.network.EntityTimeOverridePayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
@@ -84,6 +85,9 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(EntityStasisSyncPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> ClientFieldCache.handleEntityStasisSync(payload)));
+
+        ClientPlayNetworking.registerGlobalReceiver(EntityTimeOverridePayload.TYPE, (payload, context) ->
+                context.client().execute(() -> ClientFieldCache.handleEntityTimeOverride(payload)));
 
         ClientPlayNetworking.registerGlobalReceiver(OpenAnchorScreenPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new ChronoAnchorScreen(payload))));

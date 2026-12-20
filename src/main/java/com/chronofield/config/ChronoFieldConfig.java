@@ -66,6 +66,15 @@ public class ChronoFieldConfig {
     // Chrono Arrow
     public int chronoArrowStasisTicks = 60;        // 3 seconds
 
+    // Wireless Flux Relay
+    public int fluxRelayRange = 24;
+
+    // Survival-only chaotic Temporal Rifts (TimeMode.ANOMALY)
+    public boolean enableTemporalRifts = true;
+    public int riftCheckIntervalTicks = 1200;      // 60 seconds
+    public int riftDurationTicks = 1800;           // 90 seconds
+    public int maxRiftsPerDimension = 2;
+
     private transient OverlapRule cachedOverlapRule = OverlapRule.PRIORITY_MULTIPLICATIVE;
     private transient CausalityMode cachedCausalityMode = CausalityMode.SOFT;
 
@@ -127,6 +136,10 @@ public class ChronoFieldConfig {
         restorationSealRadius = Math.clamp(restorationSealRadius, 2, 32);
         restorationSealDelayTicks = Math.clamp(restorationSealDelayTicks, 0, 6000);
         chronoArrowStasisTicks = Math.clamp(chronoArrowStasisTicks, 1, 1200);
+        fluxRelayRange = Math.clamp(fluxRelayRange, 4, 64);
+        riftCheckIntervalTicks = Math.clamp(riftCheckIntervalTicks, 200, 72000);
+        riftDurationTicks = Math.clamp(riftDurationTicks, 200, 12000);
+        maxRiftsPerDimension = Math.clamp(maxRiftsPerDimension, 0, 8);
     }
 
     private static double sanitizeNonNeg(double value, double fallback) {

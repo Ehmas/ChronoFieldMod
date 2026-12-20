@@ -1,0 +1,35 @@
+package com.chronofield.network;
+
+import com.chronofield.ChronoFieldMod;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+
+/**
+ * S2C payload syncing per-entity temporal overrides to nearby clients:
+ * - remainingTicks <= 0: clear override
+ * - scale == -1.0f: mob has Temporal Immunity potion active (treat as normal outside ANOMALY)
+ * - scale == 0.0f: local stasis
+ * - scale > 0.0f: per-entity dilation override (e.g. Time Siphon slow/haste)
+ */
+public record EntityTimeOverridePayload(int entityId, float scale, int remainingTicks) implements CustomPacketPayload {
+    public static final Type<EntityTimeOverridePayload> TYPE = new Type<>(
+            Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "entity_time_override")
+    );
+
+    public static final StreamCodec<RegistryFriendlyByteBuf, EntityTimeOverridePayload> STREAM_CODEC =
+            StreamCodec.of(
+                    (buf, p) -> {
+                        buf.writeVarInt(p.entityId);
+                        buf.writeFloat(p.scale);
+                        buf.writeVarInt(p.remainingTicks);
+                    },
+                    buf -> new EntityTimeOverridePayload(buf.readVarInt(), buf.readFloat(), buf.readVarInt())
+            );
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
+    }
+}

@@ -32,21 +32,21 @@ public abstract class LocalPlayerMixin {
     }
 
     @ModifyVariable(method = "move", at = @At("HEAD"), argsOnly = true, ordinal = 0)
-    private Vec3 chronofield$scaleSlowMotionMove(Vec3 movement, MoverType type) {
+    private Vec3 chronofield$scalePlayerMove(Vec3 movement, MoverType type) {
         if (type != MoverType.SELF) return movement;
         LocalPlayer self = (LocalPlayer) (Object) this;
         double scale = ClientFieldCache.localPlayerTimeScale(self);
-        if (scale > 0.0 && scale < 0.999) {
+        if (scale > 0.0 && Math.abs(scale - 1.0) > 0.001) {
             return movement.scale(scale);
         }
         return movement;
     }
 
     @Inject(method = "aiStep", at = @At("RETURN"))
-    private void chronofield$compensateSlowAirDrag(CallbackInfo ci) {
+    private void chronofield$compensateAirDrag(CallbackInfo ci) {
         LocalPlayer self = (LocalPlayer) (Object) this;
         double scale = ClientFieldCache.localPlayerTimeScale(self);
-        if (scale <= 0.0 || scale >= 0.999) return;
+        if (scale <= 0.0 || Math.abs(scale - 1.0) <= 0.001) return;
         if (self.onGround() || self.isInWater() || self.isInLava() || self.onClimbable()
                 || self.getAbilities().flying || self.isPassenger()) {
             return;

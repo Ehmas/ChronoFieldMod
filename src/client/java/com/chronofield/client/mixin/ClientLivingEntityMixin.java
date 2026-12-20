@@ -27,7 +27,7 @@ public abstract class ClientLivingEntityMixin {
         if (!((Object) this instanceof LocalPlayer player)) return gravity;
         double scale = ClientFieldCache.localPlayerTimeScale(player);
         if (scale <= 0.0) return 0.0;
-        if (scale < 0.999) return gravity * scale;
+        if (Math.abs(scale - 1.0) > 0.001) return gravity * scale;
         return gravity;
     }
 }

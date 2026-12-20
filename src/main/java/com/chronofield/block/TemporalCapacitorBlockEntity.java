@@ -20,6 +20,10 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,6 +34,8 @@ import org.jetbrains.annotations.Nullable;
  */
 public class TemporalCapacitorBlockEntity extends BlockEntity {
     public static final String KEY_STORED_FLUX = "StoredFlux";
+    private static final Map<ServerLevel, Set<BlockPos>> LOADED_CAPACITORS = new WeakHashMap<>();
+
     private double storedFlux = 0.0;
     private int lastComparatorOutput = -1;
     private double cachedResonanceBonus = 0.0;
@@ -44,6 +50,39 @@ public class TemporalCapacitorBlockEntity extends BlockEntity {
 
     public TemporalCapacitorBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.TEMPORAL_CAPACITOR_BE, pos, state);
+    }
+
+    @Override
+    public void setLevel(Level level) {
+        super.setLevel(level);
+        if (level instanceof ServerLevel sl) {
+            LOADED_CAPACITORS.computeIfAbsent(sl, k -> new HashSet<>()).add(this.worldPosition.immutable());
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        if (this.level instanceof ServerLevel sl) {
+            Set<BlockPos> set = LOADED_CAPACITORS.get(sl);
+            if (set != null) {
+                set.remove(this.worldPosition);
+                if (set.isEmpty()) LOADED_CAPACITORS.remove(sl);
+            }
+        }
+        super.setRemoved();
+    }
+
+    public static Set<BlockPos> getLoadedCapacitors(ServerLevel level) {
+        Set<BlockPos> set = LOADED_CAPACITORS.get(level);
+        return set == null ? Set.of() : set;
+    }
+
+    public static void clearLevel(ServerLevel level) {
+        LOADED_CAPACITORS.remove(level);
+    }
+
+    public static void clearAll() {
+        LOADED_CAPACITORS.clear();
     }
 
     public double getStoredFlux() {

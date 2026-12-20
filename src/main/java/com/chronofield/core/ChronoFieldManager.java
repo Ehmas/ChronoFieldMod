@@ -7,10 +7,12 @@ import com.chronofield.causality.WorldEventDelta;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.loop.LoopRecorder;
 import com.chronofield.network.EntityStasisSyncPayload;
+import com.chronofield.network.EntityTimeOverridePayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.network.RewindEffectPayload;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -54,10 +56,29 @@ public final class ChronoFieldManager {
     private final PhaseShiftPhysics phaseShiftPhysics = new PhaseShiftPhysics();
     private final FrozenExplosions frozenExplosions = new FrozenExplosions();
 
+    public record LockedPose(Vec3 pos, float yRot, float xRot, boolean passenger) {}
+
+    public static final class EntityDilation {
+        public double scale;
+        public double accumulator;
+        public int ticksToRun = 1;
+        public int remainingTicks;
+
+        EntityDilation(double scale, int remainingTicks) {
+            this.scale = scale;
+            this.remainingTicks = remainingTicks;
+            this.ticksToRun = scale < 1.0 ? 0 : Math.min(4, (int) Math.floor(scale));
+        }
+    }
+
     // Single-entity short local stasis applied by Phase Caliper: entity UUID -> remaining ticks
     private final Map<UUID, Integer> singleEntityStasis = new HashMap<>();
-    // Authoritative locked positions for non-exempt players currently frozen inside an operational Stasis field
-    private final Map<UUID, Vec3> stasisFrozenPlayers = new HashMap<>();
+    // Per-entity dilation overrides (e.g. Time Siphon slow/haste)
+    private final Map<UUID, EntityDilation> entityDilations = new HashMap<>();
+    // Non-player LivingEntities whose Temporal Immunity potion state was recently synced to clients
+    private final Map<UUID, Integer> syncedImmuneMobs = new HashMap<>();
+    // Authoritative locked pose for non-exempt players currently frozen inside an operational Stasis / Anomaly field
+    private final Map<UUID, LockedPose> stasisFrozenPlayers = new HashMap<>();
 
     private int syncTickCounter = 0;
     /** Sync rounds since every field was last sent whether it changed or not (refreshes HUD telemetry). */
@@ -85,7 +106,7 @@ public final class ChronoFieldManager {
     }
 
     public boolean hasAnyActiveEffect() {
-        return !savedData.getFieldsMap().isEmpty() || !singleEntityStasis.isEmpty();
+        return !savedData.getFieldsMap().isEmpty() || !singleEntityStasis.isEmpty() || !entityDilations.isEmpty();
     }
 
     public boolean hasOperationalStasis() {
@@ -103,7 +124,7 @@ public final class ChronoFieldManager {
             if (!field.isTemporary()) {
                 recording = true;
             }
-            if (field.isOperational() && field.getMode() == TimeMode.STASIS) {
+            if (field.isOperational() && (field.getMode() == TimeMode.STASIS || field.getMode() == TimeMode.ANOMALY)) {
                 stasis = true;
             }
             if (stasis && recording) break;
@@ -123,8 +144,20 @@ public final class ChronoFieldManager {
         else refreshAnyOperationalStasis();
     }
 
-    public Vec3 getOrLockStasisPlayerPos(ServerPlayer player) {
-        return stasisFrozenPlayers.computeIfAbsent(player.getUUID(), id -> player.position());
+    public LockedPose getOrLockStasisPlayerPose(ServerPlayer player) {
+        UUID id = player.getUUID();
+        LockedPose existing = stasisFrozenPlayers.get(id);
+        if (existing == null) {
+            LockedPose pose = new LockedPose(player.position(), player.getYRot(), player.getXRot(), player.isPassenger());
+            stasisFrozenPlayers.put(id, pose);
+            return pose;
+        }
+        if (existing.passenger() != player.isPassenger()) {
+            LockedPose updated = new LockedPose(player.position(), existing.yRot(), existing.xRot(), player.isPassenger());
+            stasisFrozenPlayers.put(id, updated);
+            return updated;
+        }
+        return existing;
     }
 
     public void releaseStasisPlayer(UUID playerId) {
@@ -206,6 +239,8 @@ public final class ChronoFieldManager {
             mgr.frozenExplosions.clear();
             mgr.spatialIndex.clear();
             mgr.singleEntityStasis.clear();
+            mgr.entityDilations.clear();
+            mgr.syncedImmuneMobs.clear();
             mgr.stasisFrozenPlayers.clear();
             mgr.lastSyncSignature.clear();
             mgr.syncedPlayersByField.clear();
@@ -308,8 +343,27 @@ public final class ChronoFieldManager {
         return createTemporarySphereField("orb_", center, radius, mode, scale, durationTicks, exemptPlayerId);
     }
 
-    /** Hourglass bubbles are never pushed out to make room for orb and arrow bubbles. */
+    /** Hourglass bubbles and Temporal Rifts are never pushed out to make room for orb and arrow bubbles. */
     public static final String HOURGLASS_PREFIX = "hourglass_";
+    public static final String RIFT_PREFIX = "rift_";
+
+    public ChronoField createTemporalRift(Vec3 center, double baseRadius, int durationTicks) {
+        long order = savedData.allocateTransientOrder();
+        String id = RIFT_PREFIX + order;
+        double clamped = Math.max(4.0, Math.min(20.0, baseRadius));
+        ChronoField field = ChronoField.createSphere(id, order, center, clamped, TimeMode.ANOMALY, 1.0);
+        field.setCreativeMode(false);
+        field.setTemporaryTicksRemaining(Math.max(20, durationTicks));
+        field.setExemptionMode(ExemptionMode.NONE);
+        field.setAnomalyBaseRadius(clamped);
+        field.setAnomalySeed(level.getRandom().nextLong());
+        field.setAnomalyTick(0);
+        savedData.getFieldsMap().put(id, field);
+        spatialIndex.indexField(field);
+        refreshCachedFlags();
+        broadcastFieldSync(field);
+        return field;
+    }
 
     public ChronoField createTemporarySphereField(
             String idPrefix,
@@ -324,7 +378,7 @@ public final class ChronoFieldManager {
         int tempCount = 0;
         ChronoField oldestTemp = null;
         for (ChronoField f : savedData.getFieldsMap().values()) {
-            if (f.isTemporary() && !f.getId().startsWith(HOURGLASS_PREFIX)) {
+            if (f.isTemporary() && !f.getId().startsWith(HOURGLASS_PREFIX) && !f.getId().startsWith(RIFT_PREFIX)) {
                 tempCount++;
                 if (oldestTemp == null || f.getCreatedOrder() < oldestTemp.getCreatedOrder()) {
                     oldestTemp = f;
@@ -520,12 +574,64 @@ public final class ChronoFieldManager {
     // ---- Single-Entity Local Stasis (Phase Caliper) ----
 
     public void applyLocalEntityStasis(UUID entityId, int durationTicks) {
+        Entity e = level.getEntity(entityId);
+        if (e != null && ModEnchantments.hasTemporalProtection(e)) return;
         int ticks = Math.max(1, durationTicks);
         singleEntityStasis.put(entityId, ticks);
-        Entity e = level.getEntity(entityId);
         if (e != null) {
             phaseShiftPhysics.updateBoundaryState(e, 0.0, true);
             broadcastEntityStasis(e, ticks);
+        }
+    }
+
+    public void applyEntityDilation(Entity entity, double scale, int durationTicks) {
+        if (entity.isRemoved() || entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
+        double clamped = Math.clamp(scale, 0.05, 3.5);
+        if (clamped < 1.0 && ModEnchantments.hasTemporalProtection(entity)) return;
+        int ticks = Math.max(1, durationTicks);
+        entityDilations.put(entity.getUUID(), new EntityDilation(clamped, ticks));
+        broadcastEntityTimeOverride(entity, (float) clamped, ticks);
+    }
+
+    @Nullable
+    public EntityDilation getEntityDilation(UUID entityId) {
+        return entityDilations.get(entityId);
+    }
+
+    public void removeEntityDilation(UUID entityId) {
+        if (entityDilations.remove(entityId) != null) {
+            Entity e = level.getEntity(entityId);
+            if (e != null) {
+                broadcastEntityTimeOverride(e, 1.0f, 0);
+            }
+        }
+    }
+
+    public static void releaseEntityDilationEverywhere(UUID entityId) {
+        for (ChronoFieldManager mgr : MANAGERS.values()) {
+            mgr.entityDilations.remove(entityId);
+            mgr.syncedImmuneMobs.remove(entityId);
+        }
+    }
+
+    /** Periodically syncs a non-player mob's Temporal Immunity potion state to nearby clients. */
+    public void syncMobPotionImmunity(Entity mob) {
+        UUID id = mob.getUUID();
+        Integer lastSync = syncedImmuneMobs.get(id);
+        int now = level.getServer().getTickCount();
+        if (lastSync == null || (now - lastSync) >= 20) {
+            syncedImmuneMobs.put(id, now);
+            broadcastEntityTimeOverride(mob, -1.0f, 30);
+        }
+    }
+
+    private void broadcastEntityTimeOverride(Entity entity, float scale, int remainingTicks) {
+        EntityTimeOverridePayload payload = new EntityTimeOverridePayload(entity.getId(), scale, remainingTicks);
+        double maxDistSq = 128.0 * 128.0;
+        for (ServerPlayer player : level.players()) {
+            if (player == entity || player.position().distanceToSqr(entity.position()) <= maxDistSq) {
+                ModNetworking.sendToPlayer(player, payload);
+            }
         }
     }
 
@@ -623,9 +729,17 @@ public final class ChronoFieldManager {
                 if (f.isPlayerExempt(p)) return ResolvedFieldState.NORMAL;
             } else if (subjectEntity != null) {
                 if (!f.affectsEntity(subjectEntity)) return ResolvedFieldState.NORMAL;
+                if (f.getMode() != TimeMode.ANOMALY && ModEnchantments.hasTemporalProtection(subjectEntity)) {
+                    return ResolvedFieldState.NORMAL;
+                }
                 if (subjectEntity.isVehicle() && carriesExemptPlayer(subjectEntity, f)) return ResolvedFieldState.NORMAL;
             } else if (!f.affectsBlocks()) {
                 return ResolvedFieldState.NORMAL;
+            }
+            if (f.getMode() == TimeMode.ANOMALY) {
+                if (subjectEntity == null) return ResolvedFieldState.NORMAL;
+                AnomalyChaos.AnomalyState st = AnomalyChaos.evaluate(f.getAnomalySeed(), subjectEntity.getUUID(), f.getAnomalyTick());
+                return new ResolvedFieldState(f, st.mode(), st.scale(), st.ticksToRun());
             }
             return f.getResolvedState();
         }
@@ -640,6 +754,7 @@ public final class ChronoFieldManager {
         ChronoField maxField = null;
         ChronoField newest = null;
         ChronoField stasisOrRewind = null;
+        ChronoField anomalyField = null;
 
         for (int i = 0; i < count; i++) {
             ChronoField f = candidates.get(i);
@@ -648,10 +763,15 @@ public final class ChronoFieldManager {
                 if (f.isPlayerExempt(p)) continue;
             } else if (subjectEntity != null) {
                 if (!f.affectsEntity(subjectEntity)) continue;
+                if (f.getMode() != TimeMode.ANOMALY && ModEnchantments.hasTemporalProtection(subjectEntity)) continue;
                 // A horse, boat or minecart carrying an exempt player is exempt too, or it would hold its rider still
                 if (subjectEntity.isVehicle() && carriesExemptPlayer(subjectEntity, f)) continue;
             } else {
-                if (!f.affectsBlocks()) continue;
+                if (!f.affectsBlocks() || f.getMode() == TimeMode.ANOMALY) continue;
+            }
+
+            if (f.getMode() == TimeMode.ANOMALY && subjectEntity != null) {
+                anomalyField = f;
             }
 
             if (matchCount == 0) {
@@ -701,6 +821,11 @@ public final class ChronoFieldManager {
             }
         }
 
+        if (anomalyField != null) {
+            AnomalyChaos.AnomalyState st = AnomalyChaos.evaluate(
+                    anomalyField.getAnomalySeed(), subjectEntity.getUUID(), anomalyField.getAnomalyTick());
+            return new ResolvedFieldState(anomalyField, st.mode(), st.scale(), st.ticksToRun());
+        }
         if (matchCount == 0) {
             return ResolvedFieldState.NORMAL;
         }
@@ -813,6 +938,34 @@ public final class ChronoFieldManager {
             }
         }
 
+        // Advance & prune per-entity dilation overrides (Time Siphon)
+        if (!entityDilations.isEmpty()) {
+            Iterator<Map.Entry<UUID, EntityDilation>> it = entityDilations.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<UUID, EntityDilation> entry = it.next();
+                EntityDilation ed = entry.getValue();
+                ed.remainingTicks--;
+                if (ed.remainingTicks <= 0) {
+                    UUID id = entry.getKey();
+                    it.remove();
+                    Entity e = level.getEntity(id);
+                    if (e != null) {
+                        broadcastEntityTimeOverride(e, 1.0f, 0);
+                    }
+                    continue;
+                }
+                ed.accumulator += ed.scale;
+                int ticks = Math.clamp((int) Math.floor(ed.accumulator), 0, 4);
+                ed.accumulator -= ticks;
+                if (ed.accumulator < 0.0) ed.accumulator = 0.0;
+                ed.ticksToRun = ticks;
+            }
+        }
+        if (!syncedImmuneMobs.isEmpty() && (gameTime % 40L == 0L)) {
+            int now = level.getServer().getTickCount();
+            syncedImmuneMobs.entrySet().removeIf(entry -> (now - entry.getValue()) > 40);
+        }
+
         // Update Chrono-Links, check chunk loaded safety (only when dirty or every 40t), advance accumulators
         boolean periodicChunkVerify = (++chunkVerifyTickCounter >= 40);
         if (periodicChunkVerify) chunkVerifyTickCounter = 0;
@@ -830,14 +983,22 @@ public final class ChronoFieldManager {
             }
             field.advanceTickAccumulator();
 
+            if (field.getMode() == TimeMode.ANOMALY && field.isOperational()) {
+                double pulsed = AnomalyChaos.computePulsedRadius(field.getAnomalyBaseRadius(), field.getAnomalyTick());
+                if (Math.abs(pulsed - field.getRadius()) > 0.08) {
+                    field.setSphereBounds(field.getCenter(), pulsed);
+                    spatialIndex.indexField(field);
+                }
+            }
+
             if (!field.isTemporary()) {
                 recording = true;
             }
             if (field.isOperational()) {
-                if (field.getMode() == TimeMode.STASIS) {
+                if (field.getMode() == TimeMode.STASIS || field.getMode() == TimeMode.ANOMALY) {
                     stasis = true;
                 }
-                if (field.getMode() != TimeMode.REWIND && !field.isTemporary()) {
+                if (field.getMode() != TimeMode.REWIND && field.getMode() != TimeMode.ANOMALY && !field.isTemporary()) {
                     field.getCausalityRecorder().beginTick(level, field, gameTime);
                 }
             } else if (field.getCausalityRecorder().hasHeldRewoundEntities()) {
@@ -953,8 +1114,9 @@ public final class ChronoFieldManager {
                     // Running slow or fractional Dilation keeps the tight resync: clients step its tick
                     // accumulator themselves and would drift. At 1x, 2x, 3x... the accumulator stays at zero.
                     double scale = field.getEffectiveTimeScale();
-                    boolean clientsStepIt = field.getMode() == TimeMode.DILATION && field.isOperational()
-                            && Math.abs(scale - Math.rint(scale)) > 1.0E-6;
+                    boolean clientsStepIt = field.isOperational() && (
+                            (field.getMode() == TimeMode.DILATION && Math.abs(scale - Math.rint(scale)) > 1.0E-6)
+                            || field.getMode() == TimeMode.ANOMALY);
                     long[] prevSig = lastSyncSignature.get(field.getId());
                     boolean sigChanged = updateSyncSignature(field, followers, prevSig);
                     if (prevSig == null) {
@@ -1129,7 +1291,7 @@ public final class ChronoFieldManager {
     public void syncAllToPlayer(ServerPlayer player) {
         ResourceKey<Level> dim = level.dimension();
         for (ChronoField field : savedData.getFieldsMap().values()) {
-            boolean exempt = field.isPlayerExempt(player);
+            boolean exempt = field.isPlayerFieldExempt(player);
             ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(
                     dim, field, exempt, countLinkedFollowers(field.getId())));
             double maxDist = field.getRadius() + 128.0;
@@ -1148,6 +1310,17 @@ public final class ChronoFieldManager {
                 }
             }
         }
+        if (!entityDilations.isEmpty()) {
+            double maxDistSq = 128.0 * 128.0;
+            for (Map.Entry<UUID, EntityDilation> entry : entityDilations.entrySet()) {
+                EntityDilation ed = entry.getValue();
+                if (ed.remainingTicks <= 0) continue;
+                Entity entity = level.getEntity(entry.getKey());
+                if (entity != null && (entity == player || player.position().distanceToSqr(entity.position()) <= maxDistSq)) {
+                    ModNetworking.sendToPlayer(player, new EntityTimeOverridePayload(entity.getId(), (float) ed.scale, ed.remainingTicks));
+                }
+            }
+        }
     }
 
     public void broadcastFieldSync(ChronoField field) {
@@ -1163,7 +1336,7 @@ public final class ChronoFieldManager {
         synced.clear();
         for (ServerPlayer player : level.players()) {
             if (player.position().distanceToSqr(field.getCenter()) <= maxDistSq) {
-                boolean exempt = field.isPlayerExempt(player);
+                boolean exempt = field.isPlayerFieldExempt(player);
                 ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers));
                 synced.put(player.getUUID(), exempt);
                 fieldSyncPacketsSent++;
@@ -1187,7 +1360,7 @@ public final class ChronoFieldManager {
         for (ServerPlayer player : level.players()) {
             double distSq = player.position().distanceToSqr(center);
             if (distSq <= enterDistSq) {
-                boolean exempt = field.isPlayerExempt(player);
+                boolean exempt = field.isPlayerFieldExempt(player);
                 Boolean prev = synced.get(player.getUUID());
                 if (prev == null || prev != exempt) {
                     ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers));

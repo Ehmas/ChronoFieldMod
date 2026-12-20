@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "chronofield:block/flux_relay_top",
+    "bottom": "chronofield:block/flux_relay_top",
+    "side": "chronofield:block/flux_relay_side"
+  }
+}

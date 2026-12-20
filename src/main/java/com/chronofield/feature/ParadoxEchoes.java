@@ -60,6 +60,7 @@ public final class ParadoxEchoes {
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return;
         ItemStack weapon = source.getWeaponItem();
         if (!ModEnchantments.has(weapon, ModEnchantments.PARADOX)) return;
+        if (ModEnchantments.hasTemporalProtection(victim)) return;
         if (PENDING.size() >= MAX_PENDING || PENDING.containsKey(victim.getUUID())) return;
 
         boolean lightning = source.getDirectEntity() instanceof ThrownTrident
@@ -84,7 +85,7 @@ public final class ParadoxEchoes {
             ServerLevel level = server.getLevel(echo.dimension());
             ServerPlayer attacker = server.getPlayerList().getPlayer(echo.attacker());
             if (level == null || attacker == null || !(level.getEntity(entry.getKey()) instanceof LivingEntity victim)
-                    || !victim.isAlive()) {
+                    || !victim.isAlive() || ModEnchantments.hasTemporalProtection(victim)) {
                 continue;
             }
             land(level, attacker, victim, echo);

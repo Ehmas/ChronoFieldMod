@@ -60,7 +60,9 @@ public record FieldSyncPayload(
         TargetFilterMode filterMode,
         List<Identifier> filteredEntities,
         String linkedFieldId,
-        int linkedFollowerCount
+        int linkedFollowerCount,
+        long anomalySeed,
+        int anomalyTick
 ) implements CustomPacketPayload {
 
     public static final Type<FieldSyncPayload> TYPE = new Type<>(
@@ -109,7 +111,9 @@ public record FieldSyncPayload(
                 field.getFilterMode(),
                 List.copyOf(field.getFilteredEntityTypes()),
                 field.getLinkedRedstoneFieldId() != null ? field.getLinkedRedstoneFieldId() : "",
-                linkedFollowerCount
+                linkedFollowerCount,
+                field.getAnomalySeed(),
+                field.getAnomalyTick()
         );
     }
 
@@ -160,6 +164,8 @@ public record FieldSyncPayload(
         }
         buf.writeUtf(p.linkedFieldId, 128);
         buf.writeVarInt(p.linkedFollowerCount);
+        buf.writeLong(p.anomalySeed);
+        buf.writeVarInt(p.anomalyTick);
     }
 
     private static FieldSyncPayload read(RegistryFriendlyByteBuf buf) {
@@ -203,6 +209,8 @@ public record FieldSyncPayload(
         }
         String linked = buf.readUtf(128);
         int linkedFollowers = buf.readVarInt();
+        long anomalySeed = buf.readLong();
+        int anomalyTick = buf.readVarInt();
         return new FieldSyncPayload(
                 dim, id, shape, cx, cy, cz, radius,
                 minX, minY, minZ, maxX, maxY, maxZ,
@@ -210,7 +218,7 @@ public record FieldSyncPayload(
                 active, paused, starved, overloaded,
                 tickMs, fluxCur, fluxMax, recTicks, maxRewTicks, rewSpeed, autoRew, rewRem, prio,
                 loopState, loopProg, loopRecLayers, loopMaxLayers, exempt, localExempt, creative, vis,
-                filterMode, filtered, linked, linkedFollowers
+                filterMode, filtered, linked, linkedFollowers, anomalySeed, anomalyTick
         );
     }
 

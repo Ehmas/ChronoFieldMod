@@ -97,6 +97,7 @@ public final class TimeDebts {
     /** Whether time holds this creature still, so that a Time Debt hit is kept. */
     public static boolean isHeld(ServerLevel level, LivingEntity entity) {
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        if (ModEnchantments.hasTemporalProtection(entity)) return false;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.hasAnyActiveEffect()) return false;
         if (manager.isEntityInLocalStasis(entity.getUUID())) return true;
