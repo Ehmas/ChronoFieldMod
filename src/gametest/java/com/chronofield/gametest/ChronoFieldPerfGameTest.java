@@ -9,7 +9,6 @@ import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
-import com.chronofield.watch.BlockHistoryLog;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -41,7 +40,7 @@ import java.util.function.BiFunction;
 
 /**
  * Measures what the mod costs a server: tick time with and without many fields over a crowded area,
- * FieldSync traffic, field lookups, explosions next to a Restoration Seal or in Stasis, held arrows, the block history log
+ * FieldSync traffic, field lookups, explosions in Stasis, held arrows,
  * and the collision hook of frozen fluids.
  * Prints the numbers and fails only on clearly bad ones, so a slow test machine does not fail it.
  */
@@ -246,34 +245,23 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         });
         report.add(String.format("hourglass bubble over the crowd: %.2f ms/tick mean", hourglass[0]));
 
-        // Explosions: 40 TNT blasts in a stone block guarded by a Restoration Seal, against 40 without
-        double[] blast = new double[2];
-        for (int sealed = 0; sealed < 2; sealed++) {
-            int s = sealed;
-            BlockPos at = c.offset(sealed == 0 ? -400 : -460, 0, 0);
-            server((level, player) -> player.teleportTo(at.getX() + 0.5, at.getY() + 20, at.getZ() - 20.5));
-            context.waitTicks(30);
-            blast[s] = compute((level, player) -> {
-                for (BlockPos p : BlockPos.betweenClosed(at.offset(-12, -8, -12), at.offset(12, 8, 12))) {
-                    level.setBlock(p, Blocks.STONE.defaultBlockState(), 2);
-                }
-                if (s == 1) level.setBlock(at.offset(0, -8, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-                long start = System.nanoTime();
-                for (int i = 0; i < 40; i++) {
-                    level.explode(null, at.getX() + (i % 5) * 4 - 8, at.getY() + (i / 5 % 4) * 4 - 6,
-                            at.getZ() + (i / 20) * 6 - 3, 4.0f, Level.ExplosionInteraction.TNT);
-                }
-                return (System.nanoTime() - start) / 40.0 / 1.0e6;
-            });
-            server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(30)).forEach(Entity::discard));
-        }
-        report.add(String.format("TNT explosion in stone: %.2f ms plain, %.2f ms next to a Restoration Seal", blast[0], blast[1]));
-        check(blast[1] < blast[0] * 3 + 2.0, String.format("the seal makes explosions slow: %.2f ms", blast[1]));
-
-        // Let the seal rebuild and time those ticks
-        double[] rebuild = tickTimes();
-        report.add(String.format("ticks while the seal rebuilds: %.2f ms mean, %.2f ms worst", rebuild[0], rebuild[1]));
-        check(rebuild[1] < 100.0, String.format("a rebuilding tick took %.2f ms", rebuild[1]));
+        // Explosions: 40 TNT blasts in a stone block (plain baseline)
+        BlockPos plainAt = c.offset(-400, 0, 0);
+        server((level, player) -> player.teleportTo(plainAt.getX() + 0.5, plainAt.getY() + 20, plainAt.getZ() - 20.5));
+        context.waitTicks(30);
+        double plainBlast = compute((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(plainAt.offset(-12, -8, -12), plainAt.offset(12, 8, 12))) {
+                level.setBlock(p, Blocks.STONE.defaultBlockState(), 2);
+            }
+            long start = System.nanoTime();
+            for (int i = 0; i < 40; i++) {
+                level.explode(null, plainAt.getX() + (i % 5) * 4 - 8, plainAt.getY() + (i / 5 % 4) * 4 - 6,
+                        plainAt.getZ() + (i / 20) * 6 - 3, 4.0f, Level.ExplosionInteraction.TNT);
+            }
+            return (System.nanoTime() - start) / 40.0 / 1.0e6;
+        });
+        server((level, player) -> level.getEntitiesOfClass(ItemEntity.class, new AABB(plainAt).inflate(30)).forEach(Entity::discard));
+        report.add(String.format("TNT explosion in stone (plain): %.2f ms", plainBlast));
 
         // The same 40 blasts with half of the block in Stasis: the field's part waits, then goes off in one tick
         BlockPos frozenAt = c.offset(-520, 0, 0);
@@ -299,7 +287,7 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         report.add(String.format("TNT explosion half in Stasis: %.2f ms (%d held); the tick they all go off: %.2f ms worst",
                 frozenBlast, heldBlasts, replay[1]));
         check(heldBlasts > 0, "Stasis held no part of the blasts");
-        check(frozenBlast < blast[0] * 3 + 2.0, String.format("Stasis makes explosions slow: %.2f ms", frozenBlast));
+        check(frozenBlast < plainBlast * 3 + 2.0, String.format("Stasis makes explosions slow: %.2f ms", frozenBlast));
         check(replay[1] < 250.0, String.format("the held blasts took %.2f ms in one tick", replay[1]));
 
         // A player holding the most delayed arrows: what HeldProjectiles costs every tick
@@ -319,19 +307,6 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         server((level, player) -> HeldProjectiles.release(player, HeldProjectiles.Kind.DELAYED));
         report.add(String.format("%d delayed arrows held: %.2f us a tick", HeldProjectiles.MAX_PER_KIND, usPerHeldTick));
         check(usPerHeldTick < 200.0, String.format("held arrows take %.2f us a tick", usPerHeldTick));
-
-        // Block history: 50k breaks and places
-        double usPerEntry = compute((level, player) -> {
-            long start = System.nanoTime();
-            for (int i = 0; i < 50_000; i++) {
-                BlockPos p = c.offset(i % 200, 100, i / 200);
-                if (i % 2 == 0) BlockHistoryLog.onPlaced(level, p, Blocks.STONE.defaultBlockState(), "Perf");
-                else BlockHistoryLog.onBroken(level, p, Blocks.STONE.defaultBlockState(), "Perf");
-            }
-            return (System.nanoTime() - start) / 50_000.0 / 1000.0;
-        });
-        report.add(String.format("block history entry: %.2f us", usPerEntry));
-        check(usPerEntry < 20.0, String.format("block history entry takes %.2f us", usPerEntry));
 
         // Frozen fluids: every block collision of every moving entity passes their hook. A water block under the
         // player, with no Stasis anywhere, with Stasis far away, and frozen right there

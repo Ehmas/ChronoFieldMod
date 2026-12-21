@@ -1,6 +1,5 @@
 package com.chronofield.mixin;
 
-import com.chronofield.block.RestorationSealBlockEntity;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
@@ -59,7 +58,6 @@ public abstract class LevelMixin {
         if (!((Object) this instanceof ServerLevel serverLevel)) return;
 
         BlockActionCapture.onSetBlock(serverLevel, pos);
-        RestorationSealBlockEntity.onSetBlock(serverLevel, pos, newState);
 
         Deque<PendingMutation> stack = CHRONOFIELD$MUTATION_STACK.get();
 

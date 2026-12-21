@@ -1,6 +1,7 @@
 package com.chronofield;
 
 import com.chronofield.command.ChronoFieldCommand;
+import com.chronofield.core.AnomalyChaos;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChunkFieldIndex;
 import com.chronofield.core.ExemptionMode;
@@ -8,11 +9,17 @@ import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
+import com.chronofield.entity.ChronophageEntity;
+import com.chronofield.feature.TemporalRiftSpawner;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -21,6 +28,11 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChronoFieldCoreTest {
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     @Test
     void fractionalTickAccumulatorMatchesConfiguredRate() {
@@ -368,5 +380,99 @@ class ChronoFieldCoreTest {
         assertTrue(Double.isFinite(loaded.getCenter().y));
         assertTrue(Double.isFinite(loaded.getCenter().z));
         assertTrue(Double.isFinite(loaded.getRadius()) && loaded.getRadius() >= 1.0);
+    }
+
+    @Test
+    void anomalyRadiusIsSmoothRandomWithinPlusMinusOnePointFive() {
+        long seed = 0x51A7F3E219D4C801L;
+        double base = 8.0;
+        double prev = AnomalyChaos.computePulsedRadius(seed, base, 0.0);
+        assertEquals(base, prev, 1e-9, "Rift radius must start at baseRadius");
+
+        double min = prev;
+        double max = prev;
+        java.util.Set<Integer> buckets = new java.util.HashSet<>();
+        for (int i = 1; i <= 4000; i++) {
+            double t = i * 0.1;
+            double r = AnomalyChaos.computePulsedRadius(seed, base, t);
+            assertTrue(r >= base - 1.5 - 1e-9 && r <= base + 1.5 + 1e-9,
+                    "Radius out of ±1.5 bounds at t=" + t + ": " + r);
+            assertTrue(Math.abs(r - prev) < 0.08,
+                    "Radius jumped abruptly between ticks at t=" + t + ": prev=" + prev + " r=" + r);
+            min = Math.min(min, r);
+            max = Math.max(max, r);
+            buckets.add((int) Math.round((r - base) * 4.0));
+            prev = r;
+        }
+        assertTrue(min < base - 0.6 && max > base + 0.6,
+                "Radius should explore both negative and positive offsets: min=" + min + " max=" + max);
+        assertTrue(buckets.size() >= 6,
+                "Interpolated random radius should visit varied offsets, got buckets=" + buckets.size());
+
+        // Different seeds must diverge
+        double rA = AnomalyChaos.computePulsedRadius(111L, base, 36.0);
+        double rB = AnomalyChaos.computePulsedRadius(222L, base, 36.0);
+        assertNotEquals(rA, rB, 1e-4, "Different rift seeds should produce different random radius targets");
+
+        // Minimum floor of 3.0 blocks still respected
+        assertTrue(AnomalyChaos.computePulsedRadius(seed, 3.5, 100.0) >= 3.0);
+    }
+
+    @Test
+    void riftCenterPicksRandomPointStrictlyInsideSphereAndBoxAnchors() {
+        RandomSource random = RandomSource.create(12345L);
+        ChronoField sphere = ChronoField.createSphere("anc_s", 1, new Vec3(10.5, 64.5, -5.5), 10.0, TimeMode.DILATION, 0.5);
+        ChronoField box = ChronoField.createBox("anc_b", 2, new AABB(0, 60, 0, 12, 70, 12), TimeMode.STASIS, 0.0);
+
+        double maxDistFromSphereCenter = 0.0;
+        double maxDistFromBoxCenter = 0.0;
+        for (int i = 0; i < 100; i++) {
+            Vec3 ps = TemporalRiftSpawner.pickRiftCenterInside(sphere, random);
+            assertTrue(sphere.contains(ps.x, ps.y, ps.z), "Picked sphere rift center must stay inside sphere: " + ps);
+            maxDistFromSphereCenter = Math.max(maxDistFromSphereCenter, ps.distanceTo(sphere.getCenter()));
+
+            Vec3 pb = TemporalRiftSpawner.pickRiftCenterInside(box, random);
+            assertTrue(box.contains(pb.x, pb.y, pb.z), "Picked box rift center must stay inside box: " + pb);
+            maxDistFromBoxCenter = Math.max(maxDistFromBoxCenter, pb.distanceTo(box.getCenter()));
+        }
+        assertTrue(maxDistFromSphereCenter > 4.0, "Rift should spawn across the sphere anchor area, not only the center");
+        assertTrue(maxDistFromBoxCenter > 3.0, "Rift should spawn across the box anchor area, not only the center");
+    }
+
+    @Test
+    void chronophageFluxDrainOwnershipRules() {
+        BlockPos anchorPosA = new BlockPos(10, 64, 10);
+        BlockPos anchorPosB = new BlockPos(40, 64, 40);
+
+        ChronoField anchorA = ChronoField.createSphere("anchor_a", 1, new Vec3(10.5, 64.5, 10.5), 8.0, TimeMode.DILATION, 0.5);
+        anchorA.setAnchorPos(anchorPosA);
+
+        ChronoField anchorB = ChronoField.createSphere("anchor_b", 2, new Vec3(40.5, 64.5, 40.5), 8.0, TimeMode.DILATION, 0.5);
+        anchorB.setAnchorPos(anchorPosB);
+
+        ChronoField riftOnA = ChronoField.createSphere("rift_a", 3, new Vec3(12.5, 64.5, 10.5), 6.0, TimeMode.ANOMALY, 1.0);
+        riftOnA.setSuppressedAnchorFieldId(anchorA.getId());
+
+        ChronoField unrelatedRift = ChronoField.createSphere("rift_other", 4, new Vec3(80.5, 64.5, 80.5), 6.0, TimeMode.ANOMALY, 1.0);
+
+        ChronoField inactiveAnchorA = ChronoField.createSphere("anchor_a_off", 5, new Vec3(10.5, 64.5, 10.5), 8.0, TimeMode.DILATION, 0.5);
+        inactiveAnchorA.setAnchorPos(anchorPosA);
+        inactiveAnchorA.setActive(false);
+
+        // Summoned Chronophage (anchor == null) never drains Flux
+        assertFalse(ChronophageEntity.shouldDrainFluxFromAnchor(null, null, anchorA));
+        assertFalse(ChronophageEntity.shouldDrainFluxFromAnchor(null, null, riftOnA));
+
+        // Rift-spawned Chronophage drains ONLY its origin Anchor A (both during active Rift and after Rift closes)
+        assertTrue(ChronophageEntity.shouldDrainFluxFromAnchor(anchorPosA, anchorA.getId(), riftOnA));
+        assertTrue(ChronophageEntity.shouldDrainFluxFromAnchor(anchorPosA, anchorA.getId(), anchorA));
+
+        // Must NOT drain foreign Anchor B or unrelated Rift
+        assertFalse(ChronophageEntity.shouldDrainFluxFromAnchor(anchorPosA, anchorA.getId(), anchorB));
+        assertFalse(ChronophageEntity.shouldDrainFluxFromAnchor(anchorPosA, anchorA.getId(), unrelatedRift));
+
+        // Outside any field or in non-operational field -> must NOT drain
+        assertFalse(ChronophageEntity.shouldDrainFluxFromAnchor(anchorPosA, anchorA.getId(), null));
+        assertFalse(ChronophageEntity.shouldDrainFluxFromAnchor(anchorPosA, anchorA.getId(), inactiveAnchorA));
     }
 }

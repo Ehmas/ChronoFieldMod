@@ -22,8 +22,8 @@
 6. [Anchor Hedef Filtresi](#anchor-hedef-filtresi)
 7. [Senkronize Anchor Zinciri (Chrono-Link)](#senkronize-anchor-zinciri-chrono-link)
 8. [Zaman Küresi (Chrono Orb) ve Hayatta Kalma Enerjisi](#zaman-küresi-chrono-orb-ve-hayatta-kalma-enerjisi)
-9. [Zaman Aletleri: Kum Saati, Yaşlandırma Asası, Kronoklu Ok, Zaman Merceği](#zaman-aletleri)
-10. [Zaman Blokları: Onarım Mührü, Kronokayıtçı, Zamansal Sensör](#zaman-blokları)
+9. [Zaman Aletleri: Kum Saati, Yaşlandırma Asası, Kronoklu Ok](#zaman-aletleri)
+10. [Zaman Blokları: Kronokayıtçı, Zamansal Sensör](#zaman-blokları)
 11. [Zaman Büyüleri ve Mermi Aletleri](#zaman-büyüleri-ve-mermi-aletleri)
 12. [Survival: Kronofaj, Başarımlar ve Rehber](#survival-kronofaj-başarımlar-ve-rehber)
 13. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
@@ -287,19 +287,9 @@ Yayla, arbaletle veya fırlatıcıyla atılır. Vurduğu canlıyı 3 saniye dond
 
 Tarif: ortada Ametist Parçası, dört yanında Ok → 4 Kronoklu Ok.
 
-### Zaman Merceği (`Chrono Lens`)
-**Sağ Tık (blok):** o konumda son olanları gösterir: kim ne zaman hangi bloğu kırdı, koydu ya da hangi patlama götürdü; ayrıca oradaki zaman alanının durumu. **Eğil + Sağ Tık:** tıkladığın yüzün önündeki boş konumu inceler (kırılmış bir bloğun yeri gibi). Konum başına son 4 olay, boyut başına 16.384 konum hatırlanır; sunucu kapanınca geçmiş silinir.
-
-Tarif: üstte ve iki yanda Altın Külçesi, ortada Cam Panel, altta Çubuk.
-
 ---
 
 ## Zaman Blokları
-
-### Onarım Mührü (`Restoration Seal`)
-8 blok yarıçapındaki patlama hasarını 3 saniye sonra geri yapar: bloklar en alttan başlayarak saniyede 80 blok hızla yerine gelir. Patlama bu bloklardan eşya düşürmez, yani çoğaltma yoktur. Sandık, fırın gibi içi dolu bloklar patlamaya hiç girmez. Birisi bir bloğun yerinde duruyorsa o blok bekler (1 dakikadan uzun sürerse eşya olarak düşer). Bu arada çukura başka bir blok koyulursa mühür o bloğu eşya olarak geri verir; aynı blok başka yoldan geri geldiyse (örneğin bir Rewind ile) bir şey vermez. Mühür kırılırsa bekleyen bloklar hemen yerine konur.
-
-Tarif: köşelerde Obsidyen, kenarlarda Yankı Parçası, ortada Zaman Çapası.
 
 ### Kronokayıtçı (`Chrono Recorder`)
 Arkasından gelen redstone sinyalini kaydeder (en çok 60 sn) ve önüne döngü halinde çalar. Yerleştirirken baktığın yön çıkış yönüdür.
@@ -349,7 +339,7 @@ Sana ve canlılara karşı katı bir blok, mermilere karşı açıktır. İçine
 | Copper Ingot | Amethyst Shard | Copper Ingot |
 
 ### Geri Sarma Oku (`Rewind Arrow`)
-Vurduğu canlıyı (oyuncular ve boss'lar hariç) 5 saniye sonra vurulduğu ana döndürür: aynı yere, aynı bakışa ve o anki canına. Sürekli kayıt tutmaz; yalnızca isabet anının fotoğrafını alır.
+Vurduğu canlıyı veya oyuncuyu (boss'lar, izleyiciler ve Zamansal Koruma/Bağışıklık sahipleri hariç) **5 saniye boyunca kaydeder**, ardından **adım adım geriye oynatarak** vurulduğu konuma, bakışa, cana, yanma ve hava durumuna döndürür.
 
 Tarif: ortada Saat, dört yanında Ok → 4 Geri Sarma Oku.
 
@@ -418,7 +408,6 @@ Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 | `caliperEntityStasisTicks` | `100` (5 sn) | Faz Kumpası tekil varlık dondurma süresi |
 | `hourglassCooldownTicks` / `hourglassDurationTicks` | `900` / `120` | Kum Saati bekleme süresi ve balon süresi |
 | `hourglassRadius` / `hourglassTimeScale` | `6.0` / `0.25` | Kum Saati balonunun yarıçapı ve hızı |
-| `restorationSealRadius` / `restorationSealDelayTicks` | `8` / `60` | Onarım Mührü yarıçapı ve onarıma başlama gecikmesi |
 | `chronoArrowStasisTicks` | `60` | Kronoklu Ok'un vurduğu canlıyı dondurma süresi |
 
 ---

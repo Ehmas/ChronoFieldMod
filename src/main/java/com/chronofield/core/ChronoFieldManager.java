@@ -1026,8 +1026,9 @@ public final class ChronoFieldManager {
             field.advanceTickAccumulator();
 
             if (field.getMode() == TimeMode.ANOMALY && field.isOperational()) {
-                double pulsed = AnomalyChaos.computePulsedRadius(field.getAnomalyBaseRadius(), field.getAnomalyTick());
-                if (Math.abs(pulsed - field.getRadius()) > 0.08) {
+                double pulsed = AnomalyChaos.computePulsedRadius(
+                        field.getAnomalySeed(), field.getAnomalyBaseRadius(), field.getAnomalyTick());
+                if (Math.abs(pulsed - field.getRadius()) > 0.02) {
                     field.setSphereBounds(field.getCenter(), pulsed);
                     spatialIndex.indexField(field);
                 }
@@ -1206,6 +1207,7 @@ public final class ChronoFieldManager {
         h1 = mix64(h1, Double.doubleToLongBits(c.y));          h2 = mix64b(h2, Double.doubleToLongBits(c.y));
         h1 = mix64(h1, Double.doubleToLongBits(c.z));          h2 = mix64b(h2, Double.doubleToLongBits(c.z));
         h1 = mix64(h1, Double.doubleToLongBits(field.getRadius())); h2 = mix64b(h2, Double.doubleToLongBits(field.getRadius()));
+        h1 = mix64(h1, Double.doubleToLongBits(field.getAnomalyBaseRadius())); h2 = mix64b(h2, Double.doubleToLongBits(field.getAnomalyBaseRadius()));
         h1 = mix64(h1, Double.doubleToLongBits(b.minX));       h2 = mix64b(h2, Double.doubleToLongBits(b.minX));
         h1 = mix64(h1, Double.doubleToLongBits(b.minY));       h2 = mix64b(h2, Double.doubleToLongBits(b.minY));
         h1 = mix64(h1, Double.doubleToLongBits(b.minZ));       h2 = mix64b(h2, Double.doubleToLongBits(b.minZ));

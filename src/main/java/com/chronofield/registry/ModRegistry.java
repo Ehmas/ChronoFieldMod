@@ -9,13 +9,10 @@ import com.chronofield.block.ChronoRecorderBlockEntity;
 import com.chronofield.block.FluxRelayBlock;
 import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.ProjectileRedirectorBlock;
-import com.chronofield.block.RestorationSealBlock;
-import com.chronofield.block.RestorationSealBlockEntity;
 import com.chronofield.block.TemporalSensorBlock;
 import com.chronofield.block.TemporalSensorBlockEntity;
 import com.chronofield.item.AgingWandItem;
 import com.chronofield.item.ChronoArrowItem;
-import com.chronofield.item.ChronoLensItem;
 import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
@@ -28,6 +25,8 @@ import com.chronofield.item.ParadoxMirrorItem;
 import com.chronofield.item.PocketWatchItem;
 import com.chronofield.item.RewindArrowItem;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.worldgen.WatchtowerStructure;
+import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
@@ -72,8 +71,6 @@ public final class ModRegistry {
     public static final ResourceKey<Block> FLUX_RELAY_BLOCK_KEY = blockKey("flux_relay");
     public static final ResourceKey<Item> FLUX_RELAY_ITEM_KEY = itemKey("flux_relay");
 
-    public static final ResourceKey<Block> RESTORATION_SEAL_BLOCK_KEY = blockKey("restoration_seal");
-    public static final ResourceKey<Item> RESTORATION_SEAL_ITEM_KEY = itemKey("restoration_seal");
     public static final ResourceKey<Block> CHRONO_RECORDER_BLOCK_KEY = blockKey("chrono_recorder");
     public static final ResourceKey<Item> CHRONO_RECORDER_ITEM_KEY = itemKey("chrono_recorder");
     public static final ResourceKey<Block> TEMPORAL_SENSOR_BLOCK_KEY = blockKey("temporal_sensor");
@@ -82,7 +79,6 @@ public final class ModRegistry {
     public static final ResourceKey<Item> PROJECTILE_REDIRECTOR_ITEM_KEY = itemKey("projectile_redirector");
     public static final ResourceKey<Item> HOURGLASS_ITEM_KEY = itemKey("hourglass");
     public static final ResourceKey<Item> AGING_WAND_ITEM_KEY = itemKey("aging_wand");
-    public static final ResourceKey<Item> CHRONO_LENS_ITEM_KEY = itemKey("chrono_lens");
     public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
     public static final ResourceKey<Item> REWIND_ARROW_ITEM_KEY = itemKey("rewind_arrow");
 
@@ -104,8 +100,6 @@ public final class ModRegistry {
     public static Block FLUX_RELAY_BLOCK;
     public static Item FLUX_RELAY_ITEM;
 
-    public static Block RESTORATION_SEAL_BLOCK;
-    public static Item RESTORATION_SEAL_ITEM;
     public static Block CHRONO_RECORDER_BLOCK;
     public static Item CHRONO_RECORDER_ITEM;
     public static Block TEMPORAL_SENSOR_BLOCK;
@@ -114,11 +108,9 @@ public final class ModRegistry {
     public static Item PROJECTILE_REDIRECTOR_ITEM;
     public static Item HOURGLASS_ITEM;
     public static Item AGING_WAND_ITEM;
-    public static Item CHRONO_LENS_ITEM;
     public static Item CHRONO_ARROW_ITEM;
     public static Item REWIND_ARROW_ITEM;
 
-    public static BlockEntityType<RestorationSealBlockEntity> RESTORATION_SEAL_BE;
     public static BlockEntityType<ChronoRecorderBlockEntity> CHRONO_RECORDER_BE;
     public static BlockEntityType<TemporalSensorBlockEntity> TEMPORAL_SENSOR_BE;
 
@@ -139,6 +131,7 @@ public final class ModRegistry {
     public static EntityType<EchoPhantomEntity> ECHO_PHANTOM_ENTITY;
     public static EntityType<ChronoOrbEntity> CHRONO_ORB_ENTITY;
     public static EntityType<ChronophageEntity> CHRONOPHAGE_ENTITY;
+    public static StructureType<WatchtowerStructure> WATCHTOWER_STRUCTURE_TYPE;
 
     public static CreativeModeTab CHRONOFIELD_TAB;
 
@@ -199,15 +192,6 @@ public final class ModRegistry {
                         .lightLevel(state -> state.getValue(FluxRelayBlock.ACTIVE) ? 9 : 2))
         );
 
-        RESTORATION_SEAL_BLOCK = Registry.register(BuiltInRegistries.BLOCK, RESTORATION_SEAL_BLOCK_KEY,
-                new RestorationSealBlock(BlockBehaviour.Properties.of()
-                        .setId(RESTORATION_SEAL_BLOCK_KEY)
-                        .mapColor(MapColor.COLOR_LIGHT_BLUE)
-                        .strength(5.0f, 3600000.0f)
-                        .pushReaction(PushReaction.IMMOVEABLE)
-                        .requiresCorrectToolForDrops()
-                        .sound(BlockSoundSets.AMETHYST_BLOCK)
-                        .lightLevel(state -> 6)));
         CHRONO_RECORDER_BLOCK = Registry.register(BuiltInRegistries.BLOCK, CHRONO_RECORDER_BLOCK_KEY,
                 new ChronoRecorderBlock(BlockBehaviour.Properties.of()
                         .setId(CHRONO_RECORDER_BLOCK_KEY)
@@ -233,8 +217,6 @@ public final class ModRegistry {
                         .sound(BlockSoundSets.COPPER)));
 
         // 2. Items
-        RESTORATION_SEAL_ITEM = Registry.register(BuiltInRegistries.ITEM, RESTORATION_SEAL_ITEM_KEY,
-                new BlockItem(RESTORATION_SEAL_BLOCK, new Item.Properties().setId(RESTORATION_SEAL_ITEM_KEY).useBlockDescriptionPrefix()));
         CHRONO_RECORDER_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_RECORDER_ITEM_KEY,
                 new BlockItem(CHRONO_RECORDER_BLOCK, new Item.Properties().setId(CHRONO_RECORDER_ITEM_KEY).useBlockDescriptionPrefix()));
         TEMPORAL_SENSOR_ITEM = Registry.register(BuiltInRegistries.ITEM, TEMPORAL_SENSOR_ITEM_KEY,
@@ -248,8 +230,6 @@ public final class ModRegistry {
                         .durability(128)
                         .repairable(net.minecraft.world.item.Items.AMETHYST_SHARD)
                         .enchantable(12)));
-        CHRONO_LENS_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_LENS_ITEM_KEY,
-                new ChronoLensItem(new Item.Properties().setId(CHRONO_LENS_ITEM_KEY).stacksTo(1)));
         CHRONO_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_ARROW_ITEM_KEY,
                 new ChronoArrowItem(new Item.Properties().setId(CHRONO_ARROW_ITEM_KEY)
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
@@ -371,8 +351,6 @@ public final class ModRegistry {
                 new Potion("temporal_immunity", new MobEffectInstance(TEMPORAL_IMMUNITY_EFFECT, 7200))
         );
 
-        RESTORATION_SEAL_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("restoration_seal"),
-                FabricBlockEntityTypeBuilder.create(RestorationSealBlockEntity::new, RESTORATION_SEAL_BLOCK).build());
         CHRONO_RECORDER_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("chrono_recorder"),
                 FabricBlockEntityTypeBuilder.create(ChronoRecorderBlockEntity::new, CHRONO_RECORDER_BLOCK).build());
         TEMPORAL_SENSOR_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("temporal_sensor"),
@@ -413,6 +391,12 @@ public final class ModRegistry {
         );
         FabricDefaultAttributeRegistry.register(CHRONOPHAGE_ENTITY, ChronophageEntity.createAttributes());
 
+        WATCHTOWER_STRUCTURE_TYPE = Registry.register(
+                BuiltInRegistries.STRUCTURE_TYPE,
+                id("watchtower"),
+                () -> WatchtowerStructure.CODEC
+        );
+
         // 5. Creative Tab
         CHRONOFIELD_TAB = Registry.register(
                 BuiltInRegistries.CREATIVE_MODE_TAB,
@@ -431,10 +415,8 @@ public final class ModRegistry {
                             output.accept(PARADOX_MIRROR_ITEM);
                             output.accept(HOURGLASS_ITEM);
                             output.accept(AGING_WAND_ITEM);
-                            output.accept(CHRONO_LENS_ITEM);
                             output.accept(CHRONO_ARROW_ITEM);
                             output.accept(REWIND_ARROW_ITEM);
-                            output.accept(RESTORATION_SEAL_ITEM);
                             output.accept(CHRONO_RECORDER_ITEM);
                             output.accept(TEMPORAL_SENSOR_ITEM);
                             output.accept(PROJECTILE_REDIRECTOR_ITEM);

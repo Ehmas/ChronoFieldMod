@@ -257,7 +257,7 @@ public final class ChronoFieldCommand {
         ChronoField rift = TemporalRiftSpawner.openRift(
                 level, pos, radius, ChronoFieldConfig.get().riftDurationTicks);
         ctx.getSource().sendSuccess(() -> Component.literal("Opened Temporal Rift '" + rift.getId()
-                + "' (base R=" + radius + ", pulsing ±3.0 blocks)."), true);
+                + "' (base R=" + radius + ", pulsing ±1.5 blocks)."), true);
         return 1;
     }
 

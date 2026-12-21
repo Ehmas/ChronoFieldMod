@@ -303,6 +303,7 @@ public final class PocketWatchRewinder {
         player.stopRiding();
         if (player.isSleeping()) player.stopSleeping();
         player.stopFallFlying();
+        com.chronofield.feature.RewindMarks.forget(player);
         sound(player.level(), player.position());
         return Result.STARTED;
     }

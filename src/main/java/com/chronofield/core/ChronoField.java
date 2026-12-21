@@ -49,6 +49,7 @@ public final class ChronoField {
     private double effectiveTimeScale;  // After redstone link, flux availability, and TPS budget throttling
     private boolean active = true;
     private boolean creativeMode = false; // Creative / command fields bypass survival flux & volume limits
+    private boolean structurePowered = false; // Worldgen structure-spawned Stasis: no flux/stress, cleared on player edit
     private int priority = 0;
     private FieldVisibility visibility = FieldVisibility.FULL;
 
@@ -344,6 +345,14 @@ public final class ChronoField {
 
     public void setCreativeMode(boolean creativeMode) {
         this.creativeMode = creativeMode;
+    }
+
+    public boolean isStructurePowered() {
+        return structurePowered;
+    }
+
+    public void setStructurePowered(boolean structurePowered) {
+        this.structurePowered = structurePowered;
     }
 
     public int getPriority() {
@@ -674,7 +683,7 @@ public final class ChronoField {
     }
 
     private void updateTemporalStress(double effectiveScale) {
-        if (creativeMode || isTemporary()) {
+        if (creativeMode || structurePowered || isTemporary()) {
             this.temporalStress = Math.max(0.0, this.temporalStress - 0.02);
             return;
         }
@@ -699,7 +708,7 @@ public final class ChronoField {
     public void startRewind(int durationTicks, double speed) {
         cancelPendingAutoRewind();
         rewindsSinceChronophage = Math.min(rewindsSinceChronophage + 1, 5);
-        if (!creativeMode && !isTemporary()) {
+        if (!creativeMode && !structurePowered && !isTemporary()) {
             addTemporalStress(24.0);
         }
         if (this.mode != TimeMode.REWIND) {
@@ -845,7 +854,7 @@ public final class ChronoField {
     }
 
     public double computeFluxCostPerTick() {
-        if (creativeMode || !active || pausedUnloadedChunk || suppressedByRiftId != null) return 0.0;
+        if (creativeMode || structurePowered || !active || pausedUnloadedChunk || suppressedByRiftId != null) return 0.0;
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         double volumeFactor = Math.max(0.5, Math.cbrt(getApproximateVolume()) / 8.0);
         return switch (mode) {
@@ -889,6 +898,7 @@ public final class ChronoField {
         tag.putDouble("TimeScale", persistScale);
         tag.putBoolean("Active", active);
         tag.putBoolean("Creative", creativeMode);
+        if (structurePowered) tag.putBoolean("StructurePowered", true);
         tag.putInt("Priority", priority);
         tag.putString("Visibility", visibility.getSerializedName());
         tag.putString("ExemptionMode", exemptionMode.getSerializedName());
@@ -951,6 +961,7 @@ public final class ChronoField {
         ChronoField field = new ChronoField(id, order, shape, center, radius, box, mode, scale);
         field.setActive(tag.getBooleanOr("Active", true));
         field.setCreativeMode(tag.getBooleanOr("Creative", false));
+        field.setStructurePowered(tag.getBooleanOr("StructurePowered", false));
         field.setPriority(tag.getIntOr("Priority", 0));
         field.setVisibility(FieldVisibility.byName(tag.getStringOr("Visibility", "full")));
         field.setExemptionMode(ExemptionMode.byName(tag.getStringOr("ExemptionMode", "listed_only")));

@@ -30,7 +30,6 @@ public final class ChronophageSpawner {
     static final double CHANCE_PER_REWIND = 0.06;
     private static final int MAX_NEAR_FIELD = 1;
     private static final double PLAYER_RANGE = 16.0;
-    private static final double MIN_FALLBACK_RADIUS = 5.5;
 
     private ChronophageSpawner() {}
 
@@ -75,7 +74,7 @@ public final class ChronophageSpawner {
     @Nullable
     public static ChronophageEntity trySpawnFor(ServerLevel level, ChronoField field) {
         BlockPos anchor = field.getAnchorPos();
-        if (anchor == null || field.isTemporary() || field.isCreativeMode() || !field.isOperational()) return null;
+        if (anchor == null || field.isTemporary() || field.isCreativeMode() || field.isStructurePowered() || !field.isOperational()) return null;
         if (!isTimeDistorted(field)) return null;
         Vec3 center = field.getCenter();
         ServerPlayer near = survivalPlayerNear(level, center, field.getRadius() + PLAYER_RANGE);
@@ -83,11 +82,8 @@ public final class ChronophageSpawner {
         if (level.getEntitiesOfClass(ChronophageEntity.class, field.getBoundingBox().inflate(PLAYER_RANGE)).size() >= MAX_NEAR_FIELD) {
             return null;
         }
-        // Pass 1: inside field radius. Pass 2: fallback radius for small anchors so a 2.9-block tall entity fits cleanly.
-        BlockPos at = findTallSpot(level, anchor, Math.min(field.getRadius(), 10.0), near, 24);
-        if (at == null && field.getRadius() < MIN_FALLBACK_RADIUS) {
-            at = findTallSpot(level, anchor, MIN_FALLBACK_RADIUS, near, 20);
-        }
+        // Spawn strictly inside the Anchor field so the Chronophage arrives active rather than immediately frozen.
+        BlockPos at = findTallSpotInside(level, field, near);
         if (at == null) return null;
 
         ChronophageEntity mob = ModRegistry.CHRONOPHAGE_ENTITY.create(level, EntitySpawnReason.EVENT);
@@ -108,6 +104,58 @@ public final class ChronophageSpawner {
     private static ServerPlayer survivalPlayerNear(ServerLevel level, Vec3 center, double range) {
         for (ServerPlayer player : level.players()) {
             if (!player.isCreative() && !player.isSpectator() && player.distanceToSqr(center) <= range * range) return player;
+        }
+        return null;
+    }
+
+    /** Open floor with 3-block vertical headroom strictly inside {@code field}. */
+    @Nullable
+    public static BlockPos findTallSpotInside(ServerLevel level, ChronoField field, @Nullable ServerPlayer avoidPlayer) {
+        Vec3 center = field.getCenter();
+        BlockPos centerPos = BlockPos.containing(center);
+        double maxR = Math.min(field.getRadius(), 10.0);
+        RandomSource random = level.getRandom();
+        var box = field.getBoundingBox();
+        int minY = Math.max(level.getMinY() + 1, (int) Math.floor(Math.max(box.minY, center.y - 3.0)));
+        int maxY = Math.min(level.getMaxY() - 3, (int) Math.ceil(Math.min(box.maxY, center.y + 3.0)));
+
+        // Pass 1: random probes strictly inside the field bounds
+        for (int i = 0; i < 32; i++) {
+            int x = centerPos.getX() + (int) Math.round((random.nextDouble() * 2.0 - 1.0) * maxR);
+            int z = centerPos.getZ() + (int) Math.round((random.nextDouble() * 2.0 - 1.0) * maxR);
+            for (int y = maxY; y >= minY; y--) {
+                BlockPos pos = new BlockPos(x, y, z);
+                if (!level.isLoaded(pos)) break;
+                if (!field.contains(pos.getX() + 0.5, pos.getY() + 1.45, pos.getZ() + 0.5)) continue;
+                if (hasTallClearance(level, pos)) {
+                    if (avoidPlayer == null || avoidPlayer.distanceToSqr(Vec3.atBottomCenterOf(pos)) >= 16.0) {
+                        return pos;
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Pass 2: deterministic scan for small fields (radius <= 5.5) so tight anchors still find valid spots
+        if (field.getRadius() <= 5.5) {
+            int scanR = (int) Math.ceil(field.getRadius());
+            for (int dx = -scanR; dx <= scanR; dx++) {
+                for (int dz = -scanR; dz <= scanR; dz++) {
+                    int x = centerPos.getX() + dx;
+                    int z = centerPos.getZ() + dz;
+                    for (int y = maxY; y >= minY; y--) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (!level.isLoaded(pos)) break;
+                        if (!field.contains(pos.getX() + 0.5, pos.getY() + 1.45, pos.getZ() + 0.5)) continue;
+                        if (hasTallClearance(level, pos)) {
+                            if (avoidPlayer == null || avoidPlayer.distanceToSqr(Vec3.atBottomCenterOf(pos)) >= 16.0) {
+                                return pos;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
         }
         return null;
     }

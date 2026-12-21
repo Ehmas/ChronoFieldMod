@@ -69,7 +69,8 @@ public final class ChronoFieldWorldRenderer {
             for (int i = 0; i < fields.length; i++) {
                 ClientFieldCache.ClientField field = fields[i];
                 if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                if (frustum != null && !frustum.isVisible(field.box)) continue;
+                AABB cullBox = field.mode == TimeMode.ANOMALY ? field.box.inflate(0.5) : field.box;
+                if (frustum != null && !frustum.isVisible(cullBox)) continue;
                 anyEdge = true;
                 if (field.visibility == FieldVisibility.FULL) anyShell = true;
                 if (anyShell) break;
@@ -85,10 +86,12 @@ public final class ChronoFieldWorldRenderer {
                         for (int i = 0; i < fields.length; i++) {
                             ClientFieldCache.ClientField field = fields[i];
                             if (!field.active || field.visibility != FieldVisibility.FULL) continue;
-                            if (frustum != null && !frustum.isVisible(field.box)) continue;
+                            AABB cullBox = field.mode == TimeMode.ANOMALY ? field.box.inflate(0.5) : field.box;
+                            if (frustum != null && !frustum.isVisible(cullBox)) continue;
                             int rgba = getFieldShellColor(field, timeSeconds);
                             if (field.shape == FieldShape.SPHERE) {
-                                renderSphereShell(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
+                                double renderRadius = field.computeRenderRadius(renderState.worldPartialTicks);
+                                renderSphereShell(pose, consumer, field.center, renderRadius, rgba, timeSeconds, field);
                             } else {
                                 renderBoxShell(pose, consumer, field.box, rgba);
                             }
@@ -102,10 +105,12 @@ public final class ChronoFieldWorldRenderer {
                         for (int i = 0; i < fields.length; i++) {
                             ClientFieldCache.ClientField field = fields[i];
                             if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                            if (frustum != null && !frustum.isVisible(field.box)) continue;
+                            AABB cullBox = field.mode == TimeMode.ANOMALY ? field.box.inflate(0.5) : field.box;
+                            if (frustum != null && !frustum.isVisible(cullBox)) continue;
                             int rgba = getFieldEdgeColor(field, timeSeconds);
                             if (field.shape == FieldShape.SPHERE) {
-                                renderSphereRings(pose, consumer, field.center, field.radius, rgba, timeSeconds, field);
+                                double renderRadius = field.computeRenderRadius(renderState.worldPartialTicks);
+                                renderSphereRings(pose, consumer, field.center, renderRadius, rgba, timeSeconds, field);
                             } else {
                                 renderBoxWireframe(pose, consumer, field.box, rgba, timeSeconds, field);
                             }

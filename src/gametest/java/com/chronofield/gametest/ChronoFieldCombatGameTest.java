@@ -111,8 +111,10 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
 
             scenario("redirector turns an arrow to its facing", this::redirector);
             scenario("redirector is solid to players and open to arrows", this::redirectorCollision);
+            scenario("redirector chains, vertical exits, blocked front, and ping-pong cap", this::redirectorStress);
 
-            scenario("rewind arrow puts a cow back where and how it was", this::rewindArrow);
+            scenario("rewind arrow rewinds a cow step by step back to the hit", this::rewindArrow);
+            scenario("rewind arrow rewinds a survival player step by step back to the hit", this::rewindArrowPlayer);
 
             scenario("a chronophage comes to survival players only", this::chronophageSurvivalOnly);
             scenario("a chronophage eats the anchor's flux", this::chronophageEatsFlux);
@@ -553,15 +555,18 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             player.teleportTo(c.getX() + 6.5, c.getY(), c.getZ() - 8.5);
             level.setBlock(at, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
                     .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.EAST), 3);
-            Arrow a = arrow(level, new Vec3(at.getX() + 0.5, at.getY() + 0.5, at.getZ() - 4.5), new Vec3(0, 0, 1.2));
-            a.setNoGravity(true);
+            Arrow a = arrow(level, new Vec3(at.getX() + 0.5, at.getY() + 0.5, at.getZ() - 4.5), new Vec3(0, 0, 2.4));
             arrow.set(a);
         });
-        context.waitTicks(4 + com.chronofield.block.ProjectileRedirectorBlock.HOLD_TICKS + 3);
+        context.waitTicks(3 + com.chronofield.block.ProjectileRedirectorBlock.HOLD_TICKS + 4);
         server((level, player) -> {
-            Vec3 v = arrow.get().getDeltaMovement();
-            check(v.x > 0.8 && Math.abs(v.z) < 0.05, "the arrow was not turned east: " + v);
-            check(arrow.get().getX() > at.getX() + 0.6, "the arrow did not leave through the front");
+            Arrow a = arrow.get();
+            Vec3 v = a.getDeltaMovement();
+            check(!((com.chronofield.mixin.AbstractArrowAccessor) a).chronofield$isInGround(),
+                    "the redirected arrow got stuck in the redirector!");
+            check(v.x > 1.2 && Math.abs(v.z) < 0.05, "the arrow was not turned east: " + v);
+            check(a.getX() > at.getX() + 1.0, "the arrow did not leave through the front: " + a.position());
+            a.discard();
         });
     }
 
@@ -579,12 +584,73 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
         });
     }
 
+    private void redirectorStress() {
+        BlockPos c = arena();
+        BlockPos r1 = c.offset(0, 2, 0);
+        BlockPos r2 = c.offset(3, 2, 0);
+        BlockPos r3 = c.offset(3, 5, 0);
+        BlockPos rDown = c.offset(-4, 4, 0);
+        BlockPos rBlocked = c.offset(-8, 2, 0);
+        BlockPos pA = c.offset(8, 2, 0);
+        BlockPos pB = c.offset(11, 2, 0);
+        AtomicReference<Arrow> chainArrow = new AtomicReference<>();
+        AtomicReference<Arrow> downArrow = new AtomicReference<>();
+        AtomicReference<Arrow> blockedArrow = new AtomicReference<>();
+        AtomicReference<Arrow> pingPong = new AtomicReference<>();
+        server((level, player) -> {
+            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 10.5);
+            // 1. Chain: r1 (EAST) -> r2 (UP) -> r3 (SOUTH) with real gravity enabled
+            level.setBlock(r1, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.EAST), 3);
+            level.setBlock(r2, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.UP), 3);
+            level.setBlock(r3, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.SOUTH), 3);
+            chainArrow.set(arrow(level, new Vec3(r1.getX() + 0.5, r1.getY() + 0.5, r1.getZ() - 1.5), new Vec3(0, 0, 1.8)));
+
+            // 2. Vertical DOWN exit
+            level.setBlock(rDown, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.DOWN), 3);
+            downArrow.set(arrow(level, new Vec3(rDown.getX() + 0.5, rDown.getY() + 0.5, rDown.getZ() - 1.2), new Vec3(0, 0, 1.5)));
+
+            // 3. Blocked front wall: arrow must NOT clip through the stone wall at rBlocked.east()
+            level.setBlock(rBlocked, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.EAST), 3);
+            level.setBlock(rBlocked.east(), Blocks.STONE.defaultBlockState(), 3);
+            blockedArrow.set(arrow(level, new Vec3(rBlocked.getX() + 0.5, rBlocked.getY() + 0.5, rBlocked.getZ() - 1.2), new Vec3(0, 0, 1.5)));
+
+            // 4. Facing redirectors ping-pong: must cap cleanly without hanging or crashing
+            level.setBlock(pA, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.EAST), 3);
+            level.setBlock(pB, ModRegistry.PROJECTILE_REDIRECTOR_BLOCK.defaultBlockState()
+                    .setValue(com.chronofield.block.ProjectileRedirectorBlock.FACING, Direction.WEST), 3);
+            pingPong.set(arrow(level, new Vec3(pA.getX() + 0.5, pA.getY() + 0.5, pA.getZ() - 1.2), new Vec3(0, 0, 1.8)));
+        });
+        context.waitTicks(45);
+        server((level, player) -> {
+            Arrow ca = chainArrow.get();
+            check(ca.getZ() > r3.getZ() + 0.9, "chained arrow did not exit r3 south: " + ca.position());
+            Arrow da = downArrow.get();
+            check(da.getY() < rDown.getY() - 0.5, "downward arrow did not exit below rDown: " + da.position());
+            Arrow ba = blockedArrow.get();
+            check(ba.getX() < rBlocked.getX() + 1.05, "blocked-front arrow clipped through wall: " + ba.position());
+            check(pingPong.get() != null, "ping-pong test errored");
+            ca.discard();
+            da.discard();
+            ba.discard();
+            pingPong.get().discard();
+            com.chronofield.block.ProjectileRedirectorBlock.clearTracking();
+        });
+    }
+
     // ---- Rewind Arrow ----
 
     private void rewindArrow() {
         BlockPos c = arena();
         AtomicReference<Cow> cow = new AtomicReference<>();
         Vec3 home = Vec3.atBottomCenterOf(c.offset(0, 0, 4));
+        Vec3 mid = home.add(4.0, 0.0, 0.0);
+        Vec3 far = home.add(8.0, 0.0, 3.0);
         server((level, player) -> {
             cow.set(cow(level, home));
             Arrow a = new Arrow(level, home.x, home.y + 0.8, home.z - 3.0, new ItemStack(ModRegistry.REWIND_ARROW_ITEM), null);
@@ -597,15 +663,74 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             Cow victim = cow.get();
             check(victim.getHealth() < victim.getMaxHealth(), "precondition: the arrow missed");
             check(RewindMarks.isMarked(victim.getUUID()), "the cow was not marked");
-            victim.teleportTo(home.x + 6.0, home.y, home.z + 3.0);
+            victim.teleportTo(mid.x, mid.y, mid.z);
+        });
+        context.waitTicks(45);
+        server((level, player) -> {
+            Cow victim = cow.get();
+            victim.teleportTo(far.x, far.y, far.z);
             victim.setHealth(2.0f);
         });
-        context.waitTicks(RewindMarks.REWIND_TICKS);
+        // Wait until playback is squarely inside the mid segment (step-by-step, NOT instant teleport)
+        context.waitTicks(RewindMarks.RECORD_TICKS - 20);
+        server((level, player) -> {
+            Cow victim = cow.get();
+            check(RewindMarks.isRewinding(victim.getUUID()), "cow should be rewinding step by step");
+            double distFromHome = victim.position().distanceTo(home);
+            double distFromFar = victim.position().distanceTo(far);
+            check(distFromHome > 0.5 && distFromFar > 0.5,
+                    "cow teleported instantly instead of rewinding step by step: pos=" + victim.position());
+        });
+        context.waitTicks(RewindMarks.RECORD_TICKS / RewindMarks.PLAYBACK_SPEED + 15);
         server((level, player) -> {
             Cow victim = cow.get();
             check(victim.position().distanceTo(home) < 0.6, "the cow is not back home: " + victim.position());
             check(victim.getHealth() == victim.getMaxHealth(), "the cow's health is " + victim.getHealth());
+            check(!victim.isNoGravity(), "cow kept NoGravity after rewind");
+            // cow(level, home) spawns with NoAi=true, so rewind must faithfully preserve it
+            check(victim.isNoAi(), "cow did not preserve original NoAi=true after rewind");
             check(!RewindMarks.isMarked(victim.getUUID()), "the mark stayed");
+        });
+    }
+
+    private void rewindArrowPlayer() {
+        BlockPos c = arena();
+        Vec3 home = Vec3.atBottomCenterOf(c.offset(0, 0, 2));
+        Vec3 mid = home.add(3.0, 0.0, 0.0);
+        Vec3 far = home.add(6.0, 0.0, 2.0);
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            player.setHealth(player.getMaxHealth());
+            player.teleportTo(home.x, home.y, home.z);
+            Arrow a = new Arrow(level, home.x, home.y + 1.0, home.z - 2.5, new ItemStack(ModRegistry.REWIND_ARROW_ITEM), null);
+            a.setDeltaMovement(0, 0, 1.8);
+            level.addFreshEntity(a);
+        });
+        context.waitTicks(6);
+        server((level, player) -> {
+            check(RewindMarks.isMarked(player.getUUID()), "survival player was not marked by Rewind Arrow");
+            player.teleportTo(mid.x, mid.y, mid.z);
+        });
+        context.waitTicks(45);
+        server((level, player) -> {
+            player.teleportTo(far.x, far.y, far.z);
+            player.setHealth(6.0f);
+        });
+        context.waitTicks(RewindMarks.RECORD_TICKS - 20);
+        server((level, player) -> {
+            check(RewindMarks.isRewinding(player.getUUID()), "player should be rewinding step by step");
+            double distFromHome = player.position().distanceTo(home);
+            double distFromFar = player.position().distanceTo(far);
+            check(distFromHome > 0.5 && distFromFar > 0.5,
+                    "player teleported instantly instead of rewinding step by step: pos=" + player.position());
+        });
+        context.waitTicks(RewindMarks.RECORD_TICKS / RewindMarks.PLAYBACK_SPEED + 15);
+        server((level, player) -> {
+            check(player.position().distanceTo(home) < 0.8, "player not rewound back to hit spot: " + player.position());
+            check(player.getHealth() > 12.0f, "player health not restored: " + player.getHealth());
+            check(!player.isNoGravity(), "player kept NoGravity after rewind");
+            check(!RewindMarks.isMarked(player.getUUID()), "player mark stayed");
+            player.setGameMode(GameType.CREATIVE);
         });
     }
 

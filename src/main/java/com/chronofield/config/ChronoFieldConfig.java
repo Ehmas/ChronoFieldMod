@@ -59,10 +59,6 @@ public class ChronoFieldConfig {
     public double hourglassRadius = 6.0;
     public double hourglassTimeScale = 0.25;
 
-    // Restoration Seal: explosions near it heal themselves
-    public int restorationSealRadius = 8;
-    public int restorationSealDelayTicks = 60;     // 3 seconds before rebuilding starts
-
     // Chrono Arrow
     public int chronoArrowStasisTicks = 60;        // 3 seconds
 
@@ -133,8 +129,6 @@ public class ChronoFieldConfig {
         hourglassDurationTicks = Math.clamp(hourglassDurationTicks, 20, 1200);
         hourglassRadius = Double.isFinite(hourglassRadius) ? Math.clamp(hourglassRadius, 2.0, 16.0) : 6.0;
         hourglassTimeScale = Double.isFinite(hourglassTimeScale) ? Math.clamp(hourglassTimeScale, 0.05, 0.9) : 0.25;
-        restorationSealRadius = Math.clamp(restorationSealRadius, 2, 32);
-        restorationSealDelayTicks = Math.clamp(restorationSealDelayTicks, 0, 6000);
         chronoArrowStasisTicks = Math.clamp(chronoArrowStasisTicks, 1, 1200);
         fluxRelayRange = Math.clamp(fluxRelayRange, 4, 64);
         riftCheckIntervalTicks = Math.clamp(riftCheckIntervalTicks, 200, 72000);
