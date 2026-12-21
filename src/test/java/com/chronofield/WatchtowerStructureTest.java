@@ -7,6 +7,8 @@ import com.chronofield.worldgen.WatchtowerStructure;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -86,6 +88,30 @@ class WatchtowerStructureTest {
 
         // Reject empty input
         assertFalse(WatchtowerStructure.isDryFlatFootprint(new int[0], new int[0], new boolean[0], 4));
+    }
+
+    @Test
+    void dryColumnHandlesNullSolidSentinelInMc264() {
+        // Dry solid column (NoiseColumn.SOLID is null in MC 26.4 -> must NOT throw NPE!)
+        NoiseColumn dry = new NoiseColumn(0, 128);
+        dry.setSolid(64);
+        assertNull(dry.getBlock(64), "Expected MC 26.4 NoiseColumn.SOLID sentinel to be null");
+        assertTrue(WatchtowerStructure.isDryColumn(dry, 0, 128));
+
+        // Submerged column with fluid above solid ground -> rejected
+        NoiseColumn water = new NoiseColumn(0, 128);
+        water.setSolid(55);
+        water.setFluid(62, Blocks.WATER.defaultBlockState());
+        assertFalse(WatchtowerStructure.isDryColumn(water, 0, 128));
+
+        // Empty void column -> rejected
+        NoiseColumn empty = new NoiseColumn(0, 128);
+        assertFalse(WatchtowerStructure.isDryColumn(empty, 0, 128));
+
+        // Solid block right at top ceiling (no air above inside world height) -> rejected
+        NoiseColumn ceiling = new NoiseColumn(0, 128);
+        ceiling.setSolid(127);
+        assertFalse(WatchtowerStructure.isDryColumn(ceiling, 0, 128));
     }
 
     @Test

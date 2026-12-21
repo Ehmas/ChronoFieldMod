@@ -132,6 +132,22 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("seal finishes its work after a restart", c -> sealAfterRestart(sealAt.get()));
             scenario("recorder plays its tape after a restart", c -> recorderAfterRestart(recorderAt.get()));
         }
+        if (testFilter.isEmpty() || testFilter.contains("watchtower") || testFilter.contains("locate")) {
+            try (TestSingleplayerContext overworld = context.worldBuilder()
+                    .adjustSettings(s -> {
+                        s.setGenerateStructures(true);
+                        for (var entry : s.getNormalPresetList()) {
+                            if (entry.preset() != null && entry.preset().is(net.minecraft.world.level.levelgen.presets.WorldPresets.NORMAL)) {
+                                s.setWorldType(entry);
+                                break;
+                            }
+                        }
+                    }).create()) {
+                this.sp = overworld;
+                context.waitTicks(20);
+                scenario("locate watchtower in normal overworld", this::locateWatchtowerInOverworld);
+            }
+        }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldFeatureGameTest FAILED:\n - " + String.join("\n - ", failures));
         }
@@ -1560,6 +1576,19 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             check(anchors == 0, "ruined watchtower must not contain a chrono anchor");
             check(chests == 2, "expected 2 ruined chests, got " + chests);
             level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(32), e -> !(e instanceof ServerPlayer)).forEach(Entity::discard);
+        });
+    }
+
+    private void locateWatchtowerInOverworld() {
+        server((level, player) -> {
+            var structureReg = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE);
+            var key = net.minecraft.resources.ResourceKey.create(
+                    net.minecraft.core.registries.Registries.STRUCTURE, ModRegistry.id("watchtower"));
+            var holder = structureReg.getOrThrow(key);
+            var found = level.getChunkSource().getGenerator().findNearestMapStructure(
+                    level, net.minecraft.core.HolderSet.direct(holder), player.blockPosition(), 100, false);
+            check(found != null, "/locate structure chronofield:watchtower returned null in normal overworld");
+            ChronoFieldMod.LOGGER.info("[FeatureTest] Located watchtower at {}", found.getFirst());
         });
     }
 }

@@ -65,6 +65,16 @@ public final class WatchtowerStructure extends Structure {
         return (maxY - minY) <= maxSlope;
     }
 
+    /**
+     * Null-safe dry-land column check for MC 26.4 ({@link NoiseColumn#SOLID} is {@code null}).
+     * Accepts only columns whose topmost occupied block is solid ground with empty air directly above.
+     */
+    public static boolean isDryColumn(NoiseColumn col, int minY, int maxY) {
+        int sy = col.topBlockY();
+        int fy = col.findTopSolidBlockY();
+        return sy == fy && sy >= minY && sy + 1 < maxY && col.isSolid(sy) && col.isEmpty(sy + 1);
+    }
+
     @Override
     protected Optional<GenerationStub> findGenerationPoint(GenerationContext ctx) {
         ChunkPos chunkPos = ctx.chunkPos();
@@ -79,26 +89,18 @@ public final class WatchtowerStructure extends Structure {
         ChunkGenerator generator = ctx.chunkGenerator();
         var heightAccessor = ctx.heightAccessor();
         var randomState = ctx.randomState();
+        int minY = heightAccessor.getMinY();
+        int maxY = heightAccessor.getMaxY();
         int i = 0;
         for (int dx : offsets) {
             for (int dz : offsets) {
-                int px = sx0 + dx;
-                int pz = sz0 + dz;
-                int sy = generator.getFirstOccupiedHeight(px, pz, Heightmap.Types.WORLD_SURFACE_WG, heightAccessor, randomState);
-                int fy = generator.getFirstOccupiedHeight(px, pz, Heightmap.Types.OCEAN_FLOOR_WG, heightAccessor, randomState);
-                if (sy != fy || sy < heightAccessor.getMinY() || sy + 1 >= heightAccessor.getMaxY()) {
+                NoiseColumn col = generator.getBaseColumn(sx0 + dx, sz0 + dz, heightAccessor, randomState);
+                if (!isDryColumn(col, minY, maxY)) {
                     return Optional.empty();
                 }
-                NoiseColumn col = generator.getBaseColumn(px, pz, heightAccessor, randomState);
-                var ground = col.getBlock(sy);
-                boolean wet = ground.isAir()
-                        || !ground.getFluidState().isEmpty()
-                        || !col.getBlock(sy + 1).getFluidState().isEmpty();
-                if (wet) {
-                    return Optional.empty();
-                }
+                int sy = col.topBlockY();
                 surfaceYs[i] = sy;
-                oceanFloorYs[i] = fy;
+                oceanFloorYs[i] = sy;
                 hasFluid[i] = false;
                 i++;
             }
