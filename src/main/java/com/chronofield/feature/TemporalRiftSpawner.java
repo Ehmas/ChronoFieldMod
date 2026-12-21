@@ -74,7 +74,7 @@ public final class TemporalRiftSpawner {
         if (activeRifts >= cfg.maxRiftsPerDimension) return;
 
         for (ChronoField field : manager.getAllFields()) {
-            if (field.isTemporary() || field.isCreativeMode() || !field.isOperational()
+            if (field.isTemporary() || field.isCreativeMode() || field.isStructurePowered() || !field.isOperational()
                     || field.isSuppressedByRift()
                     || field.getMode() == TimeMode.ANOMALY || !ChronophageSpawner.isTimeDistorted(field)) {
                 continue;

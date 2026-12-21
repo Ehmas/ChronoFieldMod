@@ -75,7 +75,7 @@ public final class ChronophageSpawner {
     @Nullable
     public static ChronophageEntity trySpawnFor(ServerLevel level, ChronoField field) {
         BlockPos anchor = field.getAnchorPos();
-        if (anchor == null || field.isTemporary() || field.isCreativeMode() || !field.isOperational()) return null;
+        if (anchor == null || field.isTemporary() || field.isCreativeMode() || field.isStructurePowered() || !field.isOperational()) return null;
         if (!isTimeDistorted(field)) return null;
         Vec3 center = field.getCenter();
         ServerPlayer near = survivalPlayerNear(level, center, field.getRadius() + PLAYER_RANGE);

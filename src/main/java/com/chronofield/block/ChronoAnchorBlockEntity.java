@@ -49,11 +49,13 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     public static final int REDSTONE_TOGGLE = 1;
     public static final int REDSTONE_ANALOG_SPEED = 2;
     public static final int REDSTONE_REWIND_PULSE = 3;
+    public static final double STRUCTURE_STASIS_RADIUS = 12.0;
 
     private String fieldId = "";
     private int redstoneMode = REDSTONE_IGNORE;
     private boolean lastRedstonePowered = false;
     private boolean creativeOwner = false;
+    private boolean structureStasis = false;
     @Nullable
     private UUID owner;
     private final TemporalCapacitorBlockEntity[] capacitorScratch = new TemporalCapacitorBlockEntity[6];
@@ -145,11 +147,38 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         return total;
     }
 
+    /** Creates the free, all-players-exempt Stasis field for a structure-spawned watchtower Anchor. */
+    public void ensureStructureStasisField(ServerLevel level) {
+        if (!structureStasis) return;
+        ChronoFieldManager manager = ChronoFieldManager.get(level);
+        if (manager.getField(fieldId) != null) return;
+        ChronoField field = manager.createSphereField(
+                fieldId,
+                Vec3.atCenterOf(worldPosition),
+                STRUCTURE_STASIS_RADIUS,
+                TimeMode.STASIS,
+                0.0,
+                false
+        );
+        field.setAnchorPos(worldPosition);
+        field.setExemptionMode(ExemptionMode.ALL_PLAYERS);
+        field.setStructurePowered(true);
+        manager.markDirtyAndSync(field);
+    }
+
+    public boolean isStructureStasis() {
+        return structureStasis;
+    }
+
     @Nullable
     public ChronoField getOrCreateField(ServerLevel level) {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = manager.getField(fieldId);
         if (field == null) {
+            if (structureStasis) {
+                ensureStructureStasisField(level);
+                return manager.getField(fieldId);
+            }
             field = manager.createSphereField(fieldId, Vec3.atCenterOf(worldPosition), 6.0, TimeMode.DILATION, 0.25, creativeOwner);
             field.setAnchorPos(worldPosition);
         }
@@ -235,6 +264,12 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         ChronoField field = getOrCreateField(level);
         if (field == null) return;
 
+        // Reconfiguring a structure-spawned Anchor converts it into a normal Survival Anchor (no free flux exploit)
+        if (this.structureStasis || field.isStructurePowered()) {
+            this.structureStasis = false;
+            field.setStructurePowered(false);
+        }
+
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         boolean isCreative = field.isCreativeMode() || player.isCreative();
@@ -279,6 +314,12 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = getOrCreateField(level);
         if (field == null) return;
+
+        // Reconfiguring a structure-spawned Anchor converts it into a normal Survival Anchor (no free flux exploit)
+        if (this.structureStasis || field.isStructurePowered()) {
+            this.structureStasis = false;
+            field.setStructurePowered(false);
+        }
 
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         int maxRadius = (player.isCreative() || field.isCreativeMode()) ? cfg.maxCreativeRadius : cfg.maxSurvivalRadius;
@@ -580,20 +621,26 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         output.putString("FieldId", fieldId);
         output.putInt("RedstoneMode", redstoneMode);
         output.putBoolean("CreativeOwner", creativeOwner);
+        if (structureStasis) output.putBoolean("StructureStasis", true);
         if (owner != null) output.putString("Owner", owner.toString());
     }
 
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        this.fieldId = input.getStringOr("FieldId", defaultFieldId(worldPosition));
+        String loadedId = input.getStringOr("FieldId", "");
+        this.fieldId = loadedId.isEmpty() ? defaultFieldId(worldPosition) : loadedId;
         this.redstoneMode = input.getIntOr("RedstoneMode", REDSTONE_IGNORE);
         this.creativeOwner = input.getBooleanOr("CreativeOwner", false);
+        this.structureStasis = input.getBooleanOr("StructureStasis", false);
         try {
             String stored = input.getStringOr("Owner", "");
             this.owner = stored.isEmpty() ? null : UUID.fromString(stored);
         } catch (IllegalArgumentException e) {
             this.owner = null;
+        }
+        if (this.structureStasis && this.level instanceof ServerLevel serverLevel) {
+            ensureStructureStasisField(serverLevel);
         }
     }
 

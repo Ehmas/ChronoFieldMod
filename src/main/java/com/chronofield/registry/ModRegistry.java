@@ -28,6 +28,8 @@ import com.chronofield.item.ParadoxMirrorItem;
 import com.chronofield.item.PocketWatchItem;
 import com.chronofield.item.RewindArrowItem;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.worldgen.WatchtowerStructure;
+import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
@@ -139,6 +141,7 @@ public final class ModRegistry {
     public static EntityType<EchoPhantomEntity> ECHO_PHANTOM_ENTITY;
     public static EntityType<ChronoOrbEntity> CHRONO_ORB_ENTITY;
     public static EntityType<ChronophageEntity> CHRONOPHAGE_ENTITY;
+    public static StructureType<WatchtowerStructure> WATCHTOWER_STRUCTURE_TYPE;
 
     public static CreativeModeTab CHRONOFIELD_TAB;
 
@@ -412,6 +415,12 @@ public final class ModRegistry {
                         .build(CHRONOPHAGE_ENTITY_KEY)
         );
         FabricDefaultAttributeRegistry.register(CHRONOPHAGE_ENTITY, ChronophageEntity.createAttributes());
+
+        WATCHTOWER_STRUCTURE_TYPE = Registry.register(
+                BuiltInRegistries.STRUCTURE_TYPE,
+                id("watchtower"),
+                () -> WatchtowerStructure.CODEC
+        );
 
         // 5. Creative Tab
         CHRONOFIELD_TAB = Registry.register(

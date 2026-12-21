@@ -123,6 +123,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("regression: a seal hands back a block whose spot was built over", this::sealSpotBuiltOver);
             scenario("regression: an exempt rider's horse is not frozen", this::exemptRider);
             scenario("regression: sneak-feeding a capacitor feeds a whole stack", this::capacitorBulkFeed);
+            scenario("watchtowers: frozen stasis, angled arrows, jockeys, rotation, exploit guard, and loot", this::watchtowers);
             save = world.getWorldSave();
         }
         try (TestSingleplayerContext world = save.open()) {
@@ -1381,6 +1382,184 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             ItemStack lens = new ItemStack(ModRegistry.CHRONO_LENS_ITEM);
             player.setItemInHand(InteractionHand.MAIN_HAND, lens);
             check(lens.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hitTop(c.below()))).consumesAction(), "the lens refused");
+        });
+    }
+
+    // ---- Watchtower Structures ----
+
+    private void watchtowers() {
+        BlockPos c = arena();
+        BlockPos frozenPos = c.offset(-6, 0, -6);
+        BlockPos ruinedPos = c.offset(12, 0, -6);
+
+        // 1. Place unrotated watchtower_frozen and verify Anchor stasis, entities, angled arrows, and loot
+        java.util.Map<java.util.UUID, Vec3> arrowStart = new java.util.HashMap<>();
+        BlockPos anchorPos = frozenPos.offset(5, 7, 5);
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            var tpl = level.getStructureTemplateManager().getOrEmpty(ModRegistry.id("watchtower_frozen"));
+            check(tpl.getSize().getX() == 11 && tpl.getSize().getY() == 16 && tpl.getSize().getZ() == 11,
+                    "unexpected watchtower_frozen size: " + tpl.getSize());
+            var settings = new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings();
+            check(tpl.placeInWorld(level, frozenPos, frozenPos, settings, level.getRandom(), 2), "failed to place watchtower_frozen");
+
+            var be = level.getBlockEntity(anchorPos);
+            check(be instanceof com.chronofield.block.ChronoAnchorBlockEntity, "missing anchor BE at " + anchorPos);
+            var anchor = (com.chronofield.block.ChronoAnchorBlockEntity) be;
+            check(anchor.isStructureStasis(), "anchor missing StructureStasis flag");
+            ChronoField field = ChronoFieldManager.get(level).getField(anchor.getFieldId());
+            check(field != null && field.isOperational() && field.getMode() == TimeMode.STASIS
+                    && field.isStructurePowered() && field.getExemptionMode() == ExemptionMode.ALL_PLAYERS
+                    && field.isPlayerFieldExempt(player), "structure Stasis field invalid: " + field);
+
+            AABB box = new AABB(frozenPos).expandTowards(12, 16, 12).inflate(2.0);
+            var arrows = level.getEntitiesOfClass(Arrow.class, box);
+            check(arrows.size() == 8, "expected 8 arrows, got " + arrows.size());
+            for (Arrow a : arrows) {
+                float absPitch = Math.abs(a.getXRot());
+                check(absPitch >= 11.5f && absPitch <= 36.0f, "arrow pitch out of range: " + absPitch);
+                arrowStart.put(a.getUUID(), a.position());
+            }
+            var spiders = level.getEntitiesOfClass(net.minecraft.world.entity.monster.spider.Spider.class, box);
+            check(spiders.size() == 2, "expected 2 spider jockeys, got " + spiders.size());
+            for (var sp : spiders) {
+                check(!sp.getPassengers().isEmpty()
+                        && sp.getPassengers().getFirst() instanceof net.minecraft.world.entity.monster.skeleton.Skeleton rider
+                        && !rider.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty(),
+                        "spider jockey missing helmeted skeleton rider");
+            }
+            var skeletons = level.getEntitiesOfClass(net.minecraft.world.entity.monster.skeleton.Skeleton.class, box);
+            check(skeletons.size() == 5, "expected 5 total skeletons (3 battlement + 2 riders), got " + skeletons.size());
+            for (var sk : skeletons) {
+                check(!sk.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty(), "skeleton missing helmet");
+            }
+            var zombies = level.getEntitiesOfClass(net.minecraft.world.entity.monster.zombie.Zombie.class, box);
+            check(zombies.size() == 5, "expected 5 zombies, got " + zombies.size());
+            for (var z : zombies) {
+                check(!z.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty(), "zombie missing helmet");
+            }
+
+            // Unpack all 3 chests and confirm loot rolls non-empty cleanly
+            int chests = 0;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 11; z++) {
+                    for (int x = 0; x < 11; x++) {
+                        BlockPos bp = frozenPos.offset(x, y, z);
+                        if (level.getBlockEntity(bp) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                            chest.unpackLootTable(player);
+                            int nonEmpty = 0;
+                            for (int slot = 0; slot < chest.getContainerSize(); slot++) {
+                                if (!chest.getItem(slot).isEmpty()) nonEmpty++;
+                            }
+                            check(nonEmpty > 0, "frozen chest rolled empty at " + bp);
+                            chests++;
+                        }
+                    }
+                }
+            }
+            check(chests == 3, "expected 3 frozen chests, got " + chests);
+        });
+
+        // Wait 25 ticks and confirm frozen arrows stay suspended in Stasis
+        context.waitTicks(25);
+        server((level, player) -> {
+            for (var entry : arrowStart.entrySet()) {
+                Entity e = level.getEntity(entry.getKey());
+                check(e != null, "frozen arrow vanished during Stasis");
+                check(e.position().distanceTo(entry.getValue()) < 0.05,
+                        "frozen arrow drifted during Stasis: " + entry.getValue() + " -> " + e.position());
+            }
+
+            // Reconfiguring the Anchor must clear structurePowered (no infinite flux exploit)
+            var anchor = (com.chronofield.block.ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+            var field = ChronoFieldManager.get(level).getField(anchor.getFieldId());
+            var payload = new com.chronofield.network.UpdateAnchorPayload(
+                    anchorPos, TimeMode.STASIS, field.getShape(), field.getRadius(), 0.0,
+                    ExemptionMode.ALL_PLAYERS, 0, true, 200, 600, -1.0, false, 0, 1,
+                    com.chronofield.core.FieldVisibility.FULL, com.chronofield.core.TargetFilterMode.ALL, List.of(),
+                    com.chronofield.network.UpdateAnchorPayload.Action.APPLY_SETTINGS
+            );
+            anchor.handleConfigUpdate(player, payload);
+            check(!anchor.isStructureStasis() && !field.isStructurePowered(),
+                    "reconfiguring structure anchor must clear structurePowered");
+            check(field.computeFluxCostPerTick() > 0.0, "reconfigured anchor must require flux");
+
+            // Break the anchor -> field removed, arrows released!
+            level.removeBlock(anchorPos, false);
+            check(ChronoFieldManager.get(level).getField(anchor.getFieldId()) == null, "anchor removal left field behind");
+        });
+
+        context.waitTicks(15);
+        server((level, player) -> {
+            int moved = 0;
+            for (var entry : arrowStart.entrySet()) {
+                Entity e = level.getEntity(entry.getKey());
+                if (e == null || e.position().distanceTo(entry.getValue()) > 0.1) moved++;
+            }
+            check(moved >= 6, "arrows did not resume motion after breaking anchor: moved=" + moved);
+        });
+
+        // 2. Rotated CLOCKWISE_90 watchtower_frozen: verify arrow Motion aligns with rotated facing
+        BlockPos rotPos = c.offset(-6, 0, 14);
+        server((level, player) -> {
+            var tpl = level.getStructureTemplateManager().getOrEmpty(ModRegistry.id("watchtower_frozen"));
+            var settings = new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings()
+                    .setRotation(net.minecraft.world.level.block.Rotation.CLOCKWISE_90);
+            check(tpl.placeInWorld(level, rotPos, rotPos, settings, level.getRandom(), 2), "failed rotated watchtower_frozen");
+            AABB box = AABB.encapsulatingFullBlocks(rotPos.offset(-14, 0, -2), rotPos.offset(4, 18, 14));
+            var arrows = level.getEntitiesOfClass(Arrow.class, box);
+            check(arrows.size() == 8, "expected 8 rotated arrows, got " + arrows.size());
+            for (Arrow a : arrows) {
+                var vel = a.getDeltaMovement();
+                if (vel.lengthSqr() > 1e-4) {
+                    double yr = Math.toRadians(a.getYRot());
+                    double xr = Math.toRadians(a.getXRot());
+                    double ch = Math.cos(xr);
+                    Vec3 facing = new Vec3(Math.sin(yr) * ch, Math.sin(xr), Math.cos(yr) * ch);
+                    check(vel.normalize().dot(facing) > 0.98, "rotated arrow velocity misaligned with facing");
+                }
+            }
+            // Clean up rotated tower's anchor so no field lingers
+            for (int y = 0; y < 16; y++) {
+                for (int z = -2; z < 14; z++) {
+                    for (int x = -14; x < 4; x++) {
+                        BlockPos bp = rotPos.offset(x, y, z);
+                        if (level.getBlockEntity(bp) instanceof com.chronofield.block.ChronoAnchorBlockEntity) {
+                            level.removeBlock(bp, false);
+                        }
+                    }
+                }
+            }
+        });
+
+        // 3. Place watchtower_ruined: verify NO anchor/field and both chests roll valid loot
+        server((level, player) -> {
+            var tpl = level.getStructureTemplateManager().getOrEmpty(ModRegistry.id("watchtower_ruined"));
+            var settings = new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings();
+            check(tpl.placeInWorld(level, ruinedPos, ruinedPos, settings, level.getRandom(), 2), "failed to place watchtower_ruined");
+            int anchors = 0;
+            int chests = 0;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 11; z++) {
+                    for (int x = 0; x < 11; x++) {
+                        BlockPos bp = ruinedPos.offset(x, y, z);
+                        var be = level.getBlockEntity(bp);
+                        if (be instanceof com.chronofield.block.ChronoAnchorBlockEntity) anchors++;
+                        if (be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                            chest.unpackLootTable(player);
+                            int nonEmpty = 0;
+                            for (int slot = 0; slot < chest.getContainerSize(); slot++) {
+                                if (!chest.getItem(slot).isEmpty()) nonEmpty++;
+                            }
+                            check(nonEmpty > 0, "ruined chest rolled empty at " + bp);
+                            chests++;
+                        }
+                    }
+                }
+            }
+            check(anchors == 0, "ruined watchtower must not contain a chrono anchor");
+            check(chests == 2, "expected 2 ruined chests, got " + chests);
+            level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(32), e -> !(e instanceof ServerPlayer)).forEach(Entity::discard);
         });
     }
 }
