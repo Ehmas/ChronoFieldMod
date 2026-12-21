@@ -4,7 +4,6 @@
     "chronofield:chrono_anchor",
     "chronofield:temporal_capacitor",
     "chronofield:flux_relay",
-    "chronofield:restoration_seal",
     "chronofield:chrono_recorder",
     "chronofield:temporal_sensor",
     "chronofield:projectile_redirector"

@@ -2435,7 +2435,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                         "local stasis must NOT freeze a Temporal Ward zombie");
 
                 // Rewind Arrow mark must refuse warded zombie
-                RewindMarks.mark(level, zombie, RewindMarks.Snapshot.of(zombie));
+                RewindMarks.mark(level, zombie, RewindMarks.Frame.of(zombie));
                 check(!RewindMarks.isMarked(zombie.getUUID()),
                         "RewindMarks must NOT mark a Temporal Ward zombie");
 

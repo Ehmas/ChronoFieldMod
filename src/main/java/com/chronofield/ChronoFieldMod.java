@@ -2,7 +2,7 @@ package com.chronofield;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.FluxRelayBlockEntity;
-import com.chronofield.block.RestorationSealBlockEntity;
+import com.chronofield.block.ProjectileRedirectorBlock;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.command.ChronoFieldCommand;
@@ -25,7 +25,6 @@ import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.feature.TimeDebts;
 import com.chronofield.feature.TimeSiphons;
 import com.chronofield.watch.BlockActionCapture;
-import com.chronofield.watch.BlockHistoryLog;
 import com.chronofield.watch.ParadoxTwins;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.fabricmc.api.ModInitializer;
@@ -50,6 +49,7 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.spider.Spider;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
@@ -142,6 +142,7 @@ public class ChronoFieldMod implements ModInitializer {
             TimeSiphons.forget(playerId);
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
+            RewindMarks.forget(handler.getPlayer());
             HeldProjectiles.forget(server, playerId);
             ParadoxTwins.forget(playerId);
             ModNetworking.forgetPlayer(playerId);
@@ -199,6 +200,12 @@ public class ChronoFieldMod implements ModInitializer {
                 HeldProjectiles.onArrowShot(level, player, arrow);
             }
         });
+        // Restore NoGravity/NoAi before a rewinding mob is serialized on chunk unload
+        ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+            if (entity instanceof LivingEntity living && !(living instanceof ServerPlayer)) {
+                RewindMarks.forget(living);
+            }
+        });
         // Nothing can hurt a player while they are being played backwards
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer && PocketWatchRewinder.isProtected(entity.getUUID()))
@@ -223,7 +230,6 @@ public class ChronoFieldMod implements ModInitializer {
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (world instanceof ServerLevel serverLevel) {
                 TemporalTickScheduler.onPlayerBreakBlock(serverLevel, pos, state, player.getMainHandItem());
-                BlockHistoryLog.onBroken(serverLevel, pos, state, player.getGameProfile().name());
             }
         });
 
@@ -262,6 +268,7 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.releaseStasisPlayerEverywhere(player.getUUID());
             ChronoFieldManager.releaseEntityDilationEverywhere(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
+            RewindMarks.forget(player);
             HeldProjectiles.forget(server, player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
@@ -272,6 +279,7 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.releaseEntityDilationEverywhere(oldPlayer.getUUID());
             if (!alive) {
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
+                RewindMarks.forget(oldPlayer);
                 HeldProjectiles.forget(server, oldPlayer.getUUID());
                 ParadoxTwins.forget(oldPlayer.getUUID());
             }
@@ -292,8 +300,7 @@ public class ChronoFieldMod implements ModInitializer {
             TimeSiphons.clearAll();
             PocketWatchRewinder.clearAll();
             BlockActionCapture.clear();
-            BlockHistoryLog.clear();
-            RestorationSealBlockEntity.clearHeld();
+            ProjectileRedirectorBlock.clearTracking();
             HourglassBubbles.clearAll();
             HeldProjectiles.clearAll();
             ParadoxEchoes.clearAll();

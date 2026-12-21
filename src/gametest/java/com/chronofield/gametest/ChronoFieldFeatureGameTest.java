@@ -2,7 +2,6 @@ package com.chronofield.gametest;
 
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoRecorderBlock;
-import com.chronofield.block.RestorationSealBlockEntity;
 import com.chronofield.block.TemporalSensorBlock;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
@@ -13,7 +12,6 @@ import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.item.AgingWandItem;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.registry.ModRegistry;
-import com.chronofield.watch.BlockHistoryLog;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -75,7 +73,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
     public void runTest(ClientGameTestContext context) {
         this.context = context;
         TestWorldSave save;
-        AtomicReference<BlockPos> sealAt = new AtomicReference<>();
         AtomicReference<BlockPos> recorderAt = new AtomicReference<>();
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
@@ -93,12 +90,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("aging wand grows and shrinks animals", this::wandAnimals);
             scenario("aging wand leaves containers and anchors alone", this::wandSparesContainers);
 
-            scenario("restoration seal rebuilds an explosion without drops", this::sealRebuilds);
-            scenario("restoration seal waits for whoever stands in the way", this::sealWaitsForPlayer);
-            scenario("restoration seal gives blocks back when broken mid-repair", this::sealBrokenMidRepair);
-            scenario("wind charges near a seal do not delete blocks", this::sealIgnoresWindCharge);
-            scenario("seal keeps its work over a restart", c -> sealAt.set(sealBeforeRestart()));
-
             scenario("chrono recorder records and plays a signal", this::recorderPlays);
             scenario("chrono recorder plays twice as fast in a 2x field", this::recorderFollowsTime);
             scenario("recorder keeps its tape over a restart", c -> recorderAt.set(recorderBeforeRestart()));
@@ -111,16 +102,13 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             scenario("a bow shoots chrono arrows", this::bowShootsChronoArrows);
             scenario("worker arrows never hurt players", this::echoArrowSparesPlayer);
 
-            scenario("chrono lens remembers breaking, placing and explosions", this::lensHistory);
             scenario("visual: anchor screen tabs and the new blocks", this::visualCheck);
-            scenario("real clicks: wand, lens and recorder", this::realClicks);
+            scenario("real clicks: wand and recorder", this::realClicks);
             scenario("soak: ten seconds of chaos leaves nothing broken", this::soak);
 
             scenario("regression: observer pulse in a 2x field", this::observerInFastField);
             scenario("regression: repeater line timing in dilation", this::repeaterLineTiming);
             scenario("regression: dispensers shoot chrono arrows and throw orbs", this::dispensers);
-            scenario("regression: a rewind and a seal never give a block back twice", this::sealAndRewind);
-            scenario("regression: a seal hands back a block whose spot was built over", this::sealSpotBuiltOver);
             scenario("regression: an exempt rider's horse is not frozen", this::exemptRider);
             scenario("regression: sneak-feeding a capacitor feeds a whole stack", this::capacitorBulkFeed);
             scenario("watchtowers: frozen stasis, angled arrows, jockeys, rotation, exploit guard, and loot", this::watchtowers);
@@ -129,7 +117,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         try (TestSingleplayerContext world = save.open()) {
             this.sp = world;
             context.waitTicks(20);
-            scenario("seal finishes its work after a restart", c -> sealAfterRestart(sealAt.get()));
             scenario("recorder plays its tape after a restart", c -> recorderAfterRestart(recorderAt.get()));
         }
         if (testFilter.isEmpty() || testFilter.contains("watchtower") || testFilter.contains("locate")) {
@@ -467,145 +454,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             level.setBlock(c.east(2), Blocks.AIR.defaultBlockState(), 3);
             ChronoFieldManager.get(level).removeField(com.chronofield.block.ChronoAnchorBlockEntity.defaultFieldId(c.east(2)));
         });
-    }
-
-    // ---- Restoration Seal ----
-
-    /** A little stone house with a chest of diamonds and a torch on its wall. */
-    private void buildHouse(ServerLevel level, BlockPos c) {
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
-                for (int dy = 0; dy <= 2; dy++) {
-                    boolean wall = Math.abs(dx) == 2 || Math.abs(dz) == 2 || dy == 2;
-                    if (wall) level.setBlock(c.offset(dx, dy, dz), Blocks.COBBLESTONE.defaultBlockState(), 3);
-                }
-            }
-        }
-        level.setBlock(c.offset(-1, 0, -1), Blocks.CHEST.defaultBlockState(), 3);
-        ((Container) level.getBlockEntity(c.offset(-1, 0, -1))).setItem(0, new ItemStack(Items.DIAMOND, 5));
-        level.setBlock(c.offset(0, 1, -3), Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.NORTH), 3);
-    }
-
-    private static int count(ServerLevel level, BlockPos c, Block block, int r) {
-        int n = 0;
-        for (BlockPos p : BlockPos.betweenClosed(c.offset(-r, 0, -r), c.offset(r, r, r))) {
-            if (level.getBlockState(p).is(block)) n++;
-        }
-        return n;
-    }
-
-    private void sealRebuilds() {
-        BlockPos c = arena();
-        int[] before = new int[1];
-        server((level, player) -> {
-            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 11.5);
-            buildHouse(level, c);
-            level.setBlock(c.below(2), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            before[0] = count(level, c, Blocks.COBBLESTONE, 3);
-            level.explode(null, c.getX() + 0.5, c.getY() + 1.0, c.getZ() + 0.5, 5.0f, Level.ExplosionInteraction.TNT);
-        });
-        context.waitTicks(2);
-        server((level, player) -> {
-            int left = count(level, c, Blocks.COBBLESTONE, 3);
-            check(left < before[0] - 10, "precondition: the explosion took too little (" + left + "/" + before[0] + ")");
-            check(items(level, c, 10) == 0, "the explosion dropped items near the seal: " + items(level, c, 10));
-            var chest = (Container) level.getBlockEntity(c.offset(-1, 0, -1));
-            check(chest != null && chest.getItem(0).getCount() == 5, "the chest was not spared");
-            var seal = (RestorationSealBlockEntity) level.getBlockEntity(c.below(2));
-            check(seal.pendingCount() > 10, "the seal kept " + seal.pendingCount());
-        });
-        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 60);
-        server((level, player) -> {
-            check(count(level, c, Blocks.COBBLESTONE, 3) == before[0],
-                    "rebuilt " + count(level, c, Blocks.COBBLESTONE, 3) + " of " + before[0]);
-            check(level.getBlockState(c.offset(0, 1, -3)).is(Blocks.WALL_TORCH), "the torch is gone");
-            check(items(level, c, 10) == 0, "rebuilding dropped items: " + items(level, c, 10));
-            check(((RestorationSealBlockEntity) level.getBlockEntity(c.below(2))).pendingCount() == 0, "work left");
-        });
-    }
-
-    private void sealWaitsForPlayer() {
-        BlockPos c = arena();
-        server((level, player) -> {
-            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
-            level.setBlock(c.above(), Blocks.STONE.defaultBlockState(), 3);
-            level.setBlock(c.offset(4, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            player.setGameMode(GameType.CREATIVE);
-            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
-        });
-        context.waitTicks(2);
-        server((level, player) -> {
-            check(level.getBlockState(c).isAir(), "precondition: the block was not blown up");
-            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
-        });
-        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 20);
-        server((level, player) -> {
-            check(level.noCollision(player, player.getBoundingBox().deflate(0.01)), "a block was rebuilt inside the player");
-            check(!level.getBlockState(c).is(Blocks.STONE) || !level.getBlockState(c.above()).is(Blocks.STONE),
-                    "precondition: everything was rebuilt although the player stands there");
-            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 6.5);
-        });
-        context.waitTicks(10);
-        server((level, player) -> {
-            check(level.getBlockState(c).is(Blocks.STONE) && level.getBlockState(c.above()).is(Blocks.STONE),
-                    "not rebuilt after the player left");
-            player.setGameMode(GameType.SURVIVAL);
-        });
-    }
-
-    private void sealBrokenMidRepair() {
-        BlockPos c = arena();
-        BlockPos sealPos = c.offset(5, 0, 0);
-        server((level, player) -> {
-            for (int dx = -1; dx <= 1; dx++) level.setBlock(c.offset(dx, 0, 0), Blocks.OAK_PLANKS.defaultBlockState(), 3);
-            level.setBlock(sealPos, ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.TNT);
-        });
-        context.waitTicks(2);
-        server((level, player) -> {
-            check(count(level, c, Blocks.OAK_PLANKS, 2) < 3, "precondition: no planks were blown up");
-            level.destroyBlock(sealPos, true);
-        });
-        context.waitTicks(2);
-        server((level, player) -> {
-            check(count(level, c, Blocks.OAK_PLANKS, 2) == 3, "the planks were lost with the seal");
-            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(8), e -> e.getItem().is(Items.OAK_PLANKS)).isEmpty(),
-                    "planks were both put back and dropped");
-        });
-    }
-
-    private void sealIgnoresWindCharge() {
-        BlockPos c = arena();
-        server((level, player) -> {
-            level.setBlock(c, Blocks.STONE.defaultBlockState(), 3);
-            level.setBlock(c.offset(0, 0, 1), Blocks.OAK_BUTTON.defaultBlockState(), 3);
-            level.setBlock(c.offset(4, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            level.explode(null, c.getX() + 0.5, c.getY() + 1.5, c.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.TRIGGER);
-        });
-        context.waitTicks(2);
-        server((level, player) -> {
-            check(level.getBlockState(c).is(Blocks.STONE), "a wind charge removed a block near the seal");
-            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(4, 0, 0))).pendingCount() == 0, "the seal took work");
-        });
-    }
-
-    private BlockPos sealBeforeRestart() {
-        BlockPos c = arena();
-        server((level, player) -> {
-            for (int dx = -1; dx <= 1; dx++) level.setBlock(c.offset(dx, 0, 0), Blocks.BRICKS.defaultBlockState(), 3);
-            level.setBlock(c.offset(5, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 3.0f, Level.ExplosionInteraction.TNT);
-            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(5, 0, 0))).pendingCount() > 0, "nothing kept");
-            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 8.5);
-        });
-        return c;
-    }
-
-    private void sealAfterRestart(BlockPos c) {
-        check(c != null, "no seal from before the restart");
-        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 40);
-        server((level, player) -> check(count(level, c, Blocks.BRICKS, 2) == 3,
-                "the seal forgot its work: " + count(level, c, Blocks.BRICKS, 2) + " bricks"));
     }
 
     // ---- Chrono Recorder ----
@@ -969,84 +817,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         });
     }
 
-    private void sealAndRewind() {
-        BlockPos c = arena();
-        int[] before = new int[1];
-        server((level, player) -> {
-            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 11.5);
-            for (int dx = -2; dx <= 2; dx++) {
-                for (int dy = 0; dy <= 2; dy++) level.setBlock(c.offset(dx, dy, 0), Blocks.COBBLESTONE.defaultBlockState(), 3);
-            }
-            level.setBlock(c.offset(0, -1, 5), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            before[0] = count(level, c, Blocks.COBBLESTONE, 3);
-            ChronoFieldManager.get(level).createSphereField("ft_rew", Vec3.atCenterOf(c), 6.0, TimeMode.DILATION, 1.0, true)
-                    .setExemptionMode(ExemptionMode.ALL_PLAYERS);
-        });
-        context.waitTicks(20);
-        server((level, player) -> level.explode(null, c.getX() + 0.5, c.getY() + 1.0, c.getZ() - 0.5, 4.0f,
-                Level.ExplosionInteraction.TNT));
-        context.waitTicks(5);
-        String after = compute((level, player) -> count(level, c, Blocks.COBBLESTONE, 3) + " of " + before[0] + ", held "
-                + ((RestorationSealBlockEntity) level.getBlockEntity(c.offset(0, -1, 5))).pendingCount() + ", items " + items(level, c, 12));
-        check(compute((level, player) -> count(level, c, Blocks.COBBLESTONE, 3)) < before[0] - 5, "precondition: nothing blew up: " + after);
-        server((level, player) -> {
-            ChronoField field = ChronoFieldManager.get(level).getField("ft_rew");
-            field.startRewind(15, -1.0);
-            ChronoFieldManager.get(level).markDirtyAndSync(field);
-        });
-        context.waitTicks(25);
-        server((level, player) -> {
-            check(count(level, c, Blocks.COBBLESTONE, 3) == before[0], "the rewind did not put the wall back");
-            ChronoFieldManager.get(level).removeField("ft_rew");
-            // Mine one of the blocks the rewind put back: the seal must not put it back once more
-            level.destroyBlock(c.offset(0, 2, 0), true);
-        });
-        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 40);
-        server((level, player) -> {
-            int cobble = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(12), e -> e.getItem().is(Items.COBBLESTONE))
-                    .stream().mapToInt(e -> e.getItem().getCount()).sum();
-            check(cobble == 1, "cobblestone lying around: " + cobble + " (only the mined block should be)");
-            check(level.getBlockState(c.offset(0, 2, 0)).isAir(), "the seal put the mined block back");
-            check(count(level, c, Blocks.COBBLESTONE, 3) == before[0] - 1, "wall: " + count(level, c, Blocks.COBBLESTONE, 3));
-            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(0, -1, 5))).pendingCount() == 0, "the seal still holds blocks");
-        });
-    }
-
-    private void sealSpotBuiltOver() {
-        BlockPos c = arena();
-        server((level, player) -> {
-            level.setBlock(c, Blocks.BRICKS.defaultBlockState(), 3);
-            level.setBlock(c.offset(4, 0, 0), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
-        });
-        context.waitTicks(2);
-        server((level, player) -> {
-            check(level.getBlockState(c).isAir(), "precondition: the bricks were not blown up");
-            level.setBlock(c, Blocks.WATER.defaultBlockState(), 3);
-            level.setBlock(c.above(), Blocks.DIRT.defaultBlockState(), 3);
-        });
-        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 20);
-        server((level, player) -> {
-            check(level.getBlockState(c).is(Blocks.BRICKS), "the bricks were not put back over the water: " + level.getBlockState(c));
-            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6), e -> e.getItem().is(Items.BRICKS)).isEmpty(),
-                    "bricks were also dropped");
-            level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
-            level.setBlock(c.above(), Blocks.AIR.defaultBlockState(), 3);
-            level.setBlock(c, Blocks.BRICKS.defaultBlockState(), 3);
-            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
-            check(level.getBlockState(c).isAir(), "precondition: the bricks were not blown up again");
-            level.setBlock(c, Blocks.DIRT.defaultBlockState(), 3);
-        });
-        context.waitTicks(3);
-        server((level, player) -> {
-            int bricks = level.getEntitiesOfClass(ItemEntity.class, new AABB(c).inflate(6), e -> e.getItem().is(Items.BRICKS))
-                    .stream().mapToInt(e -> e.getItem().getCount()).sum();
-            check(bricks == 1, "bricks handed back: " + bricks);
-            check(level.getBlockState(c).is(Blocks.DIRT), "the dirt was replaced");
-            check(((RestorationSealBlockEntity) level.getBlockEntity(c.offset(4, 0, 0))).pendingCount() == 0, "still held");
-        });
-    }
-
     private void exemptRider() {
         BlockPos c = arena();
         AtomicReference<Entity> horse = new AtomicReference<>();
@@ -1152,7 +922,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             ChronoFieldManager.get(level).removeField(com.chronofield.block.ChronoAnchorBlockEntity.defaultFieldId(anchorPos));
             level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
             BlockPos row = c.offset(-3, 0, 3);
-            level.setBlock(row, ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
             level.setBlock(row.east(2), ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState()
                     .setValue(ChronoRecorderBlock.MODE, ChronoRecorderBlock.PLAYING), 3);
             level.setBlock(row.east(4), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
@@ -1160,11 +929,9 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                     .setValue(com.chronofield.block.TemporalSensorBlock.POWER, 15), 3);
             player.getInventory().setItem(0, new ItemStack(ModRegistry.HOURGLASS_ITEM));
             player.getInventory().setItem(1, new ItemStack(ModRegistry.AGING_WAND_ITEM));
-            player.getInventory().setItem(2, new ItemStack(ModRegistry.CHRONO_LENS_ITEM));
-            player.getInventory().setItem(3, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM, 16));
-            player.getInventory().setItem(4, new ItemStack(ModRegistry.RESTORATION_SEAL_ITEM));
-            player.getInventory().setItem(5, new ItemStack(ModRegistry.CHRONO_RECORDER_ITEM));
-            player.getInventory().setItem(6, new ItemStack(ModRegistry.TEMPORAL_SENSOR_ITEM));
+            player.getInventory().setItem(2, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM, 16));
+            player.getInventory().setItem(3, new ItemStack(ModRegistry.CHRONO_RECORDER_ITEM));
+            player.getInventory().setItem(4, new ItemStack(ModRegistry.TEMPORAL_SENSOR_ITEM));
             player.getInventory().setSelectedSlot(1);
             player.teleportTo(level, c.getX() + 0.5, c.getY() + 1.5, c.getZ() - 2.5, java.util.Set.of(), 0.0f, 25.0f, true);
         });
@@ -1233,12 +1000,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         server((level, player) -> check(level.getBlockState(wheat.east(4)).is(Blocks.STONE_BRICKS),
                 "a real sneak click did not mend the bricks: " + level.getBlockState(wheat.east(4))));
 
-        // Lens: a real click reads the history of the clicked block
-        holdAndFace(ModRegistry.CHRONO_LENS_ITEM, wheat.east(4));
-        click(wheat.east(4), false);
-        check(compute((level, player) -> player.getCooldowns().isOnCooldown(player.getMainHandItem())),
-                "a real click did not use the lens");
-
         // Recorder: empty-hand clicks cycle idle -> recording -> playing -> idle
         BlockPos rec = c.offset(-4, 0, 0);
         server((level, player) -> level.setBlock(rec, ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState(), 3));
@@ -1272,8 +1033,6 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                     }
                 }
             }
-            level.setBlock(c.offset(-6, -1, -6), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
-            level.setBlock(c.offset(6, -1, 6), ModRegistry.RESTORATION_SEAL_BLOCK.defaultBlockState(), 3);
             level.setBlock(c.offset(0, 5, 0), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
             ChronoFieldManager manager = ChronoFieldManager.get(level);
             manager.createSphereField("soak_a", Vec3.atCenterOf(c.offset(-4, 1, 0)), 5.0, TimeMode.DILATION, 1.0, true)
@@ -1336,68 +1095,22 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
             });
             context.waitTicks(5);
         }
-        // Let everything settle: rewinds finish, bubbles expire, seals rebuild
+        // Let everything settle: rewinds finish, bubbles expire
         server((level, player) -> {
             player.setGameMode(GameType.CREATIVE);
             HourglassBubbles.stop(level.getServer(), player.getUUID());
             level.getEntitiesOfClass(net.minecraft.world.entity.item.PrimedTnt.class, new AABB(c).inflate(30)).forEach(Entity::discard);
-            // A seal waits for whoever stands in a hole; the mobs would keep it waiting at random
             level.getEntitiesOfClass(Mob.class, new AABB(c).inflate(30)).forEach(Entity::discard);
             ChronoFieldManager manager = ChronoFieldManager.get(level);
             manager.removeField("soak_a");
             manager.removeField("soak_b");
         });
-        context.waitTicks(ChronoFieldConfig.get().restorationSealDelayTicks + 300);
+        context.waitTicks(200);
         server((level, player) -> {
             check(player.isAlive(), "the player died");
-            for (BlockPos seal : List.of(c.offset(-6, -1, -6), c.offset(6, -1, 6))) {
-                var be = level.getBlockEntity(seal);
-                check(be instanceof RestorationSealBlockEntity, "a seal is gone");
-                if (be instanceof RestorationSealBlockEntity s) {
-                    StringBuilder why = new StringBuilder();
-                    for (BlockPos p : s.pendingPositions()) {
-                        why.append(' ').append(p.toShortString()).append('=').append(level.getBlockState(p))
-                                .append(level.getEntities((Entity) null, new AABB(p)).stream().map(e -> e.getType().toShortString()).toList());
-                    }
-                    check(s.pendingCount() == 0, "a seal still holds " + s.pendingCount() + ":" + why);
-                }
-            }
             check(ChronoFieldManager.get(level).getAllFields().stream().noneMatch(ChronoField::isTemporary), "bubbles left over");
             check(level.getServer().getTickTimesNanos().length > 0, "");
             level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(30), e -> !(e instanceof ServerPlayer)).forEach(Entity::discard);
-        });
-    }
-
-    // ---- Chrono Lens ----
-
-    private void lensHistory() {
-        BlockPos c = arena();
-        server((level, player) -> {
-            player.setGameMode(GameType.SURVIVAL);
-            level.setBlock(c, Blocks.DIRT.defaultBlockState(), 3);
-            player.teleportTo(c.getX() + 0.5, c.getY(), c.getZ() - 2.5);
-            check(player.gameMode.destroyBlock(c), "could not break the dirt");
-            List<BlockHistoryLog.Entry> broken = BlockHistoryLog.history(level, c);
-            check(broken.size() == 1 && broken.getFirst().kind() == BlockHistoryLog.Kind.BROKEN
-                    && broken.getFirst().block() == Blocks.DIRT
-                    && player.getGameProfile().name().equals(broken.getFirst().actor()), "break not logged: " + broken);
-
-            ItemStack planks = new ItemStack(Items.OAK_PLANKS);
-            player.setItemInHand(InteractionHand.MAIN_HAND, planks);
-            planks.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND,
-                    new BlockHitResult(Vec3.atCenterOf(c.below()).add(0, 0.5, 0), Direction.UP, c.below(), false)));
-            check(level.getBlockState(c).is(Blocks.OAK_PLANKS), "precondition: the planks were not placed");
-            List<BlockHistoryLog.Entry> placed = BlockHistoryLog.history(level, c);
-            check(placed.size() == 2 && placed.getFirst().kind() == BlockHistoryLog.Kind.PLACED
-                    && placed.getFirst().block() == Blocks.OAK_PLANKS, "place not logged: " + placed);
-
-            level.explode(null, c.getX() + 0.5, c.getY() + 0.5, c.getZ() + 0.5, 2.0f, Level.ExplosionInteraction.TNT);
-            List<BlockHistoryLog.Entry> exploded = BlockHistoryLog.history(level, c);
-            check(exploded.getFirst().kind() == BlockHistoryLog.Kind.EXPLODED, "explosion not logged: " + exploded);
-
-            ItemStack lens = new ItemStack(ModRegistry.CHRONO_LENS_ITEM);
-            player.setItemInHand(InteractionHand.MAIN_HAND, lens);
-            check(lens.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hitTop(c.below()))).consumesAction(), "the lens refused");
         });
     }
 

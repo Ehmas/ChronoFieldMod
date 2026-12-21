@@ -3,7 +3,6 @@ package com.chronofield.mixin;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.watch.BlockActionCapture;
-import com.chronofield.watch.BlockHistoryLog;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -83,9 +82,6 @@ public abstract class BlockItemPlaceMixin {
         // Wall torches, wall signs... are a different block that still belongs to the item
         if (after.is(self.getBlock()) || after.getBlock().asItem() == self) {
             TemporalTickScheduler.onPlayerPlaceBlock(level, pos, pending.before(), after, self);
-        }
-        if (!after.isAir() && after != pending.before()) {
-            BlockHistoryLog.onPlaced(level, pos, after, ((ServerPlayer) context.getPlayer()).getGameProfile().name());
         }
     }
 }
