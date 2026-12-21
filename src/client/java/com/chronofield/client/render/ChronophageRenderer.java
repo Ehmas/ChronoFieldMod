@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
 
 /**
  * Renders the Chronophage at true 1:1 Enderman scale (~2.9 blocks tall) with an emissive
@@ -47,11 +48,50 @@ public class ChronophageRenderer extends MobRenderer<ChronophageEntity, Chronoph
 
     @Override
     public void extractRenderState(ChronophageEntity entity, ChronophageRenderState state, float partialTick) {
-        super.extractRenderState(entity, state, partialTick);
-        state.frozenInStasis = entity.isFrozenInStasis();
-        state.swingAnim = state.frozenInStasis ? 0.0f : entity.getSwingAnimation(partialTick);
-        if (state.frozenInStasis) {
-            state.walkAnimationSpeed = 0.0f;
+        if (entity.isFrozenInStasis()) {
+            super.extractRenderState(entity, state, 0.0f);
+            if (!entity.clientHasCapturedFrozenPose) {
+                if (entity.clientHasRenderedUnfrozen) {
+                    entity.clientFrozenAge = entity.clientLastAge;
+                    entity.clientFrozenWalkPos = entity.clientLastWalkPos;
+                    entity.clientFrozenWalkSpeed = entity.clientLastWalkSpeed;
+                    entity.clientFrozenSwing = entity.clientLastSwing;
+                    entity.clientFrozenBodyRot = entity.clientLastBodyRot;
+                    entity.clientFrozenHeadRot = entity.clientLastHeadRot;
+                    entity.clientFrozenXRot = entity.clientLastXRot;
+                } else {
+                    entity.clientFrozenAge = entity.getFrozenAge();
+                    entity.clientFrozenWalkPos = entity.getFrozenWalkPos();
+                    entity.clientFrozenWalkSpeed = entity.getFrozenWalkSpeed();
+                    entity.clientFrozenSwing = entity.getFrozenSwing();
+                    entity.clientFrozenBodyRot = entity.yBodyRot;
+                    entity.clientFrozenHeadRot = entity.yHeadRot;
+                    entity.clientFrozenXRot = entity.getXRot();
+                }
+                entity.clientHasCapturedFrozenPose = true;
+            }
+            state.frozenInStasis = true;
+            state.ageInTicks = entity.clientFrozenAge;
+            state.walkAnimationPos = entity.clientFrozenWalkPos;
+            state.walkAnimationSpeed = entity.clientFrozenWalkSpeed;
+            state.swingAnim = entity.clientFrozenSwing;
+            state.bodyRot = entity.clientFrozenBodyRot;
+            state.yRot = Mth.wrapDegrees(entity.clientFrozenHeadRot - entity.clientFrozenBodyRot);
+            state.xRot = entity.clientFrozenXRot;
+            return;
         }
+
+        super.extractRenderState(entity, state, partialTick);
+        state.frozenInStasis = false;
+        state.swingAnim = entity.getSwingAnimation(partialTick);
+        entity.clientHasRenderedUnfrozen = true;
+        entity.clientHasCapturedFrozenPose = false;
+        entity.clientLastAge = state.ageInTicks;
+        entity.clientLastWalkPos = state.walkAnimationPos;
+        entity.clientLastWalkSpeed = state.walkAnimationSpeed;
+        entity.clientLastSwing = state.swingAnim;
+        entity.clientLastBodyRot = state.bodyRot;
+        entity.clientLastHeadRot = state.bodyRot + state.yRot;
+        entity.clientLastXRot = state.xRot;
     }
 }

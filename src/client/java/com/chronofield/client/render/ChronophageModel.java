@@ -262,11 +262,6 @@ public class ChronophageModel extends EntityModel<ChronophageRenderer.Chronophag
     public void setupAnim(ChronophageRenderer.ChronophageRenderState state) {
         this.root().getAllParts().forEach(ModelPart::resetPose);
 
-        if (state.frozenInStasis) {
-            // Visually lock solid when frozen in Stasis outside its field boundary
-            return;
-        }
-
         float age = state.ageInTicks;
         float walkPos = state.walkAnimationPos;
         float walkSpeed = Math.min(1.0f, state.walkAnimationSpeed);

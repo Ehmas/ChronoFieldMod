@@ -2662,7 +2662,9 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                     }
                 });
             }
-            check(maxR.get() - minR.get() > 1.5,
+            check(minR.get() >= 6.5 - 1e-6 && maxR.get() <= 9.5 + 1e-6,
+                    "ANOMALY radius must stay within ±1.5 of base 8.0! minR=" + minR.get() + " maxR=" + maxR.get());
+            check(maxR.get() - minR.get() > 0.3,
                     "ANOMALY radius must pulse dynamically! minR=" + minR.get() + " maxR=" + maxR.get());
 
             // Confirm Phase Caliper collapses Rift and removes it
@@ -2784,7 +2786,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 check(Math.abs(mob.getBbWidth() - 0.7f) < 0.05f, "Expected width ~0.7, got=" + mob.getBbWidth());
                 check(Math.abs(mob.getBbHeight() - 2.9f) < 0.05f, "Expected height ~2.9, got=" + mob.getBbHeight());
                 check(Math.abs(mob.getEyeHeight() - 2.55f) < 0.05f, "Expected eyeHeight ~2.55, got=" + mob.getEyeHeight());
-                check(mob.getMaxHealth() == 48.0f, "Expected maxHealth 48.0, got=" + mob.getMaxHealth());
+                check(mob.getMaxHealth() == 80.0f, "Expected maxHealth 80.0, got=" + mob.getMaxHealth());
                 check(anchorPos.equals(mob.getAnchor()), "Chronophage must bind to its Anchor");
                 check(mob.distanceToSqr(player) >= 16.0, "Chronophage must spawn >=4 blocks from player");
                 check(field.getTemporalStress() == 0.0 && field.getRewindsSinceChronophage() == 0,
@@ -2810,19 +2812,38 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 check(field.getMode() == TimeMode.DILATION && Math.abs(field.getRadius() - 3.0) < 0.01,
                         "Chrono-Link propagation must not bypass Chronophage Anchor lock");
 
-                // 6. Stasis freeze outside Anchor boundary (and unfreeze back inside)
+                // 6. Stasis freeze outside Anchor boundary (invulnerable + unlocks Anchor + re-locks when radius grows)
                 double r = mob.getTetherRadius(field);
-                check(r >= 5.0, "Small anchor tether radius must be >= 5.0, got=" + r);
+                check(Math.abs(r - 3.0) < 0.01, "Anchor tether radius must match actual field radius (3.0), got=" + r);
                 mob.snapTo(anchorPos.getX() + 0.5 + r + 3.0, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
             });
             context.waitTicks(5);
             server((level, player) -> {
                 ChronophageEntity mob = mobRef.get();
+                ChronoAnchorBlockEntity anchorBe = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                ChronoField field = anchorBe.getOrCreateField(level);
                 check(mob.isFrozenInStasis(), "Chronophage outside Anchor radius must freeze in Stasis");
                 check(mob.getDeltaMovement().lengthSqr() < 1.0E-6, "Frozen Chronophage must have zero velocity");
                 check(mob.getTarget() == null, "Frozen Chronophage must drop its target");
+                check(!mob.hurtServer(level, level.damageSources().generic(), 10.0f),
+                        "Frozen Chronophage must be invulnerable to normal damage");
+                check(anchorBe.mayConfigure(player),
+                        "Anchor must unlock when Chronophage is frozen outside its radius");
 
-                // Move back inside Anchor radius -> must unfreeze cleanly
+                // Expand Anchor radius to cover the frozen Chronophage -> must re-lock and unfreeze
+                field.setSphereBounds(Vec3.atCenterOf(anchorPos), 8.0);
+                ChronoFieldManager.get(level).reindexField(field);
+                check(!anchorBe.mayConfigure(player),
+                        "Anchor must re-lock when expanded radius covers the Chronophage");
+            });
+            context.waitTicks(3);
+            server((level, player) -> {
+                ChronophageEntity mob = mobRef.get();
+                ChronoAnchorBlockEntity anchorBe = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
+                ChronoField field = anchorBe.getOrCreateField(level);
+                check(!mob.isFrozenInStasis(), "Chronophage covered by expanded Anchor radius must unfreeze");
+                field.setSphereBounds(Vec3.atCenterOf(anchorPos), 3.0);
+                ChronoFieldManager.get(level).reindexField(field);
                 mob.snapTo(anchorPos.getX() + 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
             });
             context.waitTicks(3);
@@ -2874,7 +2895,11 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 farCowRef.set(null);
                 mob.setTarget(null);
 
-                ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level).setActive(false);
+                // Keep Anchor operational at 1.0x (0 flux cost) so Chronophage stays active while 100% of drain is Chronophage via Flux Relay
+                ChronoField relayTestField = ((ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos)).getOrCreateField(level);
+                relayTestField.setMode(TimeMode.DILATION);
+                relayTestField.setConfiguredTimeScale(1.0);
+                relayTestField.setActive(true);
                 level.setBlock(adjCapPos, Blocks.AIR.defaultBlockState(), 3);
                 level.setBlock(relayPos, ModRegistry.FLUX_RELAY_BLOCK.defaultBlockState(), 3);
                 level.setBlock(farCapPos, ModRegistry.TEMPORAL_CAPACITOR_BLOCK.defaultBlockState(), 3);
@@ -2914,6 +2939,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                         m -> rift.getId().equals(m.getBoundFieldId()));
                 check(!riftMobs.isEmpty(), "Rift must spawn a Chronophage bound to the Rift");
                 ChronophageEntity riftMob = riftMobs.getFirst();
+                check(anchorPos.equals(riftMob.getAnchor()), "Rift Chronophage must stay bound to its origin Anchor for Flux drain");
                 mobRef.set(riftMob);
                 riftMob.snapTo(rift.getCenter().x + rift.getRadius() + 4.0, anchorPos.getY(), rift.getCenter().z, 0.0f, 0.0f);
             });

@@ -3,6 +3,7 @@ package com.chronofield.feature;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.FieldShape;
 import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.registry.ModEnchantments;
@@ -25,6 +26,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -83,11 +85,45 @@ public final class TemporalRiftSpawner {
             if (near == null) continue;
             double chance = BASE_SPAWN_CHANCE + REWIND_STRESS_BONUS * field.getRewindsSinceChronophage();
             if (level.getRandom().nextDouble() < chance) {
-                double riftBaseRadius = Math.max(4.0, Math.min(8.0, field.getRadius() - 3.0));
-                openRift(level, field.getCenter(), riftBaseRadius, cfg.riftDurationTicks, field);
+                double riftBaseRadius = Math.max(4.0, Math.min(8.0, field.getRadius() - 1.5));
+                Vec3 riftCenter = pickRiftCenterInside(field, level.getRandom());
+                openRift(level, riftCenter, riftBaseRadius, cfg.riftDurationTicks, field);
                 break;
             }
         }
+    }
+
+    /** Picks a random center point strictly inside the given Anchor field (sphere or box). */
+    public static Vec3 pickRiftCenterInside(ChronoField anchorField, RandomSource random) {
+        Vec3 c = anchorField.getCenter();
+        if (anchorField.getShape() == FieldShape.SPHERE) {
+            double maxHoriz = Math.max(0.0, anchorField.getRadius() - 1.0);
+            double angle = random.nextDouble() * (Math.PI * 2.0);
+            double dist = Math.sqrt(random.nextDouble()) * maxHoriz;
+            double maxDy = Math.min(2.0, Math.sqrt(Math.max(0.0, maxHoriz * maxHoriz - dist * dist)));
+            double dy = (random.nextDouble() * 2.0 - 1.0) * maxDy;
+            Vec3 candidate = new Vec3(c.x + Math.cos(angle) * dist, c.y + dy, c.z + Math.sin(angle) * dist);
+            return anchorField.contains(candidate.x, candidate.y, candidate.z) ? candidate : c;
+        }
+        AABB box = anchorField.getBoundingBox();
+        double mx = Math.min(0.5, box.getXsize() * 0.25);
+        double my = Math.min(0.5, box.getYsize() * 0.25);
+        double mz = Math.min(0.5, box.getZsize() * 0.25);
+        double minX = box.minX + mx;
+        double maxX = box.maxX - mx;
+        double minZ = box.minZ + mz;
+        double maxZ = box.maxZ - mz;
+        double minY = Math.max(box.minY + my, c.y - 2.5);
+        double maxY = Math.min(box.maxY - my, c.y + 2.5);
+        if (minY > maxY) {
+            minY = c.y;
+            maxY = c.y;
+        }
+        double x = minX + random.nextDouble() * Math.max(0.0, maxX - minX);
+        double y = minY + random.nextDouble() * Math.max(0.0, maxY - minY);
+        double z = minZ + random.nextDouble() * Math.max(0.0, maxZ - minZ);
+        Vec3 candidate = new Vec3(x, y, z);
+        return anchorField.contains(candidate.x, candidate.y, candidate.z) ? candidate : c;
     }
 
     public static ChronoField openRift(ServerLevel level, Vec3 center, double baseRadius, int durationTicks) {
@@ -104,13 +140,12 @@ public final class TemporalRiftSpawner {
         // Spawn 1 Enderman-scale Chronophage strictly inside the Rift on a spot with 3-block vertical headroom
         if (level.getDifficulty() != Difficulty.PEACEFUL && level.getGameRules().get(GameRules.SPAWN_MONSTERS)) {
             RandomSource rand = level.getRandom();
-            double spawnRadius = Math.min(rift.getRadius() - 0.5, 4.0);
-            var spot = ChronophageSpawner.findTallSpot(level, BlockPos.containing(center), Math.max(1.5, spawnRadius), null);
+            var spot = ChronophageSpawner.findTallSpotInside(level, rift, null);
             ChronophageEntity mob = ModRegistry.CHRONOPHAGE_ENTITY.create(level, EntitySpawnReason.EVENT);
             if (mob != null) {
-                double sx = spot != null ? spot.getX() + 0.5 : center.x + (rand.nextDouble() - 0.5) * 2.0;
+                double sx = spot != null ? spot.getX() + 0.5 : center.x;
                 double sy = spot != null ? spot.getY() : center.y;
-                double sz = spot != null ? spot.getZ() + 0.5 : center.z + (rand.nextDouble() - 0.5) * 2.0;
+                double sz = spot != null ? spot.getZ() + 0.5 : center.z;
                 mob.snapTo(sx, sy, sz, rand.nextFloat() * 360.0f, 0.0f);
                 mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.EVENT, null);
                 mob.setBoundFieldId(rift.getId());

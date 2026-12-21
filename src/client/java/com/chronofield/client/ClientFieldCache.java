@@ -110,6 +110,7 @@ public final class ClientFieldCache {
         public int linkedFollowerCount;
         public long anomalySeed;
         public int anomalyTick;
+        public double anomalyBaseRadius;
 
         ClientField(FieldSyncPayload p) {
             this.dimension = p.dimension();
@@ -169,8 +170,12 @@ public final class ClientFieldCache {
             this.linkedFieldId = p.linkedFieldId();
             this.linkedFollowerCount = p.linkedFollowerCount();
             this.anomalySeed = p.anomalySeed();
+            this.anomalyBaseRadius = p.anomalyBaseRadius();
             if (prevMode != TimeMode.ANOMALY || Math.abs(this.anomalyTick - p.anomalyTick()) > 2) {
                 this.anomalyTick = p.anomalyTick();
+            }
+            if (this.mode == TimeMode.ANOMALY && isOperational()) {
+                syncAnomalyRadius();
             }
 
             // Re-anchor client accumulator on mode/scale change or significant phase drift
@@ -236,6 +241,7 @@ public final class ClientFieldCache {
             }
             if (mode == TimeMode.ANOMALY) {
                 this.anomalyTick++;
+                syncAnomalyRadius();
                 this.clientAccumulator = 0.0;
                 this.clientTicksToRun = 1;
                 return;
@@ -248,6 +254,27 @@ public final class ClientFieldCache {
                 this.clientAccumulator = 0.0;
             }
             this.clientTicksToRun = ticks;
+        }
+
+        private void syncAnomalyRadius() {
+            double pulsed = AnomalyChaos.computePulsedRadius(this.anomalySeed, this.anomalyBaseRadius, this.anomalyTick);
+            this.radius = pulsed;
+            this.radiusSq = pulsed * pulsed;
+            this.minX = this.cx - pulsed;
+            this.minY = this.cy - pulsed;
+            this.minZ = this.cz - pulsed;
+            this.maxX = this.cx + pulsed;
+            this.maxY = this.cy + pulsed;
+            this.maxZ = this.cz + pulsed;
+            this.box = new AABB(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
+        }
+
+        public double computeRenderRadius(float partialTicks) {
+            if (mode == TimeMode.ANOMALY && isOperational()) {
+                double t = Math.max(0.0, (this.anomalyTick - 1) + partialTicks);
+                return AnomalyChaos.computePulsedRadius(this.anomalySeed, this.anomalyBaseRadius, t);
+            }
+            return this.radius;
         }
 
         /**

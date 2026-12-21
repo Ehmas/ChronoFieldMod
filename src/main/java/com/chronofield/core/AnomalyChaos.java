@@ -78,10 +78,54 @@ public final class AnomalyChaos {
         return raw;
     }
 
-    /** Oscillates smoothly across [baseRadius - 3.0, baseRadius + 3.0] with a minimum radius of 3.0 blocks. */
-    public static double computePulsedRadius(double baseRadius, long anomalyTick) {
-        double wave = 2.1 * Math.sin(anomalyTick * 0.075) + 0.9 * Math.sin(anomalyTick * 0.19 + 1.3);
-        return Math.max(3.0, baseRadius + Math.clamp(wave, -3.0, 3.0));
+    public static final double MAX_RADIUS_DELTA = 1.5;
+    private static final double RADIUS_SEGMENT_TICKS = 24.0;
+    private static final double MIN_WAYPOINT_STEP = 0.45;
+
+    /**
+     * Smoothly (C1-continuous quintic smootherstep) interpolates between seeded random radius
+     * offsets in [-1.5, +1.5], clamped to a minimum radius of 3.0 blocks.
+     */
+    public static double computePulsedRadius(long seed, double baseRadius, double anomalyTick) {
+        double t = Math.max(0.0, anomalyTick);
+        long seg = (long) Math.floor(t / RADIUS_SEGMENT_TICKS);
+        double u = (t - seg * RADIUS_SEGMENT_TICKS) / RADIUS_SEGMENT_TICKS;
+        double s = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+        double v0 = radiusWaypoint(seed, seg);
+        double v1 = radiusWaypoint(seed, seg + 1L);
+        double offset = v0 + (v1 - v0) * s;
+        return Math.max(3.0, baseRadius + Math.clamp(offset, -MAX_RADIUS_DELTA, MAX_RADIUS_DELTA));
+    }
+
+    public static double computePulsedRadius(long seed, double baseRadius, long anomalyTick) {
+        return computePulsedRadius(seed, baseRadius, (double) anomalyTick);
+    }
+
+    private static double radiusWaypoint(long seed, long seg) {
+        if (seg <= 0L) return 0.0;
+        double raw = rawRadiusOffset(seed, seg);
+        double prev = rawRadiusOffset(seed, seg - 1L);
+        if (Math.abs(raw - prev) >= MIN_WAYPOINT_STEP) {
+            return raw;
+        }
+        double unit = hashUnitDouble(mix64(seed ^ (seg * 0x94D049BB133111EBL) ^ 0xA24BAED4963EE407L));
+        if (prev >= 0.0) {
+            double upper = prev - MIN_WAYPOINT_STEP;
+            return -MAX_RADIUS_DELTA + unit * (upper + MAX_RADIUS_DELTA);
+        } else {
+            double lower = prev + MIN_WAYPOINT_STEP;
+            return lower + unit * (MAX_RADIUS_DELTA - lower);
+        }
+    }
+
+    private static double rawRadiusOffset(long seed, long seg) {
+        if (seg <= 0L) return 0.0;
+        double unit = hashUnitDouble(mix64(seed ^ (seg * 0xD1B54A32D192ED03L)));
+        return (unit * 2.0 - 1.0) * MAX_RADIUS_DELTA;
+    }
+
+    private static double hashUnitDouble(long hash) {
+        return ((hash >>> 11) * 0x1.0p-53);
     }
 
     private static long mix64(long z) {

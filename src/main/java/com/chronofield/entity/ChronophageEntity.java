@@ -5,6 +5,7 @@ import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.core.FieldShape;
 import com.chronofield.core.TimeMode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -17,11 +18,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -54,21 +58,37 @@ import java.util.Set;
 
 /**
  * Chronophage: an Enderman-scale (~2.9 blocks tall) faceless horror drawn by severely bent time.
- * It is bound to its Anchor or Temporal Rift field: it cannot walk out willingly, and if pushed
- * outside the field boundary it freezes completely in Stasis until brought back inside (or the
- * field disappears). Inside its area it drains Flux from adjacent and relayed capacitors and
- * attacks every living entity like a Wither, prioritizing survival/adventure players.
+ * It only lives actively inside an operational Anchor or Temporal Rift field: it cannot walk out
+ * willingly, and whenever it is outside any such field it freezes completely in Stasis like a
+ * statue (holding its last animation pose, immovable, and invulnerable to normal damage) until
+ * an Anchor or Rift field covers it again. Inside its area it drains Flux from adjacent and relayed
+ * capacitors and attacks every living entity like a Wither, prioritizing survival/adventure players.
  */
 public class ChronophageEntity extends Monster {
     /** Flux it drains per second while right next to its anchor (from adjacent and relayed capacitors combined). */
     public static final double FLUX_PER_SECOND = 40.0;
-    private static final double MIN_TETHER_RADIUS = 5.0;
     private static final double UNBOUND_TETHER_RADIUS = 12.0;
     private static final double EAT_RANGE_SQR = 3.5 * 3.5;
     private static final double PASSIVE_DRAIN_MULTIPLIER = 0.4;
 
     private static final EntityDataAccessor<Boolean> DATA_FROZEN_STASIS =
             SynchedEntityData.defineId(ChronophageEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Float> DATA_FROZEN_AGE =
+            SynchedEntityData.defineId(ChronophageEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_FROZEN_WALK_POS =
+            SynchedEntityData.defineId(ChronophageEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_FROZEN_WALK_SPEED =
+            SynchedEntityData.defineId(ChronophageEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_FROZEN_SWING =
+            SynchedEntityData.defineId(ChronophageEntity.class, EntityDataSerializers.FLOAT);
+
+    // Client-side transient pose cache (plain primitives so dedicated server stays clean)
+    public boolean clientHasRenderedUnfrozen;
+    public boolean clientHasCapturedFrozenPose;
+    public float clientFrozenAge, clientFrozenWalkPos, clientFrozenWalkSpeed, clientFrozenSwing;
+    public float clientFrozenBodyRot, clientFrozenHeadRot, clientFrozenXRot;
+    public float clientLastAge, clientLastWalkPos, clientLastWalkSpeed, clientLastSwing;
+    public float clientLastBodyRot, clientLastHeadRot, clientLastXRot;
 
     @Nullable
     private BlockPos anchor;
@@ -84,6 +104,10 @@ public class ChronophageEntity extends Monster {
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(DATA_FROZEN_STASIS, false);
+        builder.define(DATA_FROZEN_AGE, 0.0f);
+        builder.define(DATA_FROZEN_WALK_POS, 0.0f);
+        builder.define(DATA_FROZEN_WALK_SPEED, 0.0f);
+        builder.define(DATA_FROZEN_SWING, 0.0f);
     }
 
     public boolean isFrozenInStasis() {
@@ -94,9 +118,25 @@ public class ChronophageEntity extends Monster {
         this.entityData.set(DATA_FROZEN_STASIS, frozen);
     }
 
+    public float getFrozenAge() {
+        return this.entityData.get(DATA_FROZEN_AGE);
+    }
+
+    public float getFrozenWalkPos() {
+        return this.entityData.get(DATA_FROZEN_WALK_POS);
+    }
+
+    public float getFrozenWalkSpeed() {
+        return this.entityData.get(DATA_FROZEN_WALK_SPEED);
+    }
+
+    public float getFrozenSwing() {
+        return this.entityData.get(DATA_FROZEN_SWING);
+    }
+
     public static AttributeSupplier.Builder createAttributes() {
         return Monster.createMonsterAttributes()
-                .add(Attributes.MAX_HEALTH, 48.0)
+                .add(Attributes.MAX_HEALTH, 80.0)
                 .add(Attributes.MOVEMENT_SPEED, 0.28)
                 .add(Attributes.ATTACK_DAMAGE, 7.0)
                 .add(Attributes.FOLLOW_RANGE, 32.0)
@@ -141,26 +181,33 @@ public class ChronophageEntity extends Monster {
         return boundFieldId;
     }
 
+    public boolean isInsideField(ChronoField field) {
+        return field.contains(getX(), getY() + getBbHeight() * 0.5, getZ());
+    }
+
     @Nullable
-    private ChronoField resolveBoundField(ServerLevel level) {
+    private ChronoField findActiveContainingField(ServerLevel level) {
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
-        if (boundFieldId != null && manager != null) {
-            ChronoField byId = manager.getField(boundFieldId);
-            if (byId != null) {
-                return byId;
+        if (manager == null) return null;
+        List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(getX(), getZ());
+        if (candidates == null || candidates.isEmpty()) return null;
+
+        ChronoField bestRift = null;
+        ChronoField bestAnchor = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            ChronoField f = candidates.get(i);
+            if (!f.isOperational() || (f.getAnchorPos() == null && f.getMode() != TimeMode.ANOMALY)) continue;
+            if (!isInsideField(f)) continue;
+            if (boundFieldId != null && boundFieldId.equals(f.getId())) {
+                return f;
+            }
+            if (f.getMode() == TimeMode.ANOMALY) {
+                if (bestRift == null) bestRift = f;
+            } else if (bestAnchor == null) {
+                bestAnchor = f;
             }
         }
-        if (anchor != null && level.isLoaded(anchor)) {
-            if (!(level.getBlockEntity(anchor) instanceof ChronoAnchorBlockEntity anchorBe)) {
-                anchor = null;
-                return null;
-            }
-            String fieldId = anchorBe.getFieldId();
-            if (fieldId != null && manager != null) {
-                return manager.getField(fieldId);
-            }
-        }
-        return null;
+        return bestRift != null ? bestRift : bestAnchor;
     }
 
     public Vec3 getTetherCenter(@Nullable ChronoField field) {
@@ -169,21 +216,16 @@ public class ChronophageEntity extends Monster {
     }
 
     public double getTetherRadius(@Nullable ChronoField field) {
-        if (field != null && field.getMode() == TimeMode.ANOMALY) {
-            return Math.max(3.0, field.getRadius());
-        }
         if (field != null) {
-            return Math.max(field.getRadius(), MIN_TETHER_RADIUS);
+            return field.getRadius();
         }
         return UNBOUND_TETHER_RADIUS;
     }
 
     public boolean isWithinTether(Vec3 pos, ServerLevel level) {
-        ChronoField field = resolveBoundField(level);
-        if (field == null && anchor == null) return true;
-        Vec3 center = getTetherCenter(field);
-        double r = getTetherRadius(field);
-        return pos.distanceToSqr(center) <= r * r;
+        ChronoField field = findActiveContainingField(level);
+        if (field == null) return false;
+        return field.contains(pos.x, pos.y, pos.z);
     }
 
     private boolean isValidFieldTarget(LivingEntity target, ServerLevel level) {
@@ -194,12 +236,83 @@ public class ChronophageEntity extends Monster {
         if (target instanceof Player player && (player.isCreative() || player.isSpectator())) {
             return false;
         }
-        return isWithinTether(target.position(), level);
+        ChronoField field = findActiveContainingField(level);
+        return field != null && field.contains(target.getX(), target.getY() + target.getBbHeight() * 0.5, target.getZ());
     }
 
     @Override
     protected boolean isImmobile() {
         return isFrozenInStasis() || super.isImmobile();
+    }
+
+    @Override
+    public boolean isInvulnerableTo(ServerLevel level, DamageSource source) {
+        if (isFrozenInStasis() && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            return true;
+        }
+        return super.isInvulnerableTo(level, source);
+    }
+
+    @Override
+    public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+        if (isFrozenInStasis() && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            return false;
+        }
+        return super.hurtServer(level, source, amount);
+    }
+
+    @Override
+    public void knockback(double strength, double x, double z, DamageSource source, float damage, boolean applyResistance) {
+        if (isFrozenInStasis()) return;
+        super.knockback(strength, x, z, source, damage, applyResistance);
+    }
+
+    @Override
+    public boolean isPushable() {
+        return !isFrozenInStasis() && super.isPushable();
+    }
+
+    @Override
+    public void push(double x, double y, double z) {
+        if (isFrozenInStasis()) return;
+        super.push(x, y, z);
+    }
+
+    @Override
+    public void push(Entity entity) {
+        if (isFrozenInStasis()) return;
+        super.push(entity);
+    }
+
+    @Override
+    public boolean isPushedByFluid() {
+        return !isFrozenInStasis() && super.isPushedByFluid();
+    }
+
+    @Override
+    public void travel(Vec3 travelVector) {
+        if (isFrozenInStasis()) {
+            setDeltaMovement(Vec3.ZERO);
+            return;
+        }
+        super.travel(travelVector);
+    }
+
+    @Override
+    public void move(MoverType type, Vec3 movement) {
+        if (isFrozenInStasis()) return;
+        super.move(type, movement);
+    }
+
+    @Override
+    public boolean isAffectedByPotions() {
+        return !isFrozenInStasis() && super.isAffectedByPotions();
+    }
+
+    @Override
+    public void playAmbientSound() {
+        if (isFrozenInStasis()) return;
+        super.playAmbientSound();
     }
 
     @Override
@@ -211,10 +324,101 @@ public class ChronophageEntity extends Monster {
 
     private void lockFrozenPose() {
         setDeltaMovement(Vec3.ZERO);
-        this.yRotO = this.getYRot();
-        this.xRotO = this.getXRot();
+        setOldPosAndRot();
         this.yHeadRotO = this.yHeadRot;
         this.yBodyRotO = this.yBodyRot;
+    }
+
+    public static boolean shouldDrainFluxFromAnchor(
+            @Nullable BlockPos mobOriginAnchor,
+            @Nullable String originAnchorFieldId,
+            @Nullable ChronoField activeField
+    ) {
+        if (mobOriginAnchor == null || activeField == null || !activeField.isOperational()) {
+            return false;
+        }
+        if (mobOriginAnchor.equals(activeField.getAnchorPos())) {
+            return true;
+        }
+        if (activeField.getMode() == TimeMode.ANOMALY) {
+            String suppressedId = activeField.getSuppressedAnchorFieldId();
+            return suppressedId != null && suppressedId.equals(originAnchorFieldId);
+        }
+        return false;
+    }
+
+    private boolean canDrainFluxIn(ServerLevel level, ChronoField activeField) {
+        if (anchor == null || activeField == null) {
+            return false;
+        }
+        if (anchor.equals(activeField.getAnchorPos())) {
+            return shouldDrainFluxFromAnchor(anchor, null, activeField);
+        }
+        if (activeField.getMode() == TimeMode.ANOMALY
+                && level.isLoaded(anchor)
+                && level.getBlockEntity(anchor) instanceof ChronoAnchorBlockEntity anchorBe) {
+            return shouldDrainFluxFromAnchor(anchor, anchorBe.getFieldId(), activeField);
+        }
+        return false;
+    }
+
+    @Override
+    public void tick() {
+        if (!this.isAlive()) {
+            super.tick();
+            return;
+        }
+
+        if (!(level() instanceof ServerLevel serverLevel)) {
+            if (isFrozenInStasis()) {
+                if (getInterpolation().hasActiveInterpolation()) {
+                    var target = getInterpolation().target();
+                    setPos(target.position());
+                    setYRot(target.yRot());
+                    setXRot(target.xRot());
+                    getInterpolation().cancel();
+                }
+                lockFrozenPose();
+                return;
+            }
+            this.clientHasCapturedFrozenPose = false;
+            super.tick();
+            return;
+        }
+
+        if (serverLevel.getDifficulty() == Difficulty.PEACEFUL) {
+            this.discard();
+            return;
+        }
+
+        ChronoField activeField = findActiveContainingField(serverLevel);
+        if (activeField == null) {
+            if (!isFrozenInStasis()) {
+                this.entityData.set(DATA_FROZEN_AGE, (float) this.tickCount);
+                this.entityData.set(DATA_FROZEN_WALK_POS, this.walkAnimation.position());
+                this.entityData.set(DATA_FROZEN_WALK_SPEED, this.walkAnimation.speed());
+                this.entityData.set(DATA_FROZEN_SWING, getSwingAnimation(0.0f));
+                setFrozenInStasis(true);
+            }
+            setNoGravity(true);
+            setTarget(null);
+            getNavigation().stop();
+            lockFrozenPose();
+            if (this.getY() < serverLevel.getMinY() - 64) {
+                this.onBelowWorld();
+            }
+            if (serverLevel.getGameTime() % 8L == 0L) {
+                serverLevel.sendParticles(ParticleTypes.END_ROD, getX(), getY() + 1.4, getZ(), 2, 0.35, 0.85, 0.35, 0.01);
+                serverLevel.sendParticles(ParticleTypes.SNOWFLAKE, getX(), getY() + 1.4, getZ(), 2, 0.35, 0.85, 0.35, 0.01);
+            }
+            return;
+        }
+
+        if (isFrozenInStasis()) {
+            setFrozenInStasis(false);
+            setNoGravity(false);
+        }
+        super.tick();
     }
 
     @Override
@@ -222,70 +426,28 @@ public class ChronophageEntity extends Monster {
         if (!(level() instanceof ServerLevel level)) {
             if (isFrozenInStasis()) {
                 lockFrozenPose();
-                super.aiStep();
-                setDeltaMovement(Vec3.ZERO);
                 return;
             }
             super.aiStep();
             return;
         }
 
-        ChronoField field = resolveBoundField(level);
-
-        // If bound field disappeared and no anchor remains, release stasis cleanly
-        if (boundFieldId != null && field == null && anchor == null) {
-            boundFieldId = null;
-            if (isFrozenInStasis()) {
-                setFrozenInStasis(false);
-                setNoGravity(false);
-            }
+        ChronoField field = findActiveContainingField(level);
+        if (field == null) {
+            lockFrozenPose();
+            return;
         }
 
-        // Bound to an active Anchor or Temporal Rift
-        if (field != null) {
-            Vec3 center = getTetherCenter(field);
-            double r = getTetherRadius(field);
-            boolean outside = position().distanceToSqr(center) > r * r;
+        LivingEntity currentTarget = getTarget();
+        if (currentTarget != null && !isValidFieldTarget(currentTarget, level)) {
+            setTarget(null);
+        }
 
-            if (outside) {
-                if (!isFrozenInStasis()) {
-                    setFrozenInStasis(true);
-                }
-                setNoGravity(true);
-                setTarget(null);
-                getNavigation().stop();
-                lockFrozenPose();
-                if (tickCount % 6 == 0) {
-                    level.sendParticles(ParticleTypes.END_ROD, getX(), getY() + 1.4, getZ(), 2, 0.35, 0.85, 0.35, 0.01);
-                    level.sendParticles(ParticleTypes.SNOWFLAKE, getX(), getY() + 1.4, getZ(), 2, 0.35, 0.85, 0.35, 0.01);
-                }
-                super.aiStep();
-                setDeltaMovement(Vec3.ZERO);
-                return;
-            }
+        super.aiStep();
 
-            if (isFrozenInStasis()) {
-                setFrozenInStasis(false);
-                setNoGravity(false);
-            }
-
-            LivingEntity currentTarget = getTarget();
-            if (currentTarget != null && !isValidFieldTarget(currentTarget, level)) {
-                setTarget(null);
-            }
-
-            super.aiStep();
-
-            // Prevent willing exit from its Anchor/Rift boundary (external knockback/shrinking Rift can still push out -> Stasis!)
-            if (this.hurtTime == 0) {
-                preventWillingExit(center, r);
-            }
-        } else {
-            if (isFrozenInStasis()) {
-                setFrozenInStasis(false);
-                setNoGravity(false);
-            }
-            super.aiStep();
+        // Prevent willing exit from its Anchor/Rift boundary (external knockback/shrinking Rift can still push out -> Stasis!)
+        if (this.hurtTime == 0) {
+            preventWillingExit(field);
         }
 
         // Active Player priority + Wither-style field target acquisition every 10 ticks
@@ -304,17 +466,37 @@ public class ChronophageEntity extends Monster {
             }
         }
 
-        // Flux siphoning every second (adjacent + wirelessly relayed Capacitors)
-        if (anchor != null && tickCount % 20 == 0) {
+        // Flux siphoning every second: only from the Anchor this Chronophage originated from (even while its Rift is active)
+        if (tickCount % 20 == 0 && canDrainFluxIn(level, field)) {
             drainFlux(level);
         }
     }
 
-    private void preventWillingExit(Vec3 center, double r) {
-        double softLimit = Math.max(1.5, r - 0.25);
+    private void preventWillingExit(ChronoField field) {
         Vec3 pos = position();
         Vec3 vel = getDeltaMovement();
         Vec3 next = pos.add(vel);
+        if (field.getShape() == FieldShape.BOX) {
+            AABB inner = field.getBoundingBox().deflate(0.35, 0.0, 0.35);
+            double vx = vel.x;
+            double vz = vel.z;
+            boolean clamped = false;
+            if ((next.x < inner.minX && vx < 0.0) || (next.x > inner.maxX && vx > 0.0)) {
+                vx = 0.0;
+                clamped = true;
+            }
+            if ((next.z < inner.minZ && vz < 0.0) || (next.z > inner.maxZ && vz > 0.0)) {
+                vz = 0.0;
+                clamped = true;
+            }
+            if (clamped) {
+                setDeltaMovement(vx, vel.y, vz);
+                getNavigation().stop();
+            }
+            return;
+        }
+        Vec3 center = field.getCenter();
+        double softLimit = Math.max(1.0, field.getRadius() - 0.25);
         if (next.distanceToSqr(center) > softLimit * softLimit) {
             Vec3 fromCenter = pos.subtract(center);
             double horizLenSq = fromCenter.x * fromCenter.x + fromCenter.z * fromCenter.z;
@@ -332,17 +514,12 @@ public class ChronophageEntity extends Monster {
     }
 
     @Nullable
-    private Player findPriorityPlayer(ServerLevel level, @Nullable ChronoField field) {
-        boolean bounded = field != null || anchor != null;
-        Vec3 center = bounded ? getTetherCenter(field) : position();
-        double range = bounded ? getTetherRadius(field) : getAttributeValue(Attributes.FOLLOW_RANGE);
-        double rangeSq = range * range;
-
+    private Player findPriorityPlayer(ServerLevel level, ChronoField field) {
         ServerPlayer best = null;
         double bestDistSq = Double.MAX_VALUE;
         for (ServerPlayer player : level.players()) {
             if (!player.isAlive() || player.isCreative() || player.isSpectator() || player.isInvulnerable()) continue;
-            if (player.position().distanceToSqr(center) > rangeSq) continue;
+            if (!field.contains(player.getX(), player.getY() + player.getBbHeight() * 0.5, player.getZ())) continue;
             double dSq = distanceToSqr(player);
             if (dSq < bestDistSq) {
                 bestDistSq = dSq;
@@ -353,11 +530,8 @@ public class ChronophageEntity extends Monster {
     }
 
     @Nullable
-    private LivingEntity findFieldMobTarget(ServerLevel level, @Nullable ChronoField field) {
-        boolean bounded = field != null || anchor != null;
-        Vec3 center = bounded ? getTetherCenter(field) : position();
-        double range = bounded ? getTetherRadius(field) : getAttributeValue(Attributes.FOLLOW_RANGE);
-        AABB search = AABB.ofSize(center, range * 2.0, range * 2.0, range * 2.0);
+    private LivingEntity findFieldMobTarget(ServerLevel level, ChronoField field) {
+        AABB search = field.getBoundingBox();
         LivingEntity best = null;
         double bestDistSq = Double.MAX_VALUE;
         for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, search)) {
@@ -420,6 +594,13 @@ public class ChronophageEntity extends Monster {
         super.addAdditionalSaveData(output);
         if (anchor != null) output.putLong("Anchor", anchor.asLong());
         if (boundFieldId != null) output.putString("BoundFieldId", boundFieldId);
+        if (isFrozenInStasis()) {
+            output.putBoolean("FrozenStasis", true);
+            output.putFloat("FrozenAge", getFrozenAge());
+            output.putFloat("FrozenWalkPos", getFrozenWalkPos());
+            output.putFloat("FrozenWalkSpeed", getFrozenWalkSpeed());
+            output.putFloat("FrozenSwing", getFrozenSwing());
+        }
     }
 
     @Override
@@ -427,6 +608,14 @@ public class ChronophageEntity extends Monster {
         super.readAdditionalSaveData(input);
         anchor = input.getLong("Anchor").map(BlockPos::of).orElse(null);
         boundFieldId = input.getString("BoundFieldId").filter(s -> !s.isEmpty()).orElse(null);
+        boolean frozen = input.getBooleanOr("FrozenStasis", false);
+        setFrozenInStasis(frozen);
+        if (frozen) {
+            this.entityData.set(DATA_FROZEN_AGE, input.getFloatOr("FrozenAge", 0.0f));
+            this.entityData.set(DATA_FROZEN_WALK_POS, input.getFloatOr("FrozenWalkPos", 0.0f));
+            this.entityData.set(DATA_FROZEN_WALK_SPEED, input.getFloatOr("FrozenWalkSpeed", 0.0f));
+            this.entityData.set(DATA_FROZEN_SWING, input.getFloatOr("FrozenSwing", 0.0f));
+        }
     }
 
     @Override
@@ -463,10 +652,14 @@ public class ChronophageEntity extends Monster {
         @Override
         public boolean canUse() {
             if (isFrozenInStasis() || !(level() instanceof ServerLevel sl)) return false;
-            ChronoField field = resolveBoundField(sl);
+            ChronoField field = findActiveContainingField(sl);
             if (field == null) return false;
-            double maxR = Math.max(1.5, getTetherRadius(field) - 0.8);
-            return position().distanceToSqr(getTetherCenter(field)) > maxR * maxR;
+            if (field.getShape() == FieldShape.BOX) {
+                AABB inner = field.getBoundingBox().deflate(0.8, 0.0, 0.8);
+                return !inner.contains(getX(), field.getCenter().y, getZ());
+            }
+            double maxR = Math.max(1.0, field.getRadius() - 0.8);
+            return position().distanceToSqr(field.getCenter()) > maxR * maxR;
         }
 
         @Override
@@ -477,8 +670,11 @@ public class ChronophageEntity extends Monster {
         @Override
         public void start() {
             if (level() instanceof ServerLevel sl) {
-                Vec3 center = getTetherCenter(resolveBoundField(sl));
-                getNavigation().moveTo(center.x, center.y, center.z, 1.2);
+                ChronoField field = findActiveContainingField(sl);
+                if (field != null) {
+                    Vec3 center = field.getCenter();
+                    getNavigation().moveTo(center.x, center.y, center.z, 1.2);
+                }
             }
         }
     }
@@ -491,7 +687,13 @@ public class ChronophageEntity extends Monster {
 
         @Override
         public boolean canUse() {
-            return !isFrozenInStasis() && anchor != null && getTarget() == null
+            if (isFrozenInStasis() || anchor == null || getTarget() != null || !(level() instanceof ServerLevel sl)) {
+                return false;
+            }
+            ChronoField field = findActiveContainingField(sl);
+            return field != null
+                    && canDrainFluxIn(sl, field)
+                    && field.contains(anchor.getX() + 0.5, anchor.getY() + 0.5, anchor.getZ() + 0.5)
                     && distanceToSqr(Vec3.atCenterOf(anchor)) > EAT_RANGE_SQR;
         }
 
@@ -519,16 +721,15 @@ public class ChronophageEntity extends Monster {
             if (!(level() instanceof ServerLevel sl)) {
                 return super.getPosition();
             }
-            ChronoField field = resolveBoundField(sl);
+            ChronoField field = findActiveContainingField(sl);
             if (field == null) {
-                return super.getPosition();
+                return null;
             }
-            Vec3 center = getTetherCenter(field);
-            double maxR = Math.max(1.5, getTetherRadius(field) - 1.0);
-            double maxRSq = maxR * maxR;
+            Vec3 center = field.getCenter();
+            double maxR = Math.max(1.0, field.getRadius() - 1.0);
             for (int i = 0; i < 6; i++) {
                 Vec3 pos = DefaultRandomPos.getPosTowards(mob, (int) Math.ceil(Math.min(maxR, 8.0)), 4, center, Math.PI * 0.5);
-                if (pos != null && pos.distanceToSqr(center) <= maxRSq) {
+                if (pos != null && field.contains(pos.x, pos.y + getBbHeight() * 0.5, pos.z)) {
                     return pos;
                 }
             }

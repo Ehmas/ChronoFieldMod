@@ -188,14 +188,10 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
     public boolean hasLivingBoundChronophage(ServerLevel level) {
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         ChronoField field = manager != null ? manager.getField(fieldId) : null;
-        double searchR = Math.max(field != null ? field.getRadius() : 12.0, 12.0) + 16.0;
-        AABB search = AABB.ofSize(Vec3.atCenterOf(worldPosition), searchR * 2.0, searchR * 2.0, searchR * 2.0);
-        String riftId = field != null ? field.getSuppressedByRiftId() : null;
+        if (field == null || !field.isOperational()) return false;
+        AABB search = field.getBoundingBox().inflate(1.0);
         for (ChronophageEntity mob : level.getEntitiesOfClass(ChronophageEntity.class, search)) {
-            if (!mob.isAlive()) continue;
-            if (worldPosition.equals(mob.getAnchor())) return true;
-            String bf = mob.getBoundFieldId();
-            if (bf != null && (bf.equals(fieldId) || bf.equals(riftId))) return true;
+            if (mob.isAlive() && mob.isInsideField(field)) return true;
         }
         return false;
     }
