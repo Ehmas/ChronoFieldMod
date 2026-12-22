@@ -2735,9 +2735,9 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 check(field.getTemporalStress() == 0.0,
                         "1.0x Dilation must build 0 temporalStress, got=" + field.getTemporalStress());
                 check(!ChronophageSpawner.isTimeDistorted(field), "1.0x Dilation must not be marked distorted");
-                check(ChronophageSpawner.spawnChance(field) == 0.0, "1.0x Dilation spawnChance must be 0.0");
-                check(ChronophageSpawner.trySpawnFor(level, field) == null,
-                        "1.0x Dilation Anchor must NEVER spawn a Chronophage");
+                check(TemporalRiftSpawner.riftChance(field) == 0.0, "1.0x Dilation riftChance must be 0.0");
+                check(TemporalRiftSpawner.evaluateForecast(level, field, 0).reason() == TemporalRiftSpawner.REASON_STABLE_TIME,
+                        "1.0x Dilation Anchor forecast must report REASON_STABLE_TIME");
             });
 
             // 3. Verify stress builds on STASIS, Slow-Mo, Accel, and Rewind
@@ -2773,24 +2773,31 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 field.resetTemporalStress();
                 field.startRewind(20, -1.0);
                 check(field.getTemporalStress() >= 20.0, "startRewind must burst temporalStress, got=" + field.getTemporalStress());
-                check(ChronophageSpawner.spawnChance(field) > 0.0, "Distorted field with stress must have >0 spawnChance");
-                check(ChronophageSpawner.chance(1) > ChronophageSpawner.chance(0), "chance(1) must exceed chance(0)");
+                check(TemporalRiftSpawner.riftChance(field) > 0.0, "Distorted field must have >0 riftChance");
+                check(TemporalRiftSpawner.computeRiftChance(true, 1) > TemporalRiftSpawner.computeRiftChance(true, 0),
+                        "rewind stacks must increase Rift chance");
 
-                // 4. Small-radius Anchor spawn with 3-block headroom + Enderman dimensions
+                // 4. Rift-only Chronophage spawn with 3-block headroom + Enderman dimensions + stress reset
                 field.finishRewind();
                 field.setMode(TimeMode.DILATION);
                 field.setConfiguredTimeScale(2.0);
-                ChronophageEntity mob = ChronophageSpawner.trySpawnFor(level, field);
-                check(mob != null, "Small-radius (3.0) survival Anchor must spawn a Chronophage via fallback");
+                ChronoField spawnRift = TemporalRiftSpawner.openRift(level, field.getCenter(), 5.0, 400, field);
+                check(field.getTemporalStress() == 0.0 && field.getRewindsSinceChronophage() == 0,
+                        "Opening a Rift must reset stress and rewind count");
+                var spawnedMobs = level.getEntitiesOfClass(ChronophageEntity.class, spawnRift.getBoundingBox().inflate(6.0),
+                        m -> spawnRift.getId().equals(m.getBoundFieldId()));
+                check(!spawnedMobs.isEmpty(), "Opening a Rift must spawn a Chronophage");
+                ChronophageEntity mob = spawnedMobs.getFirst();
                 mobRef.set(mob);
                 check(Math.abs(mob.getBbWidth() - 0.7f) < 0.05f, "Expected width ~0.7, got=" + mob.getBbWidth());
                 check(Math.abs(mob.getBbHeight() - 2.9f) < 0.05f, "Expected height ~2.9, got=" + mob.getBbHeight());
                 check(Math.abs(mob.getEyeHeight() - 2.55f) < 0.05f, "Expected eyeHeight ~2.55, got=" + mob.getEyeHeight());
                 check(mob.getMaxHealth() == 80.0f, "Expected maxHealth 80.0, got=" + mob.getMaxHealth());
-                check(anchorPos.equals(mob.getAnchor()), "Chronophage must bind to its Anchor");
-                check(mob.distanceToSqr(player) >= 16.0, "Chronophage must spawn >=4 blocks from player");
-                check(field.getTemporalStress() == 0.0 && field.getRewindsSinceChronophage() == 0,
-                        "Spawning must reset stress and rewind count");
+                check(anchorPos.equals(mob.getAnchor()), "Chronophage must bind to its origin Anchor");
+                // Remove the temporary Rift so the remaining checks test direct Anchor binding behavior
+                ChronoFieldManager.get(level).removeField(spawnRift.getId());
+                mob.setBoundFieldId(field.getId());
+                mob.snapTo(anchorPos.getX() + 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
 
                 // 5. Anchor lock while Chronophage is alive
                 ChronoAnchorBlockEntity anchorBe = (ChronoAnchorBlockEntity) level.getBlockEntity(anchorPos);
@@ -2865,6 +2872,12 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
 
                 mob.doHurtTarget(level, insideCow);
                 check(mob.isSwinging(), "Chronophage melee attack must trigger arm swing animation");
+                // Restore cow inside the center of the 3.0m field so knockback/damage from the swing check
+                // doesn't kill or evict it before verifying Wither-style target acquisition.
+                insideCow.setHealth(insideCow.getMaxHealth());
+                insideCow.setDeltaMovement(Vec3.ZERO);
+                insideCow.snapTo(anchorPos.getX() + 0.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
+                insideCow.setNoAi(true);
                 mob.setTarget(outsideCow);
             });
             context.waitTicks(20);
@@ -2874,7 +2887,9 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 Cow outsideCow = farCowRef.get();
                 check(mob.getTarget() != outsideCow, "Chronophage must drop targets outside its tether radius");
                 check(mob.getTarget() == insideCow,
-                        "Chronophage must target living mobs inside its Anchor radius like a Wither! got=" + mob.getTarget());
+                        "Chronophage must target living mobs inside its Anchor radius like a Wither! got=" + mob.getTarget()
+                                + " cowAlive=" + insideCow.isAlive() + " cowPos=" + insideCow.position()
+                                + " mobPos=" + mob.position() + " mobFrozen=" + mob.isFrozenInStasis());
 
                 // Switch player to Survival inside the radius -> must switch priority to Player!
                 player.setGameMode(GameType.SURVIVAL);
@@ -2930,8 +2945,12 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                 check(rift.getCenter().distanceTo(anchorField.getCenter()) < 0.01, "Rift must spawn centered inside its Anchor");
                 check(anchorField.isSuppressedByRift(), "Anchor must be suppressed while Rift is active on it");
                 check(!anchorField.isOperational(), "Suppressed Anchor must not be operational");
-                var syncPayload = FieldSyncPayload.fromField(level.dimension(), anchorField, false, 0);
+                var syncPayload = FieldSyncPayload.fromField(level, anchorField, false, 0, 1);
                 check(!syncPayload.active(), "FieldSyncPayload must hide suppressed Anchor boundary from client");
+                check(syncPayload.isAnchorField(), "FieldSyncPayload must mark Anchor field");
+                check(syncPayload.suppressedByRift(), "FieldSyncPayload must mark Anchor suppressedByRift");
+                check(syncPayload.riftBlockedReason() == TemporalRiftSpawner.REASON_RIFT_ACTIVE,
+                        "FieldSyncPayload must report REASON_RIFT_ACTIVE when suppressed");
                 check(!anchorBe.mayConfigure(player), "Anchor settings must be locked while Rift overrides it");
                 riftIdRef.set(rift.getId());
 

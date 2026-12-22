@@ -4,7 +4,9 @@ import com.chronofield.client.ClientFieldCache;
 import com.chronofield.client.screen.ChronoAnchorScreen;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.item.PhaseCaliperItem;
+import com.chronofield.item.RiftBarometerItem;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -56,10 +58,22 @@ public final class PhaseCaliperHud {
         }
 
         // 2. Phase Caliper Inspection & Debug Telemetry HUD
+        int nextPanelY = 8;
         ItemStack caliper = getHeldCaliper(player);
-        if (caliper.isEmpty()) return;
+        if (!caliper.isEmpty()) {
+            nextPanelY = renderCaliperTelemetry(graphics, mc, player, caliper, inside);
+        }
 
-        renderCaliperTelemetry(graphics, mc, player, caliper, inside);
+        // 3. Rift Barometer HUD (only shown while holding it AND standing inside a Chrono Anchor field)
+        ItemStack barometer = getHeldBarometer(player);
+        if (!barometer.isEmpty()) {
+            ClientFieldCache.ClientField anchorField = ClientFieldCache.findAnchorFieldAt(
+                    player.getX(), player.getY() + player.getBbHeight() * 0.5, player.getZ()
+            );
+            if (anchorField != null) {
+                renderRiftBarometer(graphics, mc, anchorField, nextPanelY);
+            }
+        }
     }
 
     private static void renderFieldImmersionOverlay(
@@ -112,7 +126,7 @@ public final class PhaseCaliperHud {
         graphics.fill(w - t, t, w, h - t, borderColor);
     }
 
-    private static void renderCaliperTelemetry(
+    private static int renderCaliperTelemetry(
             GuiGraphicsExtractor graphics,
             Minecraft mc,
             Player player,
@@ -303,6 +317,107 @@ public final class PhaseCaliperHud {
             graphics.text(font, line.text(), panelX + 7, y, line.color());
             y += 11;
         }
+        return panelY + panelH + 4;
+    }
+
+    private static void renderRiftBarometer(
+            GuiGraphicsExtractor graphics,
+            Minecraft mc,
+            ClientFieldCache.ClientField field,
+            int panelY
+    ) {
+        Font font = mc.font;
+        List<HudLine> lines = new ArrayList<>(6);
+        int titleColor = 0xFFC084FC;
+        int borderCol = 0xCCA855F7;
+
+        lines.add(new HudLine(Component.translatable("hud.chronofield.barometer.title"), titleColor));
+        lines.add(new HudLine(Component.translatable("hud.chronofield.barometer.anchor", field.id), COLOR_NORMAL));
+
+        if (field.suppressedByRift || field.riftBlockedReason == TemporalRiftSpawner.REASON_RIFT_ACTIVE) {
+            borderCol = 0xFFE11D48;
+            lines.add(new HudLine(Component.translatable("hud.chronofield.barometer.rift_active"), COLOR_ALERT));
+            lines.add(new HudLine(Component.translatable("hud.chronofield.barometer.rift_active_hint"), COLOR_WARN));
+        } else if (field.riftBlockedReason == TemporalRiftSpawner.REASON_ELIGIBLE && field.riftChancePerCheck > 0.0f) {
+            double pct = field.riftChancePerCheck * 100.0;
+            int chanceColor = pct >= 28.0 ? COLOR_ALERT : (pct >= 12.0 ? COLOR_WARN : 0xFF38BDF8);
+            borderCol = pct >= 28.0 ? 0xFFE11D48 : (pct >= 12.0 ? 0xCCFBBF24 : 0xCCA855F7);
+
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.barometer.chance", formatPercent(pct)),
+                    chanceColor
+            ));
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.barometer.next_check", formatDurationTicks(field.riftTicksUntilCheck)),
+                    COLOR_NORMAL
+            ));
+            long etaTicks = TemporalRiftSpawner.estimateExpectedTicks(
+                    field.riftChancePerCheck, field.riftCheckIntervalTicks, field.riftTicksUntilCheck);
+            if (etaTicks >= 0L) {
+                lines.add(new HudLine(
+                        Component.translatable("hud.chronofield.barometer.eta", formatDurationTicks(etaTicks)),
+                        chanceColor
+                ));
+            }
+            int bonusPct = (int) Math.round(field.riftRewindStacks * TemporalRiftSpawner.REWIND_STRESS_BONUS * 100.0);
+            lines.add(new HudLine(
+                    Component.translatable("hud.chronofield.barometer.stress", field.riftRewindStacks, bonusPct),
+                    field.riftRewindStacks > 0 ? COLOR_WARN : COLOR_NORMAL
+            ));
+        } else {
+            lines.add(new HudLine(Component.translatable("hud.chronofield.barometer.chance_zero"), COLOR_NORMAL));
+            lines.add(new HudLine(barometerReasonText(field.riftBlockedReason), COLOR_WARN));
+        }
+
+        int panelX = 8;
+        int maxTextWidth = 0;
+        for (HudLine line : lines) {
+            maxTextWidth = Math.max(maxTextWidth, font.width(line.text()));
+        }
+        int panelW = maxTextWidth + 14;
+        int panelH = lines.size() * 11 + 10;
+
+        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, 0xB00B1220);
+        graphics.outline(panelX, panelY, panelW, panelH, borderCol);
+
+        int y = panelY + 6;
+        for (HudLine line : lines) {
+            graphics.text(font, line.text(), panelX + 7, y, line.color());
+            y += 11;
+        }
+    }
+
+    private static Component barometerReasonText(byte reason) {
+        return switch (reason) {
+            case TemporalRiftSpawner.REASON_DISABLED -> Component.translatable("hud.chronofield.barometer.reason.disabled");
+            case TemporalRiftSpawner.REASON_PEACEFUL_OR_NO_SPAWN -> Component.translatable("hud.chronofield.barometer.reason.peaceful");
+            case TemporalRiftSpawner.REASON_CAP_REACHED -> Component.translatable("hud.chronofield.barometer.reason.cap_reached");
+            case TemporalRiftSpawner.REASON_SAFE_FIELD -> Component.translatable("hud.chronofield.barometer.reason.safe");
+            case TemporalRiftSpawner.REASON_STABLE_TIME -> Component.translatable("hud.chronofield.barometer.reason.stable");
+            case TemporalRiftSpawner.REASON_NO_SURVIVAL_PLAYER -> Component.translatable("hud.chronofield.barometer.reason.no_survival");
+            default -> Component.translatable("hud.chronofield.barometer.reason.inactive");
+        };
+    }
+
+    private static String formatPercent(double pct) {
+        return Math.abs(pct - Math.rint(pct)) < 0.05
+                ? String.format(Locale.ROOT, "%.0f", pct)
+                : String.format(Locale.ROOT, "%.1f", pct);
+    }
+
+    private static String formatDurationTicks(long ticks) {
+        long totalSeconds = Math.max(0L, (ticks + 10L) / 20L);
+        if (totalSeconds < 60L) {
+            return totalSeconds + "s";
+        }
+        long minutes = totalSeconds / 60L;
+        long seconds = totalSeconds % 60L;
+        if (minutes < 60L) {
+            return seconds == 0L ? (minutes + "m") : (minutes + "m " + seconds + "s");
+        }
+        long hours = minutes / 60L;
+        long remMinutes = minutes % 60L;
+        return remMinutes == 0L ? (hours + "h") : (hours + "h " + remMinutes + "m");
     }
 
     private static ItemStack getHeldCaliper(Player player) {
@@ -310,6 +425,16 @@ public final class PhaseCaliperHud {
             return player.getMainHandItem();
         }
         if (player.getOffhandItem().getItem() instanceof PhaseCaliperItem) {
+            return player.getOffhandItem();
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack getHeldBarometer(Player player) {
+        if (player.getMainHandItem().getItem() instanceof RiftBarometerItem) {
+            return player.getMainHandItem();
+        }
+        if (player.getOffhandItem().getItem() instanceof RiftBarometerItem) {
             return player.getOffhandItem();
         }
         return ItemStack.EMPTY;

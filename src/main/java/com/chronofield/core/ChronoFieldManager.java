@@ -5,6 +5,7 @@ import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.causality.TickSnapshot;
 import com.chronofield.causality.WorldEventDelta;
 import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.loop.LoopRecorder;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.EntityTimeOverridePayload;
@@ -651,8 +652,14 @@ public final class ChronoFieldManager {
 
     public static void releaseEntityDilationEverywhere(UUID entityId) {
         for (ChronoFieldManager mgr : MANAGERS.values()) {
-            mgr.entityDilations.remove(entityId);
+            boolean removed = mgr.entityDilations.remove(entityId) != null;
             mgr.syncedImmuneMobs.remove(entityId);
+            if (removed) {
+                Entity e = mgr.level.getEntity(entityId);
+                if (e != null) {
+                    mgr.broadcastEntityTimeOverride(e, 1.0f, 0);
+                }
+            }
         }
     }
 
@@ -1152,8 +1159,13 @@ public final class ChronoFieldManager {
                 // Every SYNC_REFRESH_ROUNDS rounds all of them go out anyway, for the tick-time telemetry.
                 boolean refresh = ++syncRoundsSinceRefresh >= SYNC_REFRESH_ROUNDS;
                 if (refresh) syncRoundsSinceRefresh = 0;
+                int activeRifts = countActiveRifts();
                 for (ChronoField field : allFields) {
                     int followers = followerCounts != null ? followerCounts.getOrDefault(field.getId(), 0) : 0;
+                    TemporalRiftSpawner.RiftForecast forecast = field.getAnchorPos() != null
+                            ? TemporalRiftSpawner.evaluateForecast(level, field, activeRifts)
+                            : TemporalRiftSpawner.RiftForecast.NONE;
+                    byte riftReason = forecast.reason();
                     // Running slow or fractional Dilation keeps the tight resync: clients step its tick
                     // accumulator themselves and would drift. At 1x, 2x, 3x... the accumulator stays at zero.
                     double scale = field.getEffectiveTimeScale();
@@ -1161,17 +1173,17 @@ public final class ChronoFieldManager {
                             (field.getMode() == TimeMode.DILATION && Math.abs(scale - Math.rint(scale)) > 1.0E-6)
                             || field.getMode() == TimeMode.ANOMALY);
                     long[] prevSig = lastSyncSignature.get(field.getId());
-                    boolean sigChanged = updateSyncSignature(field, followers, prevSig);
+                    boolean sigChanged = updateSyncSignature(field, followers, riftReason, prevSig);
                     if (prevSig == null) {
                         prevSig = new long[2];
-                        computeSyncSignature(field, followers, prevSig);
+                        computeSyncSignature(field, followers, riftReason, prevSig);
                         lastSyncSignature.put(field.getId(), prevSig);
                         sigChanged = true;
                     }
                     if (refresh || clientsStepIt || sigChanged) {
-                        broadcastFieldSync(field, followers);
+                        broadcastFieldSync(field, followers, forecast);
                     } else {
-                        syncNewlyEnteredOrChangedPlayers(field, followers);
+                        syncNewlyEnteredOrChangedPlayers(field, followers, forecast);
                     }
                 }
                 if (lastSyncSignature.size() > allFields.size()) {
@@ -1189,15 +1201,25 @@ public final class ChronoFieldManager {
      * tick time, flux noise below one unit, and rewind history only to the second.
      * Per-player range entry and exemption changes are tracked separately in {@link #syncedPlayersByField}.
      */
-    private boolean updateSyncSignature(ChronoField field, int followers, @Nullable long[] prev) {
+    private int countActiveRifts() {
+        int count = 0;
+        for (ChronoField field : savedData.getFieldsMap().values()) {
+            if (field.getMode() == TimeMode.ANOMALY) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean updateSyncSignature(ChronoField field, int followers, byte riftReason, @Nullable long[] prev) {
         if (prev == null) return true;
         long old0 = prev[0];
         long old1 = prev[1];
-        computeSyncSignature(field, followers, prev);
+        computeSyncSignature(field, followers, riftReason, prev);
         return prev[0] != old0 || prev[1] != old1;
     }
 
-    private static void computeSyncSignature(ChronoField field, int followers, long[] out) {
+    private static void computeSyncSignature(ChronoField field, int followers, byte riftReason, long[] out) {
         LoopRecorder loop = field.getLoopRecorder();
         Vec3 c = field.getCenter();
         AABB b = field.getBoundingBox();
@@ -1234,8 +1256,13 @@ public final class ChronoFieldManager {
                 | (field.isCreativeMode() ? (1L << 23) : 0L)
                 | (field.getCausalityRecorder().recordedTickCount() > 0 ? (1L << 24) : 0L)
                 | (field.isSuppressedByRift() ? (1L << 25) : 0L)
+                | (field.getAnchorPos() != null ? (1L << 26) : 0L)
+                | (field.isStructurePowered() ? (1L << 27) : 0L)
+                | (((long) field.getRewindsSinceChronophage() & 0xFL) << 28)
                 | ((long) Float.floatToIntBits(loop.getProgress()) << 32);
         h1 = mix64(h1, packedFlags);                           h2 = mix64b(h2, packedFlags);
+        long packedRift = (riftReason & 0xFFL);
+        h1 = mix64(h1, packedRift);                            h2 = mix64b(h2, packedRift);
         long packedInts1 = ((long) field.getMaxRewindTicks() << 32)
                 | (field.getRewindRemainingTicks() & 0xFFFFFFFFL);
         h1 = mix64(h1, packedInts1);                           h2 = mix64b(h2, packedInts1);
@@ -1335,10 +1362,14 @@ public final class ChronoFieldManager {
 
     public void syncAllToPlayer(ServerPlayer player) {
         ResourceKey<Level> dim = level.dimension();
+        int activeRifts = countActiveRifts();
         for (ChronoField field : savedData.getFieldsMap().values()) {
             boolean exempt = field.isPlayerFieldExempt(player);
+            TemporalRiftSpawner.RiftForecast forecast = field.getAnchorPos() != null
+                    ? TemporalRiftSpawner.evaluateForecast(level, field, activeRifts)
+                    : TemporalRiftSpawner.RiftForecast.NONE;
             ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(
-                    dim, field, exempt, countLinkedFollowers(field.getId())));
+                    dim, field, exempt, countLinkedFollowers(field.getId()), forecast));
             double maxDist = field.getRadius() + 128.0;
             if (player.position().distanceToSqr(field.getCenter()) <= maxDist * maxDist) {
                 syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>()).put(player.getUUID(), exempt);
@@ -1370,10 +1401,13 @@ public final class ChronoFieldManager {
 
     public void broadcastFieldSync(ChronoField field) {
         if (level.players().isEmpty()) return;
-        broadcastFieldSync(field, countLinkedFollowers(field.getId()));
+        TemporalRiftSpawner.RiftForecast forecast = field.getAnchorPos() != null
+                ? TemporalRiftSpawner.evaluateForecast(level, field, countActiveRifts())
+                : TemporalRiftSpawner.RiftForecast.NONE;
+        broadcastFieldSync(field, countLinkedFollowers(field.getId()), forecast);
     }
 
-    private void broadcastFieldSync(ChronoField field, int followers) {
+    private void broadcastFieldSync(ChronoField field, int followers, TemporalRiftSpawner.RiftForecast forecast) {
         ResourceKey<Level> dim = level.dimension();
         double maxDist = field.getRadius() + 128.0;
         double maxDistSq = maxDist * maxDist;
@@ -1382,7 +1416,7 @@ public final class ChronoFieldManager {
         for (ServerPlayer player : level.players()) {
             if (player.position().distanceToSqr(field.getCenter()) <= maxDistSq) {
                 boolean exempt = field.isPlayerFieldExempt(player);
-                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers));
+                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers, forecast));
                 synced.put(player.getUUID(), exempt);
                 fieldSyncPacketsSent++;
             }
@@ -1393,7 +1427,7 @@ public final class ChronoFieldManager {
      * Sends an idle field only to players who newly entered its sync range or whose exemption
      * status changed (e.g. toggling Spectator mode), avoiding redundant broadcasts to other players.
      */
-    private void syncNewlyEnteredOrChangedPlayers(ChronoField field, int followers) {
+    private void syncNewlyEnteredOrChangedPlayers(ChronoField field, int followers, TemporalRiftSpawner.RiftForecast forecast) {
         Map<UUID, Boolean> synced = syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>(4));
         ResourceKey<Level> dim = level.dimension();
         Vec3 center = field.getCenter();
@@ -1408,7 +1442,7 @@ public final class ChronoFieldManager {
                 boolean exempt = field.isPlayerFieldExempt(player);
                 Boolean prev = synced.get(player.getUUID());
                 if (prev == null || prev != exempt) {
-                    ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers));
+                    ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers, forecast));
                     synced.put(player.getUUID(), exempt);
                     fieldSyncPacketsSent++;
                 }
@@ -1417,7 +1451,10 @@ public final class ChronoFieldManager {
             }
         }
         if (synced.size() > level.players().size()) {
-            synced.keySet().removeIf(uuid -> level.getServer().getPlayerList().getPlayer(uuid) == null);
+            synced.keySet().removeIf(uuid -> {
+                ServerPlayer p = level.getServer().getPlayerList().getPlayer(uuid);
+                return p == null || p.level() != level;
+            });
         }
     }
 

@@ -33,14 +33,36 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /**
- * Survival-only chaotic Temporal Rift ({@link TimeMode#ANOMALY}) event spawner and closer.
+ * Survival-only chaotic Temporal Rift ({@link TimeMode#ANOMALY}) event spawner, closer, and read-only forecaster.
+ * Chronophages only emerge when a Temporal Rift opens over a distorted Anchor field.
  * Never spawns in creative-only worlds or for creative fields.
  * Collapsing a Rift with a Phase Caliper drops Amethyst Shards, Echo Shards, and a ChronoField Enchanted Book.
  */
 public final class TemporalRiftSpawner {
-    private static final double BASE_SPAWN_CHANCE = 0.04;
-    private static final double REWIND_STRESS_BONUS = 0.08;
-    private static final double PLAYER_RANGE = 24.0;
+    public static final double BASE_SPAWN_CHANCE = 0.04;
+    public static final double REWIND_STRESS_BONUS = 0.08;
+    public static final double PLAYER_RANGE = 24.0;
+
+    public static final byte REASON_ELIGIBLE = 0;
+    public static final byte REASON_RIFT_ACTIVE = 1;
+    public static final byte REASON_DISABLED = 2;
+    public static final byte REASON_PEACEFUL_OR_NO_SPAWN = 3;
+    public static final byte REASON_CAP_REACHED = 4;
+    public static final byte REASON_INACTIVE = 5;
+    public static final byte REASON_SAFE_FIELD = 6;
+    public static final byte REASON_STABLE_TIME = 7;
+    public static final byte REASON_NO_SURVIVAL_PLAYER = 8;
+
+    public record RiftForecast(
+            byte reason,
+            float chancePerCheck,
+            int rewindStacks,
+            int checkIntervalTicks,
+            int ticksUntilCheck
+    ) {
+        public static final RiftForecast NONE = new RiftForecast(REASON_INACTIVE, 0.0f, 0, 1200, 1200);
+    }
+
     private static final List<ResourceKey<Enchantment>> REWARD_BOOKS = List.of(
             ModEnchantments.TEMPORAL_WARD,
             ModEnchantments.TIME_SIPHON,
@@ -50,6 +72,79 @@ public final class TemporalRiftSpawner {
     );
 
     private TemporalRiftSpawner() {}
+
+    public static int checkIntervalTicks() {
+        return Math.max(200, ChronoFieldConfig.get().riftCheckIntervalTicks);
+    }
+
+    /** Exact eligibility check matching {@link #tick(ServerLevel)}. */
+    public static boolean isFieldEligibleForRift(ChronoField field) {
+        return !field.isTemporary()
+                && !field.isCreativeMode()
+                && !field.isStructurePowered()
+                && field.isOperational()
+                && !field.isSuppressedByRift()
+                && field.getMode() != TimeMode.ANOMALY
+                && ChronophageSpawner.isTimeDistorted(field);
+    }
+
+    public static double computeRiftChance(boolean eligible, int rewindsSinceChronophage) {
+        if (!eligible) return 0.0;
+        return Math.min(1.0, BASE_SPAWN_CHANCE + REWIND_STRESS_BONUS * Math.max(0, rewindsSinceChronophage));
+    }
+
+    public static double riftChance(ChronoField field) {
+        return computeRiftChance(isFieldEligibleForRift(field), field.getRewindsSinceChronophage());
+    }
+
+    public static int ticksUntilNextCheck(long gameTime, int intervalTicks) {
+        if (intervalTicks <= 0) return 0;
+        long mod = Math.floorMod(gameTime, intervalTicks);
+        int rem = (int) (intervalTicks - mod);
+        return rem <= 0 ? intervalTicks : rem;
+    }
+
+    /** Expected wait time (in ticks) under a geometric distribution of opening checks. */
+    public static long estimateExpectedTicks(double chancePerCheck, int intervalTicks, int ticksUntilNextCheck) {
+        if (chancePerCheck <= 0.0 || intervalTicks <= 0) return -1L;
+        double clampedP = Math.min(1.0, chancePerCheck);
+        return Math.round(ticksUntilNextCheck + (1.0 / clampedP - 1.0) * intervalTicks);
+    }
+
+    /** Read-only forecast describing whether and with what probability a Rift can open on {@code field}. */
+    public static RiftForecast evaluateForecast(ServerLevel level, ChronoField field, int activeRifts) {
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        int interval = checkIntervalTicks();
+        int ticksUntil = ticksUntilNextCheck(level.getGameTime(), interval);
+        int rewinds = field.getRewindsSinceChronophage();
+
+        if (field.isSuppressedByRift()) {
+            return new RiftForecast(REASON_RIFT_ACTIVE, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (!cfg.enableTemporalRifts || cfg.maxRiftsPerDimension <= 0) {
+            return new RiftForecast(REASON_DISABLED, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (level.getDifficulty() == Difficulty.PEACEFUL || !level.getGameRules().get(GameRules.SPAWN_MONSTERS)) {
+            return new RiftForecast(REASON_PEACEFUL_OR_NO_SPAWN, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (field.isCreativeMode() || field.isStructurePowered() || field.isTemporary()) {
+            return new RiftForecast(REASON_SAFE_FIELD, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (!field.isOperational()) {
+            return new RiftForecast(REASON_INACTIVE, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (field.getMode() == TimeMode.ANOMALY || !ChronophageSpawner.isTimeDistorted(field)) {
+            return new RiftForecast(REASON_STABLE_TIME, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (activeRifts >= cfg.maxRiftsPerDimension) {
+            return new RiftForecast(REASON_CAP_REACHED, 0.0f, rewinds, interval, ticksUntil);
+        }
+        if (survivalPlayerNear(level, field.getCenter(), field.getRadius() + PLAYER_RANGE) == null) {
+            return new RiftForecast(REASON_NO_SURVIVAL_PLAYER, 0.0f, rewinds, interval, ticksUntil);
+        }
+        float chance = (float) computeRiftChance(true, rewinds);
+        return new RiftForecast(REASON_ELIGIBLE, chance, rewinds, interval, ticksUntil);
+    }
 
     public static void tick(ServerLevel level) {
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
@@ -66,7 +161,7 @@ public final class TemporalRiftSpawner {
 
         ChronoFieldConfig cfg = ChronoFieldConfig.get();
         if (!cfg.enableTemporalRifts) return;
-        if (gameTime % Math.max(200, cfg.riftCheckIntervalTicks) != 0L) return;
+        if (gameTime % checkIntervalTicks() != 0L) return;
         if (level.getDifficulty() == Difficulty.PEACEFUL || !level.getGameRules().get(GameRules.SPAWN_MONSTERS)) return;
 
         int activeRifts = 0;
@@ -76,14 +171,12 @@ public final class TemporalRiftSpawner {
         if (activeRifts >= cfg.maxRiftsPerDimension) return;
 
         for (ChronoField field : manager.getAllFields()) {
-            if (field.isTemporary() || field.isCreativeMode() || field.isStructurePowered() || !field.isOperational()
-                    || field.isSuppressedByRift()
-                    || field.getMode() == TimeMode.ANOMALY || !ChronophageSpawner.isTimeDistorted(field)) {
+            if (!isFieldEligibleForRift(field)) {
                 continue;
             }
             ServerPlayer near = survivalPlayerNear(level, field.getCenter(), field.getRadius() + PLAYER_RANGE);
             if (near == null) continue;
-            double chance = BASE_SPAWN_CHANCE + REWIND_STRESS_BONUS * field.getRewindsSinceChronophage();
+            double chance = computeRiftChance(true, field.getRewindsSinceChronophage());
             if (level.getRandom().nextDouble() < chance) {
                 double riftBaseRadius = Math.max(4.0, Math.min(8.0, field.getRadius() - 1.5));
                 Vec3 riftCenter = pickRiftCenterInside(field, level.getRandom());
@@ -132,6 +225,9 @@ public final class TemporalRiftSpawner {
 
     public static ChronoField openRift(ServerLevel level, Vec3 center, double baseRadius, int durationTicks,
                                        @Nullable ChronoField sourceAnchorField) {
+        if (sourceAnchorField != null) {
+            sourceAnchorField.resetRewindsSinceChronophage();
+        }
         ChronoField rift = ChronoFieldManager.get(level).createTemporalRift(center, baseRadius, durationTicks, sourceAnchorField);
         level.sendParticles(ParticleTypes.REVERSE_PORTAL, center.x, center.y, center.z, 40, 2.5, 2.5, 2.5, 0.12);
         level.sendParticles(ParticleTypes.END_ROD, center.x, center.y, center.z, 25, 2.0, 2.0, 2.0, 0.08);
@@ -140,7 +236,11 @@ public final class TemporalRiftSpawner {
         // Spawn 1 Enderman-scale Chronophage strictly inside the Rift on a spot with 3-block vertical headroom
         if (level.getDifficulty() != Difficulty.PEACEFUL && level.getGameRules().get(GameRules.SPAWN_MONSTERS)) {
             RandomSource rand = level.getRandom();
-            var spot = ChronophageSpawner.findTallSpotInside(level, rift, null);
+            ServerPlayer avoid = survivalPlayerNear(level, center, baseRadius + PLAYER_RANGE);
+            var spot = ChronophageSpawner.findTallSpotInside(level, rift, avoid);
+            if (spot == null && avoid != null) {
+                spot = ChronophageSpawner.findTallSpotInside(level, rift, null);
+            }
             ChronophageEntity mob = ModRegistry.CHRONOPHAGE_ENTITY.create(level, EntitySpawnReason.EVENT);
             if (mob != null) {
                 double sx = spot != null ? spot.getX() + 0.5 : center.x;

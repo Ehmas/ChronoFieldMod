@@ -121,7 +121,8 @@ public final class TimeDebts {
             Map.Entry<UUID, Debt> entry = it.next();
             Debt debt = entry.getValue();
             ServerLevel level = server.getLevel(debt.dimension);
-            if (level == null || !(level.getEntity(entry.getKey()) instanceof LivingEntity victim) || !victim.isAlive()) {
+            if (level == null || !(level.getEntity(entry.getKey()) instanceof LivingEntity victim) || !victim.isAlive()
+                    || (victim instanceof Player p && (p.isCreative() || p.isSpectator()))) {
                 it.remove();
                 continue;
             }
@@ -140,6 +141,7 @@ public final class TimeDebts {
 
     private static void land(ServerLevel level, LivingEntity victim, Debt debt) {
         ServerPlayer attacker = level.getServer().getPlayerList().getPlayer(debt.attacker);
+        if (victim instanceof Player vp && attacker != null && !attacker.canHarmPlayer(vp)) return;
         // The kept source names its attacker; one who left gets no credit for the blow
         DamageSource source = attacker != null && attacker.level() == level ? debt.source : level.damageSources().magic();
         landing = true;
@@ -174,6 +176,10 @@ public final class TimeDebts {
     public static int hitsOn(UUID victim) {
         Debt debt = DEBTS.get(victim);
         return debt == null ? 0 : debt.hits;
+    }
+
+    public static void forget(UUID entityId) {
+        DEBTS.remove(entityId);
     }
 
     public static void clearAll() {

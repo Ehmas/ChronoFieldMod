@@ -7,6 +7,7 @@ import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.loop.LoopRecorder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -14,6 +15,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
@@ -63,7 +65,15 @@ public record FieldSyncPayload(
         int linkedFollowerCount,
         long anomalySeed,
         int anomalyTick,
-        double anomalyBaseRadius
+        double anomalyBaseRadius,
+        boolean isAnchorField,
+        boolean suppressedByRift,
+        boolean structurePowered,
+        byte riftBlockedReason,
+        float riftChancePerCheck,
+        int riftRewindStacks,
+        int riftCheckIntervalTicks,
+        int riftTicksUntilCheck
 ) implements CustomPacketPayload {
 
     public static final Type<FieldSyncPayload> TYPE = new Type<>(
@@ -73,7 +83,17 @@ public record FieldSyncPayload(
     public static final StreamCodec<RegistryFriendlyByteBuf, FieldSyncPayload> STREAM_CODEC =
             StreamCodec.of(FieldSyncPayload::write, FieldSyncPayload::read);
 
-    public static FieldSyncPayload fromField(ResourceKey<Level> dimension, ChronoField field, boolean localPlayerExempt, int linkedFollowerCount) {
+    public static FieldSyncPayload fromField(ServerLevel level, ChronoField field, boolean localPlayerExempt,
+                                             int linkedFollowerCount, int activeRifts) {
+        TemporalRiftSpawner.RiftForecast forecast = field.getAnchorPos() != null
+                ? TemporalRiftSpawner.evaluateForecast(level, field, activeRifts)
+                : TemporalRiftSpawner.RiftForecast.NONE;
+        return fromField(level.dimension(), field, localPlayerExempt, linkedFollowerCount, forecast);
+    }
+
+    public static FieldSyncPayload fromField(ResourceKey<Level> dimension, ChronoField field,
+                                             boolean localPlayerExempt, int linkedFollowerCount,
+                                             TemporalRiftSpawner.RiftForecast forecast) {
         AABB b = field.getBoundingBox();
         LoopRecorder loop = field.getLoopRecorder();
         return new FieldSyncPayload(
@@ -115,7 +135,15 @@ public record FieldSyncPayload(
                 linkedFollowerCount,
                 field.getAnomalySeed(),
                 field.getAnomalyTick(),
-                field.getAnomalyBaseRadius()
+                field.getAnomalyBaseRadius(),
+                field.getAnchorPos() != null,
+                field.isSuppressedByRift(),
+                field.isStructurePowered(),
+                forecast.reason(),
+                forecast.chancePerCheck(),
+                forecast.rewindStacks(),
+                forecast.checkIntervalTicks(),
+                forecast.ticksUntilCheck()
         );
     }
 
@@ -169,6 +197,14 @@ public record FieldSyncPayload(
         buf.writeLong(p.anomalySeed);
         buf.writeVarInt(p.anomalyTick);
         buf.writeDouble(p.anomalyBaseRadius);
+        buf.writeBoolean(p.isAnchorField);
+        buf.writeBoolean(p.suppressedByRift);
+        buf.writeBoolean(p.structurePowered);
+        buf.writeByte(p.riftBlockedReason);
+        buf.writeFloat(p.riftChancePerCheck);
+        buf.writeVarInt(p.riftRewindStacks);
+        buf.writeVarInt(p.riftCheckIntervalTicks);
+        buf.writeVarInt(p.riftTicksUntilCheck);
     }
 
     private static FieldSyncPayload read(RegistryFriendlyByteBuf buf) {
@@ -215,6 +251,18 @@ public record FieldSyncPayload(
         long anomalySeed = buf.readLong();
         int anomalyTick = buf.readVarInt();
         double anomalyBaseRadius = buf.readDouble();
+        boolean isAnchorField = buf.readBoolean();
+        boolean suppressedByRift = buf.readBoolean();
+        boolean structurePowered = buf.readBoolean();
+        byte riftBlockedReason = buf.readByte();
+        if (riftBlockedReason < TemporalRiftSpawner.REASON_ELIGIBLE || riftBlockedReason > TemporalRiftSpawner.REASON_NO_SURVIVAL_PLAYER) {
+            riftBlockedReason = TemporalRiftSpawner.REASON_INACTIVE;
+        }
+        float rawChance = buf.readFloat();
+        float riftChancePerCheck = Float.isFinite(rawChance) ? Math.clamp(rawChance, 0.0f, 1.0f) : 0.0f;
+        int riftRewindStacks = Math.clamp(buf.readVarInt(), 0, 5);
+        int riftCheckIntervalTicks = Math.clamp(buf.readVarInt(), 1, 72000);
+        int riftTicksUntilCheck = Math.clamp(buf.readVarInt(), 0, riftCheckIntervalTicks);
         return new FieldSyncPayload(
                 dim, id, shape, cx, cy, cz, radius,
                 minX, minY, minZ, maxX, maxY, maxZ,
@@ -222,7 +270,9 @@ public record FieldSyncPayload(
                 active, paused, starved, overloaded,
                 tickMs, fluxCur, fluxMax, recTicks, maxRewTicks, rewSpeed, autoRew, rewRem, prio,
                 loopState, loopProg, loopRecLayers, loopMaxLayers, exempt, localExempt, creative, vis,
-                filterMode, filtered, linked, linkedFollowers, anomalySeed, anomalyTick, anomalyBaseRadius
+                filterMode, filtered, linked, linkedFollowers, anomalySeed, anomalyTick, anomalyBaseRadius,
+                isAnchorField, suppressedByRift, structurePowered, riftBlockedReason, riftChancePerCheck,
+                riftRewindStacks, riftCheckIntervalTicks, riftTicksUntilCheck
         );
     }
 

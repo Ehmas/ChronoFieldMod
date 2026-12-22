@@ -2,7 +2,7 @@ package com.chronofield;
 
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.TimeMode;
-import com.chronofield.feature.ChronophageSpawner;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.worldgen.WatchtowerStructure;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
@@ -32,7 +32,7 @@ class WatchtowerStructureTest {
             field.advanceTickAccumulator();
         }
         assertEquals(0.0, field.getTemporalStress(), 1e-9, "Structure-powered Stasis must not accumulate stress");
-        assertEquals(0.0, ChronophageSpawner.spawnChance(field), 1e-9, "Untouched structure tower must not attract Chronophages");
+        assertEquals(0.0, TemporalRiftSpawner.riftChance(field), 1e-9, "Untouched structure tower must not open Rifts or attract Chronophages");
 
         CompoundTag saved = field.saveToTag();
         ChronoField loaded = ChronoField.loadFromTag(saved);

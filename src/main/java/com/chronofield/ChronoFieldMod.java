@@ -16,7 +16,6 @@ import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
-import com.chronofield.feature.ChronophageSpawner;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
@@ -76,7 +75,6 @@ public class ChronoFieldMod implements ModInitializer {
         // Per-world start & end server tick hooks for accumulators, causality snapshots, Rewind & Loop playback
         ServerTickEvents.START_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onStartServerTick());
         ServerTickEvents.END_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onEndServerTick());
-        ServerTickEvents.END_LEVEL_TICK.register(ChronophageSpawner::tick);
         ServerTickEvents.END_LEVEL_TICK.register(TemporalRiftSpawner::tick);
 
         // Chunk load/unload safety: auto-pause fields spanning unloaded chunks & activate structure Stasis anchors
@@ -140,6 +138,7 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.releaseStasisPlayerEverywhere(playerId);
             ChronoFieldManager.releaseEntityDilationEverywhere(playerId);
             TimeSiphons.forget(playerId);
+            TimeDebts.forget(playerId);
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
             RewindMarks.forget(handler.getPlayer());
@@ -267,6 +266,9 @@ public class ChronoFieldMod implements ModInitializer {
             TemporalTickScheduler.clearPlayerAccelerationAttributes(player);
             ChronoFieldManager.releaseStasisPlayerEverywhere(player.getUUID());
             ChronoFieldManager.releaseEntityDilationEverywhere(player.getUUID());
+            TimeSiphons.forget(player.getUUID());
+            TimeDebts.forget(player.getUUID());
+            ParadoxTwins.forget(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
             RewindMarks.forget(player);
             HeldProjectiles.forget(server, player.getUUID());
@@ -278,6 +280,8 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.releaseStasisPlayerEverywhere(oldPlayer.getUUID());
             ChronoFieldManager.releaseEntityDilationEverywhere(oldPlayer.getUUID());
             if (!alive) {
+                TimeSiphons.forget(oldPlayer.getUUID());
+                TimeDebts.forget(oldPlayer.getUUID());
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
                 RewindMarks.forget(oldPlayer);
                 HeldProjectiles.forget(server, oldPlayer.getUUID());

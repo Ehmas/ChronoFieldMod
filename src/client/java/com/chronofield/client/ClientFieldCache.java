@@ -12,6 +12,7 @@ import com.chronofield.core.FrozenFluids;
 import com.chronofield.core.StasisEdge;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.EntityTimeOverridePayload;
@@ -111,6 +112,14 @@ public final class ClientFieldCache {
         public long anomalySeed;
         public int anomalyTick;
         public double anomalyBaseRadius;
+        public boolean isAnchorField;
+        public boolean suppressedByRift;
+        public boolean structurePowered;
+        public byte riftBlockedReason = TemporalRiftSpawner.REASON_INACTIVE;
+        public float riftChancePerCheck;
+        public int riftRewindStacks;
+        public int riftCheckIntervalTicks = 1200;
+        public int riftTicksUntilCheck = 1200;
 
         ClientField(FieldSyncPayload p) {
             this.dimension = p.dimension();
@@ -171,6 +180,14 @@ public final class ClientFieldCache {
             this.linkedFollowerCount = p.linkedFollowerCount();
             this.anomalySeed = p.anomalySeed();
             this.anomalyBaseRadius = p.anomalyBaseRadius();
+            this.isAnchorField = p.isAnchorField();
+            this.suppressedByRift = p.suppressedByRift();
+            this.structurePowered = p.structurePowered();
+            this.riftBlockedReason = p.riftBlockedReason();
+            this.riftChancePerCheck = p.riftChancePerCheck();
+            this.riftRewindStacks = p.riftRewindStacks();
+            this.riftCheckIntervalTicks = p.riftCheckIntervalTicks();
+            this.riftTicksUntilCheck = p.riftTicksUntilCheck();
             if (prevMode != TimeMode.ANOMALY || Math.abs(this.anomalyTick - p.anomalyTick()) > 2) {
                 this.anomalyTick = p.anomalyTick();
             }
@@ -225,6 +242,12 @@ public final class ClientFieldCache {
          * ticking and sub-tick render interpolation stay in exact mathematical lockstep!
          */
         public void clientTick() {
+            if (isAnchorField && riftCheckIntervalTicks > 0) {
+                riftTicksUntilCheck--;
+                if (riftTicksUntilCheck <= 0) {
+                    riftTicksUntilCheck = riftCheckIntervalTicks;
+                }
+            }
             if (!isOperational()) {
                 this.clientAccumulator = 0.0;
                 this.clientTicksToRun = 1;
@@ -528,6 +551,47 @@ public final class ClientFieldCache {
         return findPrimaryMatching(x, y, z, null, false, true);
     }
 
+    /**
+     * Finds the best Chrono Anchor field containing (x, y, z) for the Rift Barometer HUD.
+     * Ignores temporary Chrono Orbs, Hourglasses, and Rift anomaly fields themselves,
+     * while still returning inactive or Rift-suppressed Anchor fields so the player sees their status.
+     */
+    @Nullable
+    public static ClientField findAnchorFieldAt(double x, double y, double z) {
+        ClientField[] arr = fieldArray;
+        if (arr.length == 0) return null;
+        ClientField chosen = null;
+        double chosenDistSq = Double.MAX_VALUE;
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
+            if (!f.isAnchorField || !f.contains(x, y, z)) continue;
+            double dx = f.cx - x;
+            double dy = f.cy - y;
+            double dz = f.cz - z;
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (chosen == null || isBetterBarometerAnchor(f, distSq, chosen, chosenDistSq)) {
+                chosen = f;
+                chosenDistSq = distSq;
+            }
+        }
+        return chosen;
+    }
+
+    private static boolean isBetterBarometerAnchor(ClientField a, double aDistSq, ClientField b, double bDistSq) {
+        if (a.suppressedByRift != b.suppressedByRift) return a.suppressedByRift;
+        boolean aElig = a.riftBlockedReason == TemporalRiftSpawner.REASON_ELIGIBLE;
+        boolean bElig = b.riftBlockedReason == TemporalRiftSpawner.REASON_ELIGIBLE;
+        if (aElig != bElig) return aElig;
+        boolean aOp = a.isOperational();
+        boolean bOp = b.isOperational();
+        if (aOp != bOp) return aOp;
+        if (a.priority != b.priority) return a.priority > b.priority;
+        if (Math.abs(a.riftChancePerCheck - b.riftChancePerCheck) > 1.0e-5f) {
+            return a.riftChancePerCheck > b.riftChancePerCheck;
+        }
+        return aDistSq < bDistSq;
+    }
+
     @Nullable
     private static ClientField findAnomalyAt(double x, double y, double z) {
         ClientField[] arr = fieldArray;
@@ -771,7 +835,7 @@ public final class ClientFieldCache {
      * Evaluates tick count for client-side BlockEntities at {@code pos}, skipping immune blocks and anchors.
      */
     public static int evaluateClientBlockEntityTicks(Level level, BlockPos pos) {
-        if (FIELDS.isEmpty()) return 1;
+        if (fieldArray.length == 0) return 1;
         ClientField field = findPrimaryAtForBlock(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
         if (field == null) return 1;
         var be = level.getBlockEntity(pos);

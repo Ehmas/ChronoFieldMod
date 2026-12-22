@@ -24,6 +24,7 @@ import com.chronofield.item.PhaseCaliperItem;
 import com.chronofield.item.ParadoxMirrorItem;
 import com.chronofield.item.PocketWatchItem;
 import com.chronofield.item.RewindArrowItem;
+import com.chronofield.item.RiftBarometerItem;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.worldgen.WatchtowerStructure;
 import net.minecraft.world.level.levelgen.structure.StructureType;
@@ -83,6 +84,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> REWIND_ARROW_ITEM_KEY = itemKey("rewind_arrow");
 
     public static final ResourceKey<Item> PHASE_CALIPER_ITEM_KEY = itemKey("phase_caliper");
+    public static final ResourceKey<Item> RIFT_BAROMETER_ITEM_KEY = itemKey("rift_barometer");
     public static final ResourceKey<Item> CHRONO_ORB_ITEM_KEY = itemKey("chrono_orb");
     public static final ResourceKey<Item> POCKET_WATCH_ITEM_KEY = itemKey("pocket_watch");
     public static final ResourceKey<Item> DEATH_INSURANCE_ITEM_KEY = itemKey("death_insurance");
@@ -115,6 +117,7 @@ public final class ModRegistry {
     public static BlockEntityType<TemporalSensorBlockEntity> TEMPORAL_SENSOR_BE;
 
     public static Item PHASE_CALIPER_ITEM;
+    public static Item RIFT_BAROMETER_ITEM;
     public static Item CHRONO_ORB_ITEM;
     public static Item POCKET_WATCH_ITEM;
     public static Item DEATH_INSURANCE_ITEM;
@@ -291,6 +294,14 @@ public final class ModRegistry {
                         .stacksTo(1))
         );
 
+        RIFT_BAROMETER_ITEM = Registry.register(
+                BuiltInRegistries.ITEM,
+                RIFT_BAROMETER_ITEM_KEY,
+                new RiftBarometerItem(new Item.Properties()
+                        .setId(RIFT_BAROMETER_ITEM_KEY)
+                        .stacksTo(1))
+        );
+
         CHRONO_ORB_ITEM = Registry.register(
                 BuiltInRegistries.ITEM,
                 CHRONO_ORB_ITEM_KEY,
@@ -407,6 +418,7 @@ public final class ModRegistry {
                         .displayItems((params, output) -> {
                             output.accept(CHRONO_ANCHOR_ITEM);
                             output.accept(PHASE_CALIPER_ITEM);
+                            output.accept(RIFT_BAROMETER_ITEM);
                             output.accept(TEMPORAL_CAPACITOR_ITEM);
                             output.accept(FLUX_RELAY_ITEM);
                             output.accept(CHRONO_ORB_ITEM);

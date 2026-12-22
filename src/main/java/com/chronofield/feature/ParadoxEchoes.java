@@ -20,6 +20,7 @@ import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -84,8 +85,10 @@ public final class ParadoxEchoes {
             it.remove();
             ServerLevel level = server.getLevel(echo.dimension());
             ServerPlayer attacker = server.getPlayerList().getPlayer(echo.attacker());
-            if (level == null || attacker == null || !(level.getEntity(entry.getKey()) instanceof LivingEntity victim)
-                    || !victim.isAlive() || ModEnchantments.hasTemporalProtection(victim)) {
+            if (level == null || attacker == null || attacker.level() != level
+                    || !(level.getEntity(entry.getKey()) instanceof LivingEntity victim)
+                    || !victim.isAlive() || ModEnchantments.hasTemporalProtection(victim)
+                    || (victim instanceof Player vp && (vp.isCreative() || vp.isSpectator() || !attacker.canHarmPlayer(vp)))) {
                 continue;
             }
             land(level, attacker, victim, echo);
@@ -137,6 +140,7 @@ public final class ParadoxEchoes {
                 heavy ? SoundEvents.MACE_SMASH_GROUND_HEAVY : SoundEvents.MACE_SMASH_GROUND, SoundSource.PLAYERS, 1.0f, 1.0f);
         for (LivingEntity nearby : level.getEntitiesOfClass(LivingEntity.class, victim.getBoundingBox().inflate(SMASH_RADIUS),
                 e -> e != attacker && e != victim && !e.isSpectator() && !attacker.isAlliedTo(e)
+                        && !(e instanceof Player p && (p.isCreative() || !attacker.canHarmPlayer(p)))
                         && !(e instanceof TamableAnimal pet && pet.isOwnedBy(attacker))
                         && victim.distanceToSqr(e) <= SMASH_RADIUS * SMASH_RADIUS)) {
             Vec3 direction = nearby.position().subtract(victim.position());

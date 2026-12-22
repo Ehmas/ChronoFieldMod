@@ -53,10 +53,10 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         // 3. Advance client tick accumulators on START_CLIENT_TICK (BEFORE ClientLevel.tickEntities)
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
-            if (client.level != null) {
-                ClientFieldCache.onClientTick(client.level.dimension());
-            } else {
+            if (client.level == null) {
                 ClientFieldCache.clear();
+            } else if (!client.isPaused()) {
+                ClientFieldCache.onClientTick(client.level.dimension());
             }
         });
 

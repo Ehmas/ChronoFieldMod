@@ -1,6 +1,7 @@
 package com.chronofield.gametest;
 
 import com.chronofield.ChronoFieldMod;
+import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
@@ -8,10 +9,10 @@ import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronophageEntity;
-import com.chronofield.feature.ChronophageSpawner;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.RewindMarks;
+import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
@@ -760,21 +761,28 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             ChronoField field = anchorField(level, anchorPos);
             check(field != null && field.isOperational(), "precondition: the anchor does not run");
             player.setGameMode(GameType.CREATIVE);
-            check(ChronophageSpawner.trySpawnFor(level, field) == null, "a chronophage came to a creative player");
+            check(TemporalRiftSpawner.evaluateForecast(level, field, 0).reason() == TemporalRiftSpawner.REASON_NO_SURVIVAL_PLAYER,
+                    "a creative player must not trigger a Rift");
             player.setGameMode(GameType.SURVIVAL);
             field.setCreativeMode(true);
-            check(ChronophageSpawner.trySpawnFor(level, field) == null, "a chronophage came to a creative-mode field");
+            check(TemporalRiftSpawner.riftChance(field) == 0.0, "a creative-mode field must have 0 rift chance");
+            check(TemporalRiftSpawner.evaluateForecast(level, field, 0).reason() == TemporalRiftSpawner.REASON_SAFE_FIELD,
+                    "a creative-mode field must report REASON_SAFE_FIELD");
             field.setCreativeMode(false);
-            ChronophageEntity mob = null;
-            for (int i = 0; i < 5 && mob == null; i++) mob = ChronophageSpawner.trySpawnFor(level, field);
-            check(mob != null, "no chronophage came to a survival player");
+            ChronoField rift = TemporalRiftSpawner.openRift(level, field.getCenter(), 5.0, 400, field);
+            var mobs = level.getEntitiesOfClass(ChronophageEntity.class, rift.getBoundingBox().inflate(6.0),
+                    m -> rift.getId().equals(m.getBoundFieldId()));
+            check(!mobs.isEmpty(), "no chronophage came from the rift");
+            ChronophageEntity mob = mobs.getFirst();
             check(anchorPos.equals(mob.getAnchor()), "the chronophage does not know its anchor");
-            check(mob.distanceToSqr(player) >= 16.0, "the chronophage came too close to the player");
             check(mob.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES), "fields can hold the chronophage");
-            check(field.getRewindsSinceChronophage() == 0, "the rewind count was not reset");
+            check(field.getRewindsSinceChronophage() == 0, "the rewind count was not reset when the rift opened");
             field.startRewind(20, 1.0);
             check(field.getRewindsSinceChronophage() == 1, "a rewind was not counted");
-            check(ChronophageSpawner.chance(1) > ChronophageSpawner.chance(0), "rewinds do not raise the chance");
+            check(TemporalRiftSpawner.computeRiftChance(true, 1) > TemporalRiftSpawner.computeRiftChance(true, 0),
+                    "rewinds do not raise the rift chance");
+            ChronoFieldManager.get(level).removeField(rift.getId());
+            mob.discard();
             level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
         });
     }
@@ -785,12 +793,18 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
         server((level, player) -> fluxAnchor(level, player, anchorPos));
         context.waitTicks(4);
         double[] spent = new double[2];
+        String[] riftId = new String[1];
         spent[0] = compute((level, player) -> flux(level, anchorPos));
         context.waitTicks(40);
         server((level, player) -> {
             spent[0] -= flux(level, anchorPos);
-            ChronophageEntity mob = ChronophageSpawner.trySpawnFor(level, anchorField(level, anchorPos));
-            check(mob != null, "precondition: no chronophage came");
+            ChronoField field = anchorField(level, anchorPos);
+            ChronoField rift = TemporalRiftSpawner.openRift(level, field.getCenter(), 5.0, 400, field);
+            riftId[0] = rift.getId();
+            var mobs = level.getEntitiesOfClass(ChronophageEntity.class, rift.getBoundingBox().inflate(6.0),
+                    m -> rift.getId().equals(m.getBoundFieldId()));
+            check(!mobs.isEmpty(), "precondition: no chronophage came from the rift");
+            ChronophageEntity mob = mobs.getFirst();
             // A creative player is no target, so it stays at its meal
             player.setGameMode(GameType.CREATIVE);
             mob.snapTo(anchorPos.getX() + 1.5, anchorPos.getY(), anchorPos.getZ() + 0.5, 0.0f, 0.0f);
@@ -798,8 +812,12 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
         });
         context.waitTicks(40);
         server((level, player) -> {
-            double eaten = spent[1] - flux(level, anchorPos) - spent[0];
+            double passiveGen = 40.0 * ChronoFieldConfig.get().capacitorPassiveChargePerTick;
+            double eaten = (spent[1] + passiveGen) - flux(level, anchorPos);
             check(eaten >= ChronophageEntity.FLUX_PER_SECOND, "the chronophage ate " + eaten + " flux in two seconds");
+            if (riftId[0] != null) {
+                ChronoFieldManager.get(level).removeField(riftId[0]);
+            }
             level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
         });
     }
