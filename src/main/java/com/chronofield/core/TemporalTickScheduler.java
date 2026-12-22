@@ -63,6 +63,8 @@ import java.util.function.Consumer;
 public final class TemporalTickScheduler {
     private static final ThreadLocal<Boolean> IN_EXTRA_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> IN_TICK_DEFERRAL = ThreadLocal.withInitial(() -> false);
+    private record PendingPlacement(UUID playerId, ItemStack refund, boolean consumed) {}
+    private static final ThreadLocal<PendingPlacement> PENDING_PLACEMENT = new ThreadLocal<>();
     private static final Identifier TEMPORAL_ACCEL_ATTACK_ID = ModRegistry.id("temporal_accel_attack");
     private static final Identifier TEMPORAL_ACCEL_BREAK_ID = ModRegistry.id("temporal_accel_break");
 
@@ -509,6 +511,14 @@ public final class TemporalTickScheduler {
     /**
      * Captures block mutations for CausalityRecorder (Rewind) and LoopRecorder (Loop).
      */
+    public static void beginPlayerBlockPlacement(UUID playerId, ItemStack refund) {
+        PENDING_PLACEMENT.set(new PendingPlacement(playerId, refund, false));
+    }
+
+    public static void endPlayerBlockPlacement() {
+        PENDING_PLACEMENT.remove();
+    }
+
     public static void onBlockMutated(
             ServerLevel level,
             BlockPos pos,
@@ -523,6 +533,14 @@ public final class TemporalTickScheduler {
 
         CompoundTag newBeNbt = null;
         boolean serializedNewBe = false;
+        UUID placerId = null;
+        ItemStack refund = null;
+        PendingPlacement pending = PENDING_PLACEMENT.get();
+        if (pending != null && !pending.consumed() && !newState.isAir()) {
+            placerId = pending.playerId();
+            refund = pending.refund();
+            PENDING_PLACEMENT.set(new PendingPlacement(pending.playerId(), ItemStack.EMPTY, true));
+        }
 
         for (int i = 0; i < candidates.size(); i++) {
             ChronoField field = candidates.get(i);
@@ -542,7 +560,7 @@ public final class TemporalTickScheduler {
             }
 
             if (field.getMode() != TimeMode.REWIND && !field.getLoopRecorder().isApplyingReset()) {
-                field.getCausalityRecorder().recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt);
+                field.getCausalityRecorder().recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt, placerId, refund);
             }
             if (field.getMode() == TimeMode.LOOP) {
                 field.getLoopRecorder().recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt);

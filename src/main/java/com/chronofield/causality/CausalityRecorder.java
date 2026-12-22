@@ -8,34 +8,54 @@ import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.mixin.AbstractArrowAccessor;
+import com.chronofield.mixin.IronGolemAccessor;
 import com.chronofield.mixin.LivingEntityAccessor;
+import com.chronofield.network.ModNetworking;
+import com.chronofield.network.RewindEntityAnimPayload;
 import com.chronofield.registry.ModEnchantments;
+import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
+import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
 import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.animal.golem.IronGolem;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -68,6 +88,7 @@ import java.util.UUID;
 public final class CausalityRecorder {
     private final Deque<TickSnapshot> ringBuffer = new ArrayDeque<>();
     private final Map<UUID, EntityFrame> lastKnownEntitySnapshots = new HashMap<>();
+    private final Map<UUID, EntityFrame> lastCapturedFrame = new HashMap<>();
     private final Set<UUID> seenEntitiesWithNbt = new HashSet<>();
     // Maps entity UUID -> the gameTime when it was born inside the field AFTER history started
     // (Long.MIN_VALUE means the entity already existed before entering/recording -> never despawn it)
@@ -175,7 +196,8 @@ public final class CausalityRecorder {
                     || (living.isAlive() && !living.isDeadOrDying());
             boolean needNbt = !(entity instanceof Player) && isAliveTemplate && !seenEntitiesWithNbt.contains(id);
 
-            EntityFrame frame = EntityFrame.capture(entity, needNbt);
+            EntityFrame frame = EntityFrame.capture(entity, lastCapturedFrame.get(id), needNbt);
+            lastCapturedFrame.put(id, frame);
             if (needNbt && frame.hasRespawnNbt()) {
                 // Never bake a temporary Stasis NoGravity=true lock into the respawn NBT template!
                 boolean origNoGrav = ChronoFieldManager.get(level).getPhaseShiftPhysics().getOriginalNoGravity(entity);
@@ -229,6 +251,18 @@ public final class CausalityRecorder {
             @Nullable CompoundTag oldBeNbt,
             @Nullable CompoundTag newBeNbt
     ) {
+        recordBlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt, null, null);
+    }
+
+    public void recordBlockDelta(
+            BlockPos pos,
+            BlockState oldState,
+            BlockState newState,
+            @Nullable CompoundTag oldBeNbt,
+            @Nullable CompoundTag newBeNbt,
+            @Nullable UUID placerId,
+            @Nullable ItemStack placedItemRefund
+    ) {
         if (applyingRewind) return;
         if (oldState.equals(newState) && oldBeNbt == null && newBeNbt == null) return;
         if (oldState.is(ChronoFieldTags.IMMUNE_BLOCKS) || newState.is(ChronoFieldTags.IMMUNE_BLOCKS)) return;
@@ -237,7 +271,7 @@ public final class CausalityRecorder {
             currentTickSnapshot = new TickSnapshot(lastGameTime);
         }
 
-        currentTickSnapshot.addBlockDelta(new BlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt));
+        currentTickSnapshot.addBlockDelta(new BlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt, placerId, placedItemRefund));
         if (!oldState.isAir() && newState.isAir()) {
             currentTickSnapshot.addWorldEvent(new WorldEventDelta(
                     WorldEventDelta.EventType.BLOCK_BREAK, pos, Block.getId(oldState)
@@ -351,6 +385,7 @@ public final class CausalityRecorder {
                         if (!pendingReleaseVelocities.containsKey(id) && !savedNoGravityBeforeRewind.containsKey(id)) {
                             it.remove();
                             lastKnownEntitySnapshots.remove(id);
+                            lastCapturedFrame.remove(id);
                             seenEntitiesWithNbt.remove(id);
                             entityFirstRecordedTick.remove(id);
                         }
@@ -387,6 +422,7 @@ public final class CausalityRecorder {
                 if (!level.isLoaded(pos)) continue;
                 if (delta.oldState().is(ChronoFieldTags.IMMUNE_BLOCKS)) continue;
 
+                BlockState currentState = level.getBlockState(pos);
                 level.setBlock(
                         pos,
                         delta.oldState(),
@@ -396,6 +432,27 @@ public final class CausalityRecorder {
                                 | Block.UPDATE_SKIP_ON_PLACE
                                 | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
                 );
+
+                // Refund non-creative player-placed block if it still matches what was placed and no pickup occurred nearby
+                UUID placerId = delta.placerId();
+                ItemStack refund = delta.placedItemRefund();
+                if (placerId != null && refund != null && !refund.isEmpty() && !ledger.hasPickupNear(pos, targetTime)) {
+                    boolean matchesPlaced = delta.oldState().is(delta.newState().getBlock())
+                            ? currentState.equals(delta.newState())
+                            : (!currentState.isAir() && !currentState.equals(delta.oldState())
+                            && (currentState.is(delta.newState().getBlock()) || currentState.getBlock().asItem() == refund.getItem()));
+                    if (matchesPlaced) {
+                        ServerPlayer placer = level.getServer().getPlayerList().getPlayer(placerId);
+                        if (placer != null && placer.isAlive() && !placer.isCreative() && placer.level() == level) {
+                            ItemStack give = refund.copy();
+                            if (!placer.getInventory().add(give) && !give.isEmpty()) {
+                                ItemEntity drop = placer.spawnAtLocation(level, give);
+                                if (drop != null) drop.addTag(ChronoFieldTags.PLAYER_DROP);
+                            }
+                            placer.containerMenu.sendAllDataToRemote();
+                        }
+                    }
+                }
 
                 CompoundTag oldBeNbt = delta.oldBlockEntityNbt();
                 if (oldBeNbt != null) {
@@ -460,6 +517,7 @@ public final class CausalityRecorder {
                         entityLastSeenTick.remove(id);
                         seenEntitiesWithNbt.remove(id);
                         lastKnownEntitySnapshots.remove(id);
+                        lastCapturedFrame.remove(id);
                         if (e != null && !e.isRemoved()) {
                             e.discard();
                         }
@@ -484,16 +542,29 @@ public final class CausalityRecorder {
                         entityLastSeenTick.remove(id);
                         seenEntitiesWithNbt.remove(id);
                         lastKnownEntitySnapshots.remove(id);
+                        lastCapturedFrame.remove(id);
                         e.discard();
                     }
                 }
             }
 
-            // 3. Restore entity trajectories, velocities, health, fuse, and destroyed entities
+            // 3. Restore entity trajectories, velocities, health, fuse, animations, effects, equipment, and destroyed entities
             Set<UUID> respawnedThisStep = snapshot.itemMerges().isEmpty() ? null : new HashSet<>();
+            List<RewindEntityAnimPayload.Entry> animBatch = broadcastSync ? new java.util.ArrayList<>() : null;
             for (EntityFrame frame : snapshot.entityFrames()) {
-                if (restoreEntityFrame(level, field, frame, targetTime, broadcastSync) && respawnedThisStep != null) {
+                if (restoreEntityFrame(level, field, frame, targetTime, broadcastSync, animBatch) && respawnedThisStep != null) {
                     respawnedThisStep.add(frame.entityId());
+                }
+            }
+            if (animBatch != null && !animBatch.isEmpty()) {
+                RewindEntityAnimPayload animPayload = new RewindEntityAnimPayload(animBatch);
+                double maxDist = field.getRadius() + 128.0;
+                double maxDistSq = maxDist * maxDist;
+                Vec3 center = field.getCenter();
+                for (ServerPlayer viewer : level.players()) {
+                    if (viewer.position().distanceToSqr(center) <= maxDistSq) {
+                        ModNetworking.sendToPlayer(viewer, animPayload);
+                    }
                 }
             }
             if (!snapshot.itemMerges().isEmpty()) {
@@ -513,6 +584,7 @@ public final class CausalityRecorder {
         entityLastSeenTick.remove(id);
         seenEntitiesWithNbt.remove(id);
         lastKnownEntitySnapshots.remove(id);
+        lastCapturedFrame.remove(id);
         existing.discard();
     }
 
@@ -591,7 +663,8 @@ public final class CausalityRecorder {
 
     /** @return true if the entity was freshly respawned from NBT in this step */
     private boolean restoreEntityFrame(
-            ServerLevel level, ChronoField field, EntityFrame frame, long targetTime, boolean broadcastSync
+            ServerLevel level, ChronoField field, EntityFrame frame, long targetTime, boolean broadcastSync,
+            @Nullable List<RewindEntityAnimPayload.Entry> animBatch
     ) {
         Entity existing = level.getEntity(frame.entityId());
 
@@ -641,7 +714,7 @@ public final class CausalityRecorder {
                         setCount(item, frame.specialState());
                     }
                     ledger.reconcileRestoredEntity(level, spawned, targetTime);
-                    applyFrameToEntity(level, spawned, frame, false);
+                    applyFrameToEntity(level, spawned, frame, false, null, false);
                     level.addFreshEntity(spawned);
                     if (spawned instanceof LivingEntity) {
                         level.getChunkSource().sendToTrackingPlayers(
@@ -660,18 +733,21 @@ public final class CausalityRecorder {
                 return false;
             }
             if (p instanceof ServerPlayer serverPlayer) {
-                applyFrameToPlayer(serverPlayer, frame);
+                applyFrameToPlayer(serverPlayer, frame, broadcastSync, animBatch);
             }
             return false;
         }
         if (ModEnchantments.hasTemporalProtection(existing)) {
             return false;
         }
-        applyFrameToEntity(level, existing, frame, broadcastSync);
+        applyFrameToEntity(level, existing, frame, broadcastSync, animBatch, !ledger.hasPickupNear(existing.blockPosition(), targetTime));
         return false;
     }
 
-    private void applyFrameToPlayer(ServerPlayer player, EntityFrame frame) {
+    private void applyFrameToPlayer(
+            ServerPlayer player, EntityFrame frame, boolean broadcastSync,
+            @Nullable List<RewindEntityAnimPayload.Entry> animBatch
+    ) {
         if (player.isDeadOrDying() || PocketWatchRewinder.isRewinding(player.getUUID())) return;
         if (player.isPassenger()) player.stopRiding();
         if (player.isSleeping()) player.stopSleeping();
@@ -682,13 +758,61 @@ public final class CausalityRecorder {
         if (frame.health() > 0.0f) {
             player.setHealth(Math.min(player.getMaxHealth(), frame.health()));
         }
+
+        // Restore non-spectator GameMode
+        if (frame.gameModeId() >= 0 && !player.isSpectator() && GameType.isValidId(frame.gameModeId())) {
+            GameType targetMode = GameType.byId(frame.gameModeId());
+            if (targetMode != GameType.SPECTATOR && player.gameMode() != targetMode) {
+                player.setGameMode(targetMode);
+            }
+        }
+
+        // Restore Pose
+        restorePose(player, frame.poseId());
+
+        // Restore active hotbar slot (hand item selection)
+        if (frame.selectedSlot() >= 0 && frame.selectedSlot() < 9
+                && player.getInventory().getSelectedSlot() != frame.selectedSlot()) {
+            player.getInventory().setSelectedSlot(frame.selectedSlot());
+            if (player.connection != null) {
+                player.connection.send(new ClientboundSetHeldSlotPacket(frame.selectedSlot()));
+            }
+        }
+
+        // Restore armor/equipment durability and swaps (anti-dupe: never conjures missing items)
+        restorePlayerEquipmentAndDurability(player, frame.rawEquipment());
+
+        // Restore active status effects
+        restoreStatusEffects(player, frame.rawEffects());
+
+        // Restore using-item state
+        restoreUsingItem(player, frame);
+
+        // Sync remote animation state for other multiplayer viewers (skipped on LocalPlayer client-side)
+        if (broadcastSync && animBatch != null && animBatch.size() < RewindEntityAnimPayload.MAX_ENTRIES) {
+            animBatch.add(new RewindEntityAnimPayload.Entry(
+                    player.getId(),
+                    frame.yBodyRot(),
+                    frame.walkAnimPos(),
+                    frame.walkAnimSpeed(),
+                    frame.hurtTime(),
+                    frame.animFlags(),
+                    frame.swingProgress(),
+                    (byte) 0,
+                    frame.useItemRemaining()
+            ));
+        }
+
         if (player.connection != null) {
             player.connection.resetFlyingTicks();
             player.connection.teleport(frame.x(), frame.y(), frame.z(), frame.yRot(), frame.xRot());
         }
     }
 
-    private void applyFrameToEntity(ServerLevel level, Entity entity, EntityFrame frame, boolean broadcastSync) {
+    private void applyFrameToEntity(
+            ServerLevel level, Entity entity, EntityFrame frame, boolean broadcastSync,
+            @Nullable List<RewindEntityAnimPayload.Entry> animBatch, boolean restoreEquipment
+    ) {
         UUID id = entity.getUUID();
         if (!savedNoGravityBeforeRewind.containsKey(id)) {
             var physics = ChronoFieldManager.get(level).getPhaseShiftPhysics();
@@ -706,6 +830,7 @@ public final class CausalityRecorder {
         entity.fallDistance = 0.0;
         entity.setRemainingFireTicks(frame.fireTicks());
         entity.setSharedFlagOnFire(frame.fireTicks() > 0);
+        restorePose(entity, frame.poseId());
 
         if (entity instanceof AbstractArrow arrow) {
             double speedSq = frame.vx() * frame.vx() + frame.vy() * frame.vy() + frame.vz() * frame.vz();
@@ -718,9 +843,41 @@ public final class CausalityRecorder {
             // Clear LivingEntity.dead so resurrected mobs never re-trigger tickDeath() after Rewind!
             ((LivingEntityAccessor) living).chronofield$setDead(false);
             living.setHealth(Math.min(living.getMaxHealth(), frame.health()));
-            living.hurtTime = 0;
             living.deathTime = 0;
-            living.setYBodyRot(frame.yRot());
+            living.hurtTime = frame.hurtTime();
+            if (frame.hurtTime() > 0) {
+                living.hurtDuration = 10;
+            }
+            living.setYBodyRot(frame.yBodyRot());
+
+            if (living instanceof Mob mob) {
+                mob.setAggressive(frame.isAggressive());
+            }
+            if (living instanceof IronGolem golem) {
+                ((IronGolemAccessor) golem).chronofield$setAttackAnimationTick(frame.ironGolemAttackTick());
+            }
+            restoreUsingItem(living, frame);
+            restoreStatusEffects(living, frame.rawEffects());
+            if (restoreEquipment) {
+                restoreMobEquipment(level, living, frame.rawEquipment());
+            }
+
+            if (broadcastSync && animBatch != null && animBatch.size() < RewindEntityAnimPayload.MAX_ENTRIES) {
+                animBatch.add(new RewindEntityAnimPayload.Entry(
+                        living.getId(),
+                        frame.yBodyRot(),
+                        frame.walkAnimPos(),
+                        frame.walkAnimSpeed(),
+                        frame.hurtTime(),
+                        frame.animFlags(),
+                        frame.swingProgress(),
+                        frame.ironGolemAttackTick(),
+                        frame.useItemRemaining()
+                ));
+            }
+        }
+        if (entity instanceof WitherBoss wither) {
+            wither.setInvulnerableTicks(Math.max(0, frame.specialState()));
         }
         if (entity instanceof Creeper creeper) {
             creeper.setSwellDir(-1);
@@ -737,6 +894,202 @@ public final class CausalityRecorder {
                 );
             }
         }
+    }
+
+    private static void restorePose(Entity entity, byte poseId) {
+        Pose[] values = Pose.values();
+        if (poseId >= 0 && poseId < values.length) {
+            Pose target = values[poseId];
+            if (entity.getPose() != target) {
+                entity.setPose(target);
+            }
+        }
+    }
+
+    private static void restoreUsingItem(LivingEntity living, EntityFrame frame) {
+        if (frame.isUsingItem()) {
+            InteractionHand hand = frame.isUsedOffhand() ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+            if (!living.isUsingItem() || living.getUsedItemHand() != hand) {
+                ItemStack inHand = living.getItemInHand(hand);
+                if (!inHand.isEmpty()) {
+                    living.startUsingItem(hand);
+                }
+            }
+            if (living.isUsingItem()) {
+                ((LivingEntityAccessor) living).chronofield$setUseItemRemaining(frame.useItemRemaining());
+            }
+        } else if (living.isUsingItem()) {
+            living.stopUsingItem();
+        }
+    }
+
+    private static void restoreStatusEffects(LivingEntity living, @Nullable EntityFrame.EffectSnap[] targetEffects) {
+        var activeMap = living.getActiveEffectsMap();
+        if (targetEffects == null || targetEffects.length == 0) {
+            if (!activeMap.isEmpty()) {
+                List<Holder<MobEffect>> toRemove = null;
+                for (Holder<MobEffect> holder : activeMap.keySet()) {
+                    if (ModRegistry.TEMPORAL_IMMUNITY_EFFECT != null && holder.equals(ModRegistry.TEMPORAL_IMMUNITY_EFFECT)) {
+                        continue;
+                    }
+                    if (toRemove == null) toRemove = new java.util.ArrayList<>(activeMap.size());
+                    toRemove.add(holder);
+                }
+                if (toRemove != null) {
+                    for (int i = 0; i < toRemove.size(); i++) {
+                        living.removeEffect(toRemove.get(i));
+                    }
+                }
+            }
+            return;
+        }
+
+        // Remove effects not present in target frame
+        if (!activeMap.isEmpty()) {
+            List<Holder<MobEffect>> toRemove = null;
+            for (Holder<MobEffect> holder : activeMap.keySet()) {
+                if (ModRegistry.TEMPORAL_IMMUNITY_EFFECT != null && holder.equals(ModRegistry.TEMPORAL_IMMUNITY_EFFECT)) {
+                    continue;
+                }
+                boolean keep = false;
+                for (int i = 0; i < targetEffects.length; i++) {
+                    if (targetEffects[i].effect().equals(holder)) {
+                        keep = true;
+                        break;
+                    }
+                }
+                if (!keep) {
+                    if (toRemove == null) toRemove = new java.util.ArrayList<>();
+                    toRemove.add(holder);
+                }
+            }
+            if (toRemove != null) {
+                for (int i = 0; i < toRemove.size(); i++) {
+                    living.removeEffect(toRemove.get(i));
+                }
+            }
+        }
+
+        // Add or update differing effects
+        for (int i = 0; i < targetEffects.length; i++) {
+            EntityFrame.EffectSnap snap = targetEffects[i];
+            MobEffectInstance current = activeMap.get(snap.effect());
+            if (current == null
+                    || current.getAmplifier() != snap.amplifier()
+                    || Math.abs(current.getDuration() - snap.duration()) > 2) {
+                living.forceAddEffect(snap.toInstance(), null);
+            }
+        }
+    }
+
+    private static void restoreMobEquipment(ServerLevel level, LivingEntity living, @Nullable ItemStack[] targetEquip) {
+        // ArmorStand equipment is player-managed storage (handled by CausalityLedger anti-dupe on respawn)
+        if (living instanceof ArmorStand) return;
+        EquipmentSlot[] slots = EntityFrame.TRACKED_EQUIPMENT_SLOTS;
+        List<Pair<EquipmentSlot, ItemStack>> changed = null;
+        for (int i = 0; i < slots.length; i++) {
+            EquipmentSlot slot = slots[i];
+            ItemStack target = (targetEquip != null) ? targetEquip[i] : ItemStack.EMPTY;
+            ItemStack current = living.getItemBySlot(slot);
+            boolean same = (current.isEmpty() && target.isEmpty())
+                    || (!current.isEmpty() && !target.isEmpty()
+                    && current.getCount() == target.getCount()
+                    && ItemStack.isSameItemSameComponents(current, target));
+            if (!same) {
+                ItemStack copy = target.isEmpty() ? ItemStack.EMPTY : target.copy();
+                living.setItemSlot(slot, copy);
+                if (changed == null) changed = new java.util.ArrayList<>(slots.length);
+                changed.add(Pair.of(slot, copy));
+            }
+        }
+        if (changed != null) {
+            level.getChunkSource().sendToTrackingPlayers(living, new ClientboundSetEquipmentPacket(living.getId(), changed));
+        }
+    }
+
+    private static void restorePlayerEquipmentAndDurability(ServerPlayer player, @Nullable ItemStack[] targetEquip) {
+        if (targetEquip == null) return;
+        EquipmentSlot[] slots = EntityFrame.TRACKED_EQUIPMENT_SLOTS;
+        Inventory inv = player.getInventory();
+        boolean changed = false;
+
+        for (int i = 0; i < slots.length; i++) {
+            ItemStack target = targetEquip[i];
+            if (target.isEmpty()) continue;
+            EquipmentSlot slot = slots[i];
+            ItemStack current = player.getItemBySlot(slot);
+
+            if (!current.isEmpty() && sameItemIgnoringDamage(current, target)) {
+                if (restoreDurabilityIfChanged(current, target)) {
+                    changed = true;
+                }
+                continue;
+            }
+
+            // Anti-dupe swap: search only main inventory (0..35) and offhand (40) so armor slots
+            // can never receive non-armor items or lose already-matched equipment.
+            int foundSlot = -1;
+            int maxSlot = Math.min(Inventory.INVENTORY_SIZE, inv.getContainerSize());
+            for (int s = 0; s < maxSlot; s++) {
+                foundSlot = checkSwapCandidate(player, inv, s, i, slots, targetEquip, current, target, slot);
+                if (foundSlot >= 0) break;
+            }
+            if (foundSlot < 0 && Inventory.SLOT_OFFHAND < inv.getContainerSize()) {
+                foundSlot = checkSwapCandidate(player, inv, Inventory.SLOT_OFFHAND, i, slots, targetEquip, current, target, slot);
+            }
+            if (foundSlot >= 0) {
+                ItemStack matching = inv.getItem(foundSlot);
+                ItemStack displaced = current.isEmpty() ? ItemStack.EMPTY : current.copy();
+                restoreDurabilityIfChanged(matching, target);
+                player.setItemSlot(slot, matching.copy());
+                inv.setItem(foundSlot, displaced);
+                changed = true;
+            }
+        }
+        if (changed) {
+            inv.setChanged();
+            player.containerMenu.sendAllDataToRemote();
+        }
+    }
+
+    private static int checkSwapCandidate(
+            ServerPlayer player, Inventory inv, int s, int slotIndex, EquipmentSlot[] slots,
+            ItemStack[] targetEquip, ItemStack current, ItemStack target, EquipmentSlot slot
+    ) {
+        ItemStack candidate = inv.getItem(s);
+        if (candidate.isEmpty() || candidate == current) return -1;
+        if (slot.isArmor() && candidate.getCount() != 1) return -1;
+        if (!sameItemIgnoringDamage(candidate, target)) return -1;
+        for (int j = 0; j < slots.length; j++) {
+            if (j == slotIndex) continue;
+            ItemStack otherTarget = targetEquip[j];
+            if (!otherTarget.isEmpty() && player.getItemBySlot(slots[j]) == candidate
+                    && sameItemIgnoringDamage(candidate, otherTarget)) {
+                return -1;
+            }
+        }
+        return s;
+    }
+
+    private static boolean sameItemIgnoringDamage(ItemStack a, ItemStack b) {
+        if (!a.is(b.getItem())) return false;
+        if (ItemStack.isSameItemSameComponents(a, b)) return true;
+        if (!a.isDamageableItem() || !b.isDamageableItem()) return false;
+        ItemStack ca = a.copy();
+        ItemStack cb = b.copy();
+        ca.remove(DataComponents.DAMAGE);
+        cb.remove(DataComponents.DAMAGE);
+        return ItemStack.isSameItemSameComponents(ca, cb);
+    }
+
+    private static boolean restoreDurabilityIfChanged(ItemStack current, ItemStack target) {
+        if (!current.isDamageableItem() || !target.isDamageableItem()) return false;
+        int targetDmg = target.getDamageValue();
+        if (current.getDamageValue() != targetDmg) {
+            current.setDamageValue(targetDmg);
+            return true;
+        }
+        return false;
     }
 
     public void releaseRewoundEntities(ServerLevel level) {
@@ -777,6 +1130,7 @@ public final class CausalityRecorder {
     public void clear() {
         ringBuffer.clear();
         lastKnownEntitySnapshots.clear();
+        lastCapturedFrame.clear();
         seenEntitiesWithNbt.clear();
         entityFirstRecordedTick.clear();
         entityLastSeenTick.clear();

@@ -5,6 +5,7 @@ import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.watch.BlockActionCapture;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -50,6 +51,9 @@ public abstract class BlockItemPlaceMixin {
                         ? ItemStack.EMPTY
                         : context.getItemInHand().copyWithCount(1);
                 BlockActionCapture.begin(player, refund);
+                if (!refund.isEmpty() && !refund.has(DataComponents.CONTAINER) && !refund.has(DataComponents.BLOCK_ENTITY_DATA)) {
+                    TemporalTickScheduler.beginPlayerBlockPlacement(player.getUUID(), refund);
+                }
             }
             CHRONOFIELD$PENDING_PLACE.set(new PendingPlace(level.getBlockState(clicked), virtualRestore));
         }
@@ -61,6 +65,7 @@ public abstract class BlockItemPlaceMixin {
         PendingPlace pending = CHRONOFIELD$PENDING_PLACE.get();
         CHRONOFIELD$PENDING_PLACE.remove();
         if (context.getPlayer() instanceof ServerPlayer player) {
+            TemporalTickScheduler.endPlayerBlockPlacement();
             BlockActionCapture.end();
             if (pending != null && !pending.virtualRestore().isEmpty() && cir.getReturnValue().consumesAction()) {
                 ItemStack inHand = context.getItemInHand();

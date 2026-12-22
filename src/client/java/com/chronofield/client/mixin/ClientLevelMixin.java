@@ -1,9 +1,11 @@
 package com.chronofield.client.mixin;
 
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.client.ClientParticleRewind;
 import com.chronofield.core.StasisEdge;
 import com.chronofield.mixin.LivingEntityAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
@@ -99,27 +101,31 @@ public abstract class ClientLevelMixin {
                 // Drive mob leg walking animation, body/head rotation, and ambient wing/tail age smoothly!
                 if (entity instanceof LivingEntity living) {
                     LivingEntityAccessor accessor = (LivingEntityAccessor) living;
-                    float targetWalkSpeed = (float) Math.min(dist * 4.0, 1.0);
-                    living.walkAnimation.update(targetWalkSpeed, 0.4f, 1.0f);
-                    living.yBodyRotO = living.yBodyRot;
+                    boolean animSynced = ClientFieldCache.consumeRewindAnimSyncedThisTick(entity.getId());
+                    if (!animSynced) {
+                        float targetWalkSpeed = (float) Math.min(dist * 4.0, 1.0);
+                        living.walkAnimation.update(targetWalkSpeed, 0.4f, 1.0f);
+                        living.yBodyRotO = living.yBodyRot;
+                    }
                     living.yHeadRotO = living.yHeadRot;
                     int headSteps = accessor.chronofield$getLerpHeadSteps();
                     if (headSteps > 0) {
                         accessor.chronofield$lerpHeadRotationStep(headSteps, accessor.chronofield$getLerpYHeadRot());
                         accessor.chronofield$setLerpHeadSteps(headSteps - 1);
                     }
-                    // Smoothly turn body yaw toward target yaw and keep head within natural angle of torso
-                    float yawDiff = wrapDegrees(entity.getYRot() - living.yBodyRot);
-                    living.yBodyRot += yawDiff * 0.35f;
-                    float headBodyDiff = wrapDegrees(living.yHeadRot - living.yBodyRot);
-                    if (headBodyDiff > 75.0f) {
-                        living.yBodyRot = living.yHeadRot - 75.0f;
-                    } else if (headBodyDiff < -75.0f) {
-                        living.yBodyRot = living.yHeadRot + 75.0f;
+                    if (!animSynced) {
+                        // Smoothly turn body yaw toward target yaw and keep head within natural angle of torso
+                        float yawDiff = wrapDegrees(entity.getYRot() - living.yBodyRot);
+                        living.yBodyRot += yawDiff * 0.35f;
+                        float headBodyDiff = wrapDegrees(living.yHeadRot - living.yBodyRot);
+                        if (headBodyDiff > 75.0f) {
+                            living.yBodyRot = living.yHeadRot - 75.0f;
+                        } else if (headBodyDiff < -75.0f) {
+                            living.yBodyRot = living.yHeadRot + 75.0f;
+                        }
                     }
                     if (living.getHealth() > 0.0f) {
                         accessor.chronofield$setDead(false);
-                        living.hurtTime = 0;
                         living.deathTime = 0;
                     }
                 }
@@ -179,6 +185,14 @@ public abstract class ClientLevelMixin {
         if (startPose != null && !entity.isRemoved()) {
             entity.setOldPosAndRot(startPose.pos(), startPose.yRot(), startPose.xRot());
         }
+    }
+
+    @Inject(method = "doAddParticle", at = @At("HEAD"))
+    private void chronofield$onDoAddParticle(
+            ParticleOptions options, boolean force, boolean decreaseMinimal,
+            double x, double y, double z, double vx, double vy, double vz, CallbackInfo ci
+    ) {
+        ClientParticleRewind.onParticleAdded(options, x, y, z, vx, vy, vz);
     }
 
     @Unique

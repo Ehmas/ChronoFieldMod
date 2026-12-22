@@ -30,4 +30,10 @@ public interface LivingEntityAccessor {
 
     @Invoker("lerpHeadRotationStep")
     void chronofield$lerpHeadRotationStep(int steps, double targetYHeadRot);
+
+    @Accessor("swingState")
+    LivingEntity.SwingState chronofield$getSwingState();
+
+    @Accessor("useItemRemaining")
+    void chronofield$setUseItemRemaining(int remaining);
 }

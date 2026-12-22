@@ -3,6 +3,7 @@ package com.chronofield.client;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
+import com.chronofield.causality.EntityFrame;
 import com.chronofield.core.AnomalyChaos;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.ExemptionMode;
@@ -14,20 +15,31 @@ import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.loop.EchoPhantomEntity;
+import com.chronofield.mixin.IronGolemAccessor;
+import com.chronofield.mixin.LivingEntityAccessor;
+import com.chronofield.mixin.SwingStateAccessor;
+import com.chronofield.mixin.WalkAnimationStateAccessor;
 import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.EntityTimeOverridePayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
+import com.chronofield.network.RewindEntityAnimPayload;
 import com.chronofield.registry.ModEnchantments;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -37,6 +49,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -328,6 +341,7 @@ public final class ClientFieldCache {
     private static final Map<Integer, Integer> LOCAL_STASIS_ENTITIES = new ConcurrentHashMap<>();
     private static final Map<Integer, ClientEntityOverride> ENTITY_OVERRIDES = new ConcurrentHashMap<>();
     private static final java.util.Set<Integer> REWIND_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<Integer> REWIND_ANIM_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
 
     private static final class ClientEntityOverride {
         float scale;
@@ -395,6 +409,58 @@ public final class ClientFieldCache {
         return REWIND_SYNCED_THIS_TICK.remove(entityId);
     }
 
+    public static boolean consumeRewindAnimSyncedThisTick(int entityId) {
+        return REWIND_ANIM_SYNCED_THIS_TICK.remove(entityId);
+    }
+
+    public static void handleRewindEntityAnim(ClientLevel level, RewindEntityAnimPayload payload) {
+        List<RewindEntityAnimPayload.Entry> entries = payload.entries();
+        for (int i = 0; i < entries.size(); i++) {
+            RewindEntityAnimPayload.Entry e = entries.get(i);
+            Entity entity = level.getEntity(e.entityId());
+            if (!(entity instanceof LivingEntity living) || entity instanceof LocalPlayer) continue;
+            REWIND_ANIM_SYNCED_THIS_TICK.add(e.entityId());
+
+            living.yBodyRotO = living.yBodyRot;
+            living.yBodyRot = e.yBodyRot();
+
+            WalkAnimationStateAccessor walkAcc = (WalkAnimationStateAccessor) living.walkAnimation;
+            walkAcc.chronofield$setSpeedOld(walkAcc.chronofield$getSpeed());
+            walkAcc.chronofield$setSpeed(e.walkSpeed());
+            walkAcc.chronofield$setPosition(e.walkPos());
+
+            living.hurtTime = e.hurtTime();
+            if (e.hurtTime() > 0) {
+                living.hurtDuration = 10;
+            }
+
+            LivingEntityAccessor livingAcc = (LivingEntityAccessor) living;
+            SwingStateAccessor swingAcc = (SwingStateAccessor) livingAcc.chronofield$getSwingState();
+            int flags = e.animFlags();
+            if ((flags & EntityFrame.ANIM_FLAG_SWINGING) != 0) {
+                InteractionHand hand = (flags & EntityFrame.ANIM_FLAG_SWING_OFFHAND) != 0
+                        ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+                if (!living.isSwinging()) {
+                    livingAcc.chronofield$getSwingState().startIfAble(hand, SwingAnimation.DEFAULT, 6);
+                }
+                swingAcc.chronofield$setOldAnimation(swingAcc.chronofield$getAnimation());
+                swingAcc.chronofield$setAnimation(Math.clamp(e.swingProgress() / 100.0f, 0.0f, 1.0f));
+            } else {
+                swingAcc.chronofield$setCurrentSwing(null);
+                swingAcc.chronofield$setTicks(0);
+                swingAcc.chronofield$setOldAnimation(0.0f);
+                swingAcc.chronofield$setAnimation(0.0f);
+            }
+
+            if (living instanceof IronGolem golem) {
+                ((IronGolemAccessor) golem).chronofield$setAttackAnimationTick(e.ironGolemAttackTick());
+            }
+            if ((flags & EntityFrame.ANIM_FLAG_USING_ITEM) != 0) {
+                livingAcc.chronofield$setUseItemRemaining(e.useItemRemaining());
+            }
+        }
+    }
+
     public static void handleSync(FieldSyncPayload payload) {
         boolean structureChanged = false;
         if (currentDimension != null && !currentDimension.equals(payload.dimension())) {
@@ -402,6 +468,8 @@ public final class ClientFieldCache {
             LOCAL_STASIS_ENTITIES.clear();
             ENTITY_OVERRIDES.clear();
             REWIND_SYNCED_THIS_TICK.clear();
+            REWIND_ANIM_SYNCED_THIS_TICK.clear();
+            ClientParticleRewind.clear();
             structureChanged = true;
         }
         currentDimension = payload.dimension();
@@ -421,6 +489,7 @@ public final class ClientFieldCache {
     public static void handleRemove(FieldRemovePayload payload) {
         if (currentDimension != null && !currentDimension.equals(payload.dimension())) return;
         if (FIELDS.remove(payload.fieldId()) != null) {
+            ClientParticleRewind.removeField(payload.fieldId());
             rebuildFieldArray();
             refreshOperationalStasis();
         }
@@ -471,6 +540,8 @@ public final class ClientFieldCache {
         LOCAL_STASIS_ENTITIES.clear();
         ENTITY_OVERRIDES.clear();
         REWIND_SYNCED_THIS_TICK.clear();
+        REWIND_ANIM_SYNCED_THIS_TICK.clear();
+        ClientParticleRewind.clear();
         currentDimension = dim;
         setOperationalStasis(false);
     }
@@ -489,11 +560,12 @@ public final class ClientFieldCache {
         return FIELDS.get(id);
     }
 
-    public static void onClientTick(@Nullable ResourceKey<Level> dim) {
-        if (dim == null) {
+    public static void onClientTick(@Nullable ClientLevel level) {
+        if (level == null) {
             clear();
             return;
         }
+        ResourceKey<Level> dim = level.dimension();
         if (currentDimension != null && !currentDimension.equals(dim)) {
             clearForDimension(dim);
             return;
@@ -503,6 +575,7 @@ public final class ClientFieldCache {
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
             f.clientTick();
+            ClientParticleRewind.onFieldClientTick(f, level);
             if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY)) {
                 stasis = true;
             }

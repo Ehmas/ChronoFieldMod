@@ -2,7 +2,6 @@
   "replace": false,
   "values": [
     "minecraft:ender_dragon",
-    "minecraft:wither",
     "chronofield:echo_phantom",
     "chronofield:chronophage"
   ]

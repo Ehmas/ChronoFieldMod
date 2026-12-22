@@ -94,6 +94,17 @@ public final class CausalityLedger {
         return pickups.containsKey(entityId);
     }
 
+    /** True if any ground item near {@code pos} was picked up at or after {@code sinceGameTime}. */
+    public boolean hasPickupNear(BlockPos pos, long sinceGameTime) {
+        if (pickups.isEmpty()) return false;
+        for (Pickup pickup : pickups.values()) {
+            if (pickup.recordedGameTime >= sinceGameTime && pickup.sourcePos.distManhattan(pos) <= 4) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** An entity taken by something that keeps it: it must never be respawned. */
     public void recordConsumed(UUID entityId) {
         consumed.add(entityId);

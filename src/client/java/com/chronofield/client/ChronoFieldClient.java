@@ -15,6 +15,7 @@ import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
 import com.chronofield.network.ReleaseDelayedPayload;
 import com.chronofield.network.RewindEffectPayload;
+import com.chronofield.network.RewindEntityAnimPayload;
 import com.chronofield.registry.ModRegistry;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -56,7 +57,7 @@ public class ChronoFieldClient implements ClientModInitializer {
             if (client.level == null) {
                 ClientFieldCache.clear();
             } else if (!client.isPaused()) {
-                ClientFieldCache.onClientTick(client.level.dimension());
+                ClientFieldCache.onClientTick(client.level);
             }
         });
 
@@ -98,6 +99,14 @@ public class ChronoFieldClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(RewindEffectPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> spawnRewindParticles(payload)));
 
+        ClientPlayNetworking.registerGlobalReceiver(RewindEntityAnimPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc.level != null) {
+                        ClientFieldCache.handleRewindEntityAnim(mc.level, payload);
+                    }
+                }));
+
         ChronoFieldMod.LOGGER.info("ChronoField client initialized.");
     }
 
@@ -107,19 +116,21 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         var rand = mc.level.getRandom();
         int count = Math.max(4, Math.min(32, payload.particleCount()));
-        for (int i = 0; i < count; i++) {
-            double angle = rand.nextDouble() * Math.PI * 2.0;
-            double r = 0.6 + rand.nextDouble() * 1.4;
-            double dy = (rand.nextDouble() - 0.5) * 1.2;
-            double sx = payload.x() + Math.cos(angle) * r;
-            double sy = payload.y() + dy;
-            double sz = payload.z() + Math.sin(angle) * r;
-            // Velocity pointed inward -> reverse-implosion visual effect!
-            double vx = (payload.x() - sx) * 0.18;
-            double vy = (payload.y() - sy) * 0.18;
-            double vz = (payload.z() - sz) * 0.18;
-            mc.level.addParticle(ParticleTypes.REVERSE_PORTAL, sx, sy, sz, vx, vy, vz);
-        }
+        ClientParticleRewind.runSuppressed(() -> {
+            for (int i = 0; i < count; i++) {
+                double angle = rand.nextDouble() * Math.PI * 2.0;
+                double r = 0.6 + rand.nextDouble() * 1.4;
+                double dy = (rand.nextDouble() - 0.5) * 1.2;
+                double sx = payload.x() + Math.cos(angle) * r;
+                double sy = payload.y() + dy;
+                double sz = payload.z() + Math.sin(angle) * r;
+                // Velocity pointed inward -> reverse-implosion visual effect!
+                double vx = (payload.x() - sx) * 0.18;
+                double vy = (payload.y() - sy) * 0.18;
+                double vz = (payload.z() - sz) * 0.18;
+                mc.level.addParticle(ParticleTypes.REVERSE_PORTAL, sx, sy, sz, vx, vy, vz);
+            }
+        });
 
         if (rand.nextInt(4) == 0) {
             mc.level.playLocalSound(

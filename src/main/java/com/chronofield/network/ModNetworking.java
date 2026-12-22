@@ -35,6 +35,7 @@ public final class ModNetworking {
         PayloadTypeRegistry.clientboundPlay().register(FieldSyncPayload.TYPE, FieldSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(FieldRemovePayload.TYPE, FieldRemovePayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(RewindEffectPayload.TYPE, RewindEffectPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RewindEntityAnimPayload.TYPE, RewindEntityAnimPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(OpenAnchorScreenPayload.TYPE, OpenAnchorScreenPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(EntityStasisSyncPayload.TYPE, EntityStasisSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(EntityTimeOverridePayload.TYPE, EntityTimeOverridePayload.STREAM_CODEC);
