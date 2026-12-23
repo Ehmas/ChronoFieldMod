@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "chronofield:block/chrono_rune_stasis"
+    "model": "chronofield:item/chrono_rune"
   }
 }
