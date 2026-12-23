@@ -266,6 +266,7 @@ public class ChronoAnchorScreen extends Screen {
                 b -> {
                     mode = nextPrimaryMode(mode);
                     if (mode == TimeMode.DILATION && timeScale <= 0.0) timeScale = 0.25;
+                    if (mode == TimeMode.KINETIC && timeScale < 0.5) timeScale = 1.5;
                     if (mode == TimeMode.STASIS) timeScale = 0.0;
                     if (mode == TimeMode.LOOP) timeScale = 1.0;
                     init();
@@ -287,7 +288,7 @@ public class ChronoAnchorScreen extends Screen {
         double normR = Math.clamp((radius - minR) / (double) (maxR - minR), 0.0, 1.0);
         addRenderableWidget(new RadiusSlider(colL, row, halfW, btnH, minR, maxR, normR));
 
-        boolean speedEditable = (mode == TimeMode.DILATION);
+        boolean speedEditable = (mode == TimeMode.DILATION || mode == TimeMode.KINETIC);
         double normSpeed = findNearestDilationIndex(timeScale) / (double) (DILATION_PRESETS.length - 1);
         SpeedSlider speedSlider = new SpeedSlider(colR, row, halfW, btnH, normSpeed);
         speedSlider.active = speedEditable;
@@ -487,6 +488,7 @@ public class ChronoAnchorScreen extends Screen {
                 case LOOP -> "1.00";
                 case ANOMALY -> "???";
                 case REWIND -> String.format(Locale.ROOT, "%.2f", rewindSpeed);
+                case KINETIC -> String.format(Locale.ROOT, "0.05..%.2f", Math.max(0.5, timeScale));
                 case DILATION -> String.format(Locale.ROOT, "%.2f", timeScale);
             };
             this.setMessage(Component.translatable("gui.chronofield.speed", formatted));
@@ -494,10 +496,10 @@ public class ChronoAnchorScreen extends Screen {
 
         @Override
         protected void applyValue() {
-            if (mode == TimeMode.DILATION) {
+            if (mode == TimeMode.DILATION || mode == TimeMode.KINETIC) {
                 int idx = (int) Math.round(this.value * (DILATION_PRESETS.length - 1));
                 idx = Math.clamp(idx, 0, DILATION_PRESETS.length - 1);
-                timeScale = DILATION_PRESETS[idx];
+                timeScale = mode == TimeMode.KINETIC ? Math.max(0.5, DILATION_PRESETS[idx]) : DILATION_PRESETS[idx];
             }
         }
     }
@@ -518,7 +520,8 @@ public class ChronoAnchorScreen extends Screen {
     private static TimeMode nextPrimaryMode(TimeMode current) {
         return switch (current) {
             case DILATION -> TimeMode.STASIS;
-            case STASIS -> TimeMode.LOOP;
+            case STASIS -> TimeMode.KINETIC;
+            case KINETIC -> TimeMode.LOOP;
             case LOOP, REWIND, ANOMALY -> TimeMode.DILATION;
         };
     }

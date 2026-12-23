@@ -4,6 +4,7 @@
     "chronofield:delay",
     "chronofield:temporal_ward",
     "chronofield:time_debt",
-    "chronofield:time_siphon"
+    "chronofield:time_siphon",
+    "chronofield:echo_step"
   ]
 }

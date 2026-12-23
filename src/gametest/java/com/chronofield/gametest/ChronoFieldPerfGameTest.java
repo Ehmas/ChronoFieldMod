@@ -7,6 +7,7 @@ import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.TimeMode;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
+import com.chronofield.feature.ProjectileHistory;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -346,5 +347,45 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
 
         server((level, player) -> level.getEntitiesOfClass(Entity.class, new AABB(c).inflate(40), e -> !(e instanceof ServerPlayer))
                 .forEach(Entity::discard));
+
+        // v1.6 features: Kinetic fields + 120 tracked arrows + 20 Kinetic Buffers + 20 Chrono Runes
+        BlockPos v16At = c.offset(0, 0, -200);
+        server((level, player) -> {
+            player.teleportTo(v16At.getX() + 0.5, v16At.getY() + 10, v16At.getZ() - 18.5);
+            for (int dx = -14; dx <= 14; dx++) {
+                for (int dz = -14; dz <= 14; dz++) {
+                    level.setBlock(v16At.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 2);
+                }
+            }
+            ChronoFieldManager mgr = ChronoFieldManager.get(level);
+            for (int i = 0; i < 4; i++) {
+                mgr.createSphereField("perf_kin_" + i,
+                        new Vec3(v16At.getX() - 6 + i * 4, v16At.getY() + 1, v16At.getZ()), 5.0,
+                        TimeMode.KINETIC, 1.5, true);
+            }
+            for (int i = 0; i < 20; i++) {
+                level.setBlock(v16At.offset(-10 + i, 0, -6), ModRegistry.KINETIC_BUFFER_BLOCK.defaultBlockState(), 2);
+                level.setBlock(v16At.offset(-10 + i, 0, 6), ModRegistry.CHRONO_RUNE_BLOCK.defaultBlockState(), 2);
+            }
+            for (int i = 0; i < 120; i++) {
+                Arrow arrow = new Arrow(level, player, new ItemStack(Items.ARROW), null);
+                arrow.setPos(v16At.getX() + (i % 12) - 6, v16At.getY() + 3 + (i / 24), v16At.getZ() + ((i / 12) % 2) * 2);
+                arrow.setDeltaMovement(0.0, -0.02, 0.25);
+                level.addFreshEntity(arrow);
+                ProjectileHistory.onProjectileLoaded(level, arrow);
+            }
+        });
+        double[] v16Times = tickTimes();
+        int trackedArrows = compute((level, player) -> ProjectileHistory.trackedCount(level));
+        server((level, player) -> {
+            ChronoFieldManager mgr = ChronoFieldManager.get(level);
+            for (int i = 0; i < 4; i++) mgr.removeField("perf_kin_" + i);
+            level.getEntitiesOfClass(Entity.class, new AABB(v16At).inflate(30), e -> !(e instanceof ServerPlayer))
+                    .forEach(Entity::discard);
+            ProjectileHistory.clearLevel(level);
+        });
+        report.add(String.format("v1.6 load (4 kinetic fields, 20 buffers, 20 runes, %d tracked arrows): %.2f ms/tick mean, %.2f ms worst",
+                trackedArrows, v16Times[0], v16Times[1]));
+        check(v16Times[0] < 20.0, String.format("v1.6 load too slow: %.2f ms/tick", v16Times[0]));
     }
 }

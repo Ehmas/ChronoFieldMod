@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "up": "chronofield:block/kinetic_buffer_front",
+    "down": "chronofield:block/kinetic_buffer_back",
+    "north": "chronofield:block/kinetic_buffer_side",
+    "south": "chronofield:block/kinetic_buffer_side",
+    "east": "chronofield:block/kinetic_buffer_side",
+    "west": "chronofield:block/kinetic_buffer_side",
+    "particle": "chronofield:block/kinetic_buffer_front"
+  }
+}

@@ -607,7 +607,7 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             case REWIND -> 12;
             case ANOMALY -> 15;
             case LOOP -> Math.max(1, (int) Math.round(field.getLoopRecorder().getProgress() * 15.0));
-            case DILATION -> Math.max(1, Math.min(15, (int) Math.round(field.getEffectiveTimeScale() * 4.0)));
+            case KINETIC, DILATION -> Math.max(1, Math.min(15, (int) Math.round(field.getEffectiveTimeScale() * 4.0)));
         };
     }
 

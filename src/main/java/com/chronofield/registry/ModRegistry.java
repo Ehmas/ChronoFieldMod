@@ -6,8 +6,14 @@ import com.chronofield.block.ChronoAnchorBlock;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoRecorderBlock;
 import com.chronofield.block.ChronoRecorderBlockEntity;
+import com.chronofield.block.ChronoRuneBlock;
+import com.chronofield.block.ChronoRuneBlockEntity;
+import com.chronofield.block.EchoPlatformBlock;
+import com.chronofield.block.EchoPlatformBlockEntity;
 import com.chronofield.block.FluxRelayBlock;
 import com.chronofield.block.FluxRelayBlockEntity;
+import com.chronofield.block.KineticBufferBlock;
+import com.chronofield.block.KineticBufferBlockEntity;
 import com.chronofield.block.ProjectileRedirectorBlock;
 import com.chronofield.block.TemporalSensorBlock;
 import com.chronofield.block.TemporalSensorBlockEntity;
@@ -23,6 +29,7 @@ import com.chronofield.item.DeathInsuranceItem;
 import com.chronofield.item.PhaseCaliperItem;
 import com.chronofield.item.ParadoxMirrorItem;
 import com.chronofield.item.PocketWatchItem;
+import com.chronofield.item.RecallRodItem;
 import com.chronofield.item.RewindArrowItem;
 import com.chronofield.item.RiftBarometerItem;
 import com.chronofield.loop.EchoPhantomEntity;
@@ -78,6 +85,12 @@ public final class ModRegistry {
     public static final ResourceKey<Item> TEMPORAL_SENSOR_ITEM_KEY = itemKey("temporal_sensor");
     public static final ResourceKey<Block> PROJECTILE_REDIRECTOR_BLOCK_KEY = blockKey("projectile_redirector");
     public static final ResourceKey<Item> PROJECTILE_REDIRECTOR_ITEM_KEY = itemKey("projectile_redirector");
+    public static final ResourceKey<Block> ECHO_PLATFORM_BLOCK_KEY = blockKey("echo_platform");
+    public static final ResourceKey<Block> KINETIC_BUFFER_BLOCK_KEY = blockKey("kinetic_buffer");
+    public static final ResourceKey<Item> KINETIC_BUFFER_ITEM_KEY = itemKey("kinetic_buffer");
+    public static final ResourceKey<Block> CHRONO_RUNE_BLOCK_KEY = blockKey("chrono_rune");
+    public static final ResourceKey<Item> CHRONO_RUNE_ITEM_KEY = itemKey("chrono_rune");
+    public static final ResourceKey<Item> RECALL_ROD_ITEM_KEY = itemKey("recall_rod");
     public static final ResourceKey<Item> HOURGLASS_ITEM_KEY = itemKey("hourglass");
     public static final ResourceKey<Item> AGING_WAND_ITEM_KEY = itemKey("aging_wand");
     public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
@@ -108,6 +121,12 @@ public final class ModRegistry {
     public static Item TEMPORAL_SENSOR_ITEM;
     public static Block PROJECTILE_REDIRECTOR_BLOCK;
     public static Item PROJECTILE_REDIRECTOR_ITEM;
+    public static Block ECHO_PLATFORM_BLOCK;
+    public static Block KINETIC_BUFFER_BLOCK;
+    public static Item KINETIC_BUFFER_ITEM;
+    public static Block CHRONO_RUNE_BLOCK;
+    public static Item CHRONO_RUNE_ITEM;
+    public static Item RECALL_ROD_ITEM;
     public static Item HOURGLASS_ITEM;
     public static Item AGING_WAND_ITEM;
     public static Item CHRONO_ARROW_ITEM;
@@ -115,6 +134,9 @@ public final class ModRegistry {
 
     public static BlockEntityType<ChronoRecorderBlockEntity> CHRONO_RECORDER_BE;
     public static BlockEntityType<TemporalSensorBlockEntity> TEMPORAL_SENSOR_BE;
+    public static BlockEntityType<EchoPlatformBlockEntity> ECHO_PLATFORM_BE;
+    public static BlockEntityType<KineticBufferBlockEntity> KINETIC_BUFFER_BE;
+    public static BlockEntityType<ChronoRuneBlockEntity> CHRONO_RUNE_BE;
 
     public static Item PHASE_CALIPER_ITEM;
     public static Item RIFT_BAROMETER_ITEM;
@@ -219,6 +241,38 @@ public final class ModRegistry {
                         .requiresCorrectToolForDrops()
                         .sound(BlockSoundSets.COPPER)));
 
+        ECHO_PLATFORM_BLOCK = Registry.register(BuiltInRegistries.BLOCK, ECHO_PLATFORM_BLOCK_KEY,
+                new EchoPlatformBlock(BlockBehaviour.Properties.of()
+                        .setId(ECHO_PLATFORM_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_LIGHT_BLUE)
+                        .strength(0.3f, 6.0f)
+                        .noOcclusion()
+                        .noLootTable()
+                        .pushReaction(PushReaction.POPPED)
+                        .sound(BlockSoundSets.AMETHYST_BLOCK)
+                        .lightLevel(state -> Math.max(2, 7 - state.getValue(EchoPlatformBlock.STAGE)))));
+
+        KINETIC_BUFFER_BLOCK = Registry.register(BuiltInRegistries.BLOCK, KINETIC_BUFFER_BLOCK_KEY,
+                new KineticBufferBlock(BlockBehaviour.Properties.of()
+                        .setId(KINETIC_BUFFER_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_ORANGE)
+                        .strength(3.0f, 6.0f)
+                        .requiresCorrectToolForDrops()
+                        .sound(BlockSoundSets.COPPER)
+                        .lightLevel(state -> state.getValue(KineticBufferBlock.CHARGED) ? 9 : 1)));
+
+        CHRONO_RUNE_BLOCK = Registry.register(BuiltInRegistries.BLOCK, CHRONO_RUNE_BLOCK_KEY,
+                new ChronoRuneBlock(BlockBehaviour.Properties.of()
+                        .setId(CHRONO_RUNE_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_PURPLE)
+                        .strength(2.0f, 9.0f)
+                        .noOcclusion()
+                        .noCollision()
+                        .pushReaction(PushReaction.POPPED)
+                        .requiresCorrectToolForDrops()
+                        .sound(BlockSoundSets.AMETHYST_BLOCK)
+                        .lightLevel(state -> state.getValue(ChronoRuneBlock.READY) ? 8 : 2)));
+
         // 2. Items
         CHRONO_RECORDER_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_RECORDER_ITEM_KEY,
                 new BlockItem(CHRONO_RECORDER_BLOCK, new Item.Properties().setId(CHRONO_RECORDER_ITEM_KEY).useBlockDescriptionPrefix()));
@@ -226,6 +280,15 @@ public final class ModRegistry {
                 new BlockItem(TEMPORAL_SENSOR_BLOCK, new Item.Properties().setId(TEMPORAL_SENSOR_ITEM_KEY).useBlockDescriptionPrefix()));
         PROJECTILE_REDIRECTOR_ITEM = Registry.register(BuiltInRegistries.ITEM, PROJECTILE_REDIRECTOR_ITEM_KEY,
                 new BlockItem(PROJECTILE_REDIRECTOR_BLOCK, new Item.Properties().setId(PROJECTILE_REDIRECTOR_ITEM_KEY).useBlockDescriptionPrefix()));
+        KINETIC_BUFFER_ITEM = Registry.register(BuiltInRegistries.ITEM, KINETIC_BUFFER_ITEM_KEY,
+                new BlockItem(KINETIC_BUFFER_BLOCK, new Item.Properties().setId(KINETIC_BUFFER_ITEM_KEY).useBlockDescriptionPrefix()));
+        CHRONO_RUNE_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_RUNE_ITEM_KEY,
+                new BlockItem(CHRONO_RUNE_BLOCK, new Item.Properties().setId(CHRONO_RUNE_ITEM_KEY).useBlockDescriptionPrefix()));
+        RECALL_ROD_ITEM = Registry.register(BuiltInRegistries.ITEM, RECALL_ROD_ITEM_KEY,
+                new RecallRodItem(new Item.Properties().setId(RECALL_ROD_ITEM_KEY)
+                        .durability(128)
+                        .repairable(net.minecraft.world.item.Items.AMETHYST_SHARD)
+                        .enchantable(12)));
         HOURGLASS_ITEM = Registry.register(BuiltInRegistries.ITEM, HOURGLASS_ITEM_KEY,
                 new HourglassItem(new Item.Properties().setId(HOURGLASS_ITEM_KEY).stacksTo(1)));
         AGING_WAND_ITEM = Registry.register(BuiltInRegistries.ITEM, AGING_WAND_ITEM_KEY,
@@ -366,6 +429,12 @@ public final class ModRegistry {
                 FabricBlockEntityTypeBuilder.create(ChronoRecorderBlockEntity::new, CHRONO_RECORDER_BLOCK).build());
         TEMPORAL_SENSOR_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("temporal_sensor"),
                 FabricBlockEntityTypeBuilder.create(TemporalSensorBlockEntity::new, TEMPORAL_SENSOR_BLOCK).build());
+        ECHO_PLATFORM_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("echo_platform"),
+                FabricBlockEntityTypeBuilder.create(EchoPlatformBlockEntity::new, ECHO_PLATFORM_BLOCK).build());
+        KINETIC_BUFFER_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("kinetic_buffer"),
+                FabricBlockEntityTypeBuilder.create(KineticBufferBlockEntity::new, KINETIC_BUFFER_BLOCK).build());
+        CHRONO_RUNE_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("chrono_rune"),
+                FabricBlockEntityTypeBuilder.create(ChronoRuneBlockEntity::new, CHRONO_RUNE_BLOCK).build());
 
         // 4. EntityType (Echo Phantom for Loop mode)
         ECHO_PHANTOM_ENTITY = Registry.register(
@@ -432,6 +501,9 @@ public final class ModRegistry {
                             output.accept(CHRONO_RECORDER_ITEM);
                             output.accept(TEMPORAL_SENSOR_ITEM);
                             output.accept(PROJECTILE_REDIRECTOR_ITEM);
+                            output.accept(KINETIC_BUFFER_ITEM);
+                            output.accept(CHRONO_RUNE_ITEM);
+                            output.accept(RECALL_ROD_ITEM);
                             output.accept(PotionContents.createItemStack(Items.POTION, TEMPORAL_IMMUNITY_POTION));
                             output.accept(PotionContents.createItemStack(Items.SPLASH_POTION, TEMPORAL_IMMUNITY_POTION));
                         })

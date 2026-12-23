@@ -1,0 +1,4 @@
+{
+  "parent": "chronofield:block/echo_platform_0",
+  "textures": { "all": "chronofield:block/echo_platform_3", "particle": "chronofield:block/echo_platform_3" }
+}

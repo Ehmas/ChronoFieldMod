@@ -11,6 +11,7 @@
     "chronofield:chrono_anchor",
     "chronofield:temporal_capacitor",
     "chronofield:flux_relay",
-    "chronofield:temporal_sensor"
+    "chronofield:temporal_sensor",
+    "chronofield:chrono_rune"
   ]
 }

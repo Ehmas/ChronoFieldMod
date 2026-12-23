@@ -1,0 +1,4 @@
+{
+  "parent": "chronofield:block/chrono_rune_stasis",
+  "textures": { "top": "chronofield:block/chrono_rune_slow", "side": "chronofield:block/chrono_rune_cooldown", "particle": "chronofield:block/chrono_rune_slow" }
+}

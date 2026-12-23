@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "mode=0,ready=true":  { "model": "chronofield:block/chrono_rune_stasis" },
+    "mode=1,ready=true":  { "model": "chronofield:block/chrono_rune_slow" },
+    "mode=2,ready=true":  { "model": "chronofield:block/chrono_rune_accel" },
+    "mode=0,ready=false": { "model": "chronofield:block/chrono_rune_cooldown" },
+    "mode=1,ready=false": { "model": "chronofield:block/chrono_rune_cooldown" },
+    "mode=2,ready=false": { "model": "chronofield:block/chrono_rune_cooldown" }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " A ",
+    "RPR",
+    "CCC"
+  ],
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "R": "minecraft:redstone",
+    "P": "minecraft:stone_pressure_plate",
+    "C": "minecraft:copper_ingot"
+  },
+  "result": {
+    "id": "chronofield:chrono_rune",
+    "count": 2
+  }
+}

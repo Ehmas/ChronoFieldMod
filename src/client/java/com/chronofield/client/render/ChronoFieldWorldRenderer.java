@@ -204,6 +204,13 @@ public final class ChronoFieldWorldRenderer {
                 int cb = (int) (165 + 90 * Math.sin(phase + 4.2f));
                 yield packRgba(cr, cg, cb, (int) (58 * pulse));
             }
+            case KINETIC -> {
+                float t = Math.clamp((float) ((field.effectiveScale - 0.05) / 1.45), 0.0f, 1.0f);
+                int cr = (int) (34 + t * 220);
+                int cg = (int) (211 - t * 145);
+                int cb = (int) (238 - t * 165);
+                yield packRgba(cr, cg, cb, (int) (46 * pulse));
+            }
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {
                     yield packRgba(45, 185, 250, (int) (42 * pulse));
@@ -234,6 +241,13 @@ public final class ChronoFieldWorldRenderer {
                 int cg = (int) (140 + 115 * Math.sin(phase + 2.4f));
                 int cb = (int) (200 + 55 * Math.sin(phase + 4.8f));
                 yield packRgba(cr, cg, cb, 235);
+            }
+            case KINETIC -> {
+                float t = Math.clamp((float) ((field.effectiveScale - 0.05) / 1.45), 0.0f, 1.0f);
+                int cr = (int) (75 + t * 180);
+                int cg = (int) (235 - t * 155);
+                int cb = (int) (255 - t * 175);
+                yield packRgba(cr, cg, cb, 220);
             }
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {

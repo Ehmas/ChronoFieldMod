@@ -1,9 +1,11 @@
 package com.chronofield.core;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoRuneBlockEntity;
 import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.causality.ItemMerge;
+import com.chronofield.feature.ProjectileHistory;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.LoopRecorder;
 import com.chronofield.loop.WorkerAction;
@@ -92,6 +94,7 @@ public final class TemporalTickScheduler {
      */
     public static int evaluateEntityTick(ServerLevel level, Entity entity) {
         if (IN_EXTRA_ENTITY_TICK.get()) return 1;
+        if (ProjectileHistory.anyRecalling() && ProjectileHistory.isRecalling(entity.getUUID())) return 0;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.hasAnyActiveEffect()) return 1;
         if (entity instanceof EchoPhantomEntity) return 1;
@@ -475,7 +478,7 @@ public final class TemporalTickScheduler {
 
         BlockEntity be = serverLevel.getBlockEntity(pos);
         if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity
-                || be instanceof FluxRelayBlockEntity) {
+                || be instanceof FluxRelayBlockEntity || be instanceof ChronoRuneBlockEntity) {
             ticker.tick();
             return;
         }

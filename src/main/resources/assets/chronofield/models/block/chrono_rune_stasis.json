@@ -1,0 +1,21 @@
+{
+  "textures": {
+    "top": "chronofield:block/chrono_rune_stasis",
+    "side": "chronofield:block/chrono_rune_cooldown",
+    "particle": "chronofield:block/chrono_rune_stasis"
+  },
+  "elements": [
+    {
+      "from": [1, 0, 1],
+      "to": [15, 2, 15],
+      "faces": {
+        "down": { "texture": "#side" },
+        "up": { "texture": "#top" },
+        "north": { "texture": "#side" },
+        "south": { "texture": "#side" },
+        "west": { "texture": "#side" },
+        "east": { "texture": "#side" }
+      }
+    }
+  ]
+}

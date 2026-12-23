@@ -91,7 +91,7 @@ public final class ChronoFieldCommand {
                 return builder.buildFuture();
             });
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_CREATE_MODES =
-            SuggestionProviders.serverOnly((server, ctx, builder) -> suggestStrings(List.of("dilation", "stasis", "loop"), builder));
+            SuggestionProviders.serverOnly((server, ctx, builder) -> suggestStrings(List.of("dilation", "stasis", "kinetic", "loop"), builder));
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_EXEMPT_MODES =
             SuggestionProviders.serverOnly((server, ctx, builder) -> suggestStrings(List.of("none", "listed_only", "all_players"), builder));
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_OVERLAP_RULES =
@@ -162,6 +162,10 @@ public final class ChronoFieldCommand {
                                                 .executes(ChronoFieldCommand::setModeDilation)))
                                 .then(Commands.literal("stasis")
                                         .executes(ChronoFieldCommand::setModeStasis))
+                                .then(Commands.literal("kinetic")
+                                        .executes(ctx -> setModeKinetic(ctx, 1.5))
+                                        .then(Commands.argument("maxScale", DoubleArgument.doubleArg(0.5, 4.0))
+                                                .executes(ctx -> setModeKinetic(ctx, DoubleArgument.getDouble(ctx, "maxScale")))))
                                 .then(Commands.literal("rewind")
                                         .then(Commands.argument("duration", StringArgument.word())
                                                 .suggests(SUGGEST_DURATIONS)
@@ -393,6 +397,22 @@ public final class ChronoFieldCommand {
         mgr.markDirtyAndSync(f);
         mgr.propagateChainModeAndStatus(f);
         ctx.getSource().sendSuccess(() -> Component.literal("Set '" + f.getId() + "' to Dilation " + String.format(java.util.Locale.ROOT, "%.2fx", f.getConfiguredTimeScale())), true);
+        return 1;
+    }
+
+    private static int setModeKinetic(CommandContext<CommandSourceStack> ctx, double maxScale) throws CommandSyntaxException {
+        ServerLevel level = ctx.getSource().getLevel();
+        ChronoFieldManager mgr = ChronoFieldManager.get(level);
+        ChronoField f = requireField(ctx, "id");
+        if (f.getMode() == TimeMode.REWIND) {
+            f.getCausalityRecorder().releaseRewoundEntities(level);
+        }
+        f.getLoopRecorder().stop(level);
+        f.setMode(TimeMode.KINETIC);
+        f.setConfiguredTimeScale(maxScale);
+        mgr.markDirtyAndSync(f);
+        mgr.propagateChainModeAndStatus(f);
+        ctx.getSource().sendSuccess(() -> Component.literal("Set '" + f.getId() + "' to Kinetic (0.05x .. " + String.format(java.util.Locale.ROOT, "%.2fx", f.getConfiguredTimeScale()) + ")."), true);
         return 1;
     }
 

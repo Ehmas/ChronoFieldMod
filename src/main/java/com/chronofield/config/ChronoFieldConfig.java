@@ -62,6 +62,14 @@ public class ChronoFieldConfig {
     // Chrono Arrow
     public int chronoArrowStasisTicks = 60;        // 3 seconds
 
+    // Recall Rod
+    public int recallRodCooldownTicks = 30;        // 1.5 seconds
+
+    // Chrono Rune
+    public int chronoRuneCooldownTicks = 100;      // 5 seconds in Survival
+    public double chronoRuneFluxCostStasis = 120.0;
+    public double chronoRuneFluxCostDilation = 80.0;
+
     // Wireless Flux Relay
     public int fluxRelayRange = 24;
 
@@ -130,6 +138,10 @@ public class ChronoFieldConfig {
         hourglassRadius = Double.isFinite(hourglassRadius) ? Math.clamp(hourglassRadius, 2.0, 16.0) : 6.0;
         hourglassTimeScale = Double.isFinite(hourglassTimeScale) ? Math.clamp(hourglassTimeScale, 0.05, 0.9) : 0.25;
         chronoArrowStasisTicks = Math.clamp(chronoArrowStasisTicks, 1, 1200);
+        recallRodCooldownTicks = Math.clamp(recallRodCooldownTicks, 0, 600);
+        chronoRuneCooldownTicks = Math.clamp(chronoRuneCooldownTicks, 0, 1200);
+        chronoRuneFluxCostStasis = sanitizeNonNeg(chronoRuneFluxCostStasis, 120.0);
+        chronoRuneFluxCostDilation = sanitizeNonNeg(chronoRuneFluxCostDilation, 80.0);
         fluxRelayRange = Math.clamp(fluxRelayRange, 4, 64);
         riftCheckIntervalTicks = Math.clamp(riftCheckIntervalTicks, 200, 72000);
         riftDurationTicks = Math.clamp(riftDurationTicks, 200, 12000);

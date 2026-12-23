@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " CA",
+    " SC",
+    "S  "
+  ],
+  "key": {
+    "C": "minecraft:clock",
+    "A": "minecraft:amethyst_shard",
+    "S": "minecraft:stick"
+  },
+  "result": {
+    "id": "chronofield:recall_rod",
+    "count": 1
+  }
+}

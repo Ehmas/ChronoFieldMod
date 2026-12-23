@@ -1,7 +1,11 @@
 package com.chronofield;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoRuneBlock;
+import com.chronofield.block.ChronoRuneBlockEntity;
 import com.chronofield.block.FluxRelayBlockEntity;
+import com.chronofield.block.KineticBufferBlock;
+import com.chronofield.block.KineticBufferBlockEntity;
 import com.chronofield.block.ProjectileRedirectorBlock;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
@@ -16,9 +20,11 @@ import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
+import com.chronofield.feature.ProjectileHistory;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.feature.TimeDebts;
@@ -76,6 +82,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.START_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onStartServerTick());
         ServerTickEvents.END_LEVEL_TICK.register(level -> ChronoFieldManager.get(level).onEndServerTick());
         ServerTickEvents.END_LEVEL_TICK.register(TemporalRiftSpawner::tick);
+        ServerTickEvents.END_LEVEL_TICK.register(ProjectileHistory::tickLevel);
 
         // Chunk load/unload safety: auto-pause fields spanning unloaded chunks & activate structure Stasis anchors
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> {
@@ -100,6 +107,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(ParadoxEchoes::tick);
         ServerTickEvents.END_SERVER_TICK.register(RewindMarks::tick);
         ServerTickEvents.END_SERVER_TICK.register(TimeDebts::tick);
+        ServerTickEvents.END_SERVER_TICK.register(EchoSteps::tick);
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
             ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked);
             ParadoxTwins.onDamaged(entity, source, baseDamage, blocked);
@@ -115,11 +123,28 @@ public class ChronoFieldMod implements ModInitializer {
             return InteractionResult.PASS;
         });
 
-        // Sneak + Right-Click with fuel fills a capacitor in one go. Vanilla skips the block when a sneaking
-        // player holds an item (the redstone would be placed instead), so this runs before that decision.
+        // Sneak + Right-Click with fuel fills a capacitor in one go. Also handles Sneak + Right-Click
+        // on Kinetic Buffer (clear stored momentum) and Chrono Rune (toggle owner exemption) even when holding items.
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             if (!player.isSecondaryUseActive() || player.isSpectator()) return InteractionResult.PASS;
-            if (!world.getBlockState(hit.getBlockPos()).is(ModRegistry.TEMPORAL_CAPACITOR_BLOCK)) {
+            var blockState = world.getBlockState(hit.getBlockPos());
+            if (blockState.is(ModRegistry.KINETIC_BUFFER_BLOCK)) {
+                if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.SUCCESS;
+                if (!serverLevel.mayInteract(player, hit.getBlockPos())) return InteractionResult.PASS;
+                if (serverLevel.getBlockEntity(hit.getBlockPos()) instanceof KineticBufferBlockEntity be) {
+                    return KineticBufferBlock.clearWithMessage(serverLevel, hit.getBlockPos(), blockState, player, be);
+                }
+                return InteractionResult.PASS;
+            }
+            if (blockState.is(ModRegistry.CHRONO_RUNE_BLOCK)) {
+                if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.SUCCESS;
+                if (serverLevel.getBlockEntity(hit.getBlockPos()) instanceof ChronoRuneBlockEntity be
+                        && ChronoRuneBlock.mayConfigure(serverLevel, hit.getBlockPos(), player, be)) {
+                    return ChronoRuneBlock.toggleOwnerExempt(serverLevel, hit.getBlockPos(), player, be);
+                }
+                return InteractionResult.PASS;
+            }
+            if (!blockState.is(ModRegistry.TEMPORAL_CAPACITOR_BLOCK)) {
                 return InteractionResult.PASS;
             }
             ItemStack stack = player.getItemInHand(hand);
@@ -144,6 +169,7 @@ public class ChronoFieldMod implements ModInitializer {
             RewindMarks.forget(handler.getPlayer());
             HeldProjectiles.forget(server, playerId);
             ParadoxTwins.forget(playerId);
+            EchoSteps.forget(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
 
@@ -166,6 +192,7 @@ public class ChronoFieldMod implements ModInitializer {
             }
             if (entity instanceof Projectile proj) {
                 TimeSiphons.onProjectileSpawned(level, proj);
+                ProjectileHistory.onProjectileLoaded(level, proj);
             }
             if (entity instanceof AbstractArrow arrow && ChronoFieldManager.anyOperationalStasis()
                     && !((AbstractArrowAccessor) arrow).chronofield$isInGround()) {
@@ -272,6 +299,7 @@ public class ChronoFieldMod implements ModInitializer {
             HourglassBubbles.stop(server, player.getUUID());
             RewindMarks.forget(player);
             HeldProjectiles.forget(server, player.getUUID());
+            EchoSteps.forget(player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
@@ -286,6 +314,7 @@ public class ChronoFieldMod implements ModInitializer {
                 RewindMarks.forget(oldPlayer);
                 HeldProjectiles.forget(server, oldPlayer.getUUID());
                 ParadoxTwins.forget(oldPlayer.getUUID());
+                EchoSteps.forget(oldPlayer.getUUID());
             }
             ChronoFieldManager.get(newPlayer.level()).syncAllToPlayer(newPlayer);
         });
@@ -295,6 +324,7 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.clearLevel(level);
             FluxRelayBlockEntity.clearLevel(level);
             TemporalCapacitorBlockEntity.clearLevel(level);
+            ProjectileHistory.clearLevel(level);
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
@@ -311,6 +341,8 @@ public class ChronoFieldMod implements ModInitializer {
             RewindMarks.clearAll();
             TimeDebts.clearAll();
             ParadoxTwins.clearAll();
+            EchoSteps.clearAll();
+            ProjectileHistory.clearAll();
             ModNetworking.clearRateLimits();
         });
 

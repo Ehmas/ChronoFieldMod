@@ -1,6 +1,7 @@
 package com.chronofield.client;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoRuneBlockEntity;
 import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.causality.EntityFrame;
@@ -326,7 +327,7 @@ public final class ClientFieldCache {
             if (mode == TimeMode.STASIS) {
                 return 1.0f;
             }
-            if (mode == TimeMode.DILATION && effectiveScale > 0.0 && effectiveScale < 1.0) {
+            if ((mode == TimeMode.DILATION || mode == TimeMode.KINETIC) && effectiveScale > 0.0 && effectiveScale < 1.0) {
                 double interp = Math.clamp(clientAccumulator + effectiveScale * vanillaPartialTick, 0.0, 1.0);
                 return (float) interp;
             }
@@ -780,7 +781,7 @@ public final class ClientFieldCache {
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
-            if (skipLocalPlayerExempt && f.localPlayerExempt) continue;
+            if (skipLocalPlayerExempt && (f.localPlayerExempt || f.mode == TimeMode.KINETIC)) continue;
             if (entity != null && !(entity instanceof Player)) {
                 if (!f.affectsEntity(entity)) continue;
                 // The vehicle carrying this player is exempt wherever the player is
@@ -795,7 +796,8 @@ public final class ClientFieldCache {
                 chosen = f;
             } else if (f.mode == chosen.mode && f.priority > chosen.priority) {
                 chosen = f;
-            } else if (chosen.mode == TimeMode.DILATION && f.mode == TimeMode.DILATION
+            } else if ((chosen.mode == TimeMode.DILATION || chosen.mode == TimeMode.KINETIC)
+                    && (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC)
                     && f.priority == chosen.priority && f.effectiveScale < chosen.effectiveScale) {
                 chosen = f;
             }
@@ -913,7 +915,7 @@ public final class ClientFieldCache {
         if (field == null) return 1;
         var be = level.getBlockEntity(pos);
         if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity
-                || be instanceof FluxRelayBlockEntity
+                || be instanceof FluxRelayBlockEntity || be instanceof ChronoRuneBlockEntity
                 || level.getBlockState(pos).is(ChronoFieldTags.IMMUNE_BLOCKS)) {
             return 1;
         }
@@ -979,7 +981,7 @@ public final class ClientFieldCache {
             case REWIND -> 0.55f;
             case LOOP -> 1.08f;
             case ANOMALY -> (float) (0.65 + 0.55 * Math.abs(Math.sin(field.anomalyTick * 0.17)));
-            case DILATION -> {
+            case KINETIC, DILATION -> {
                 double s = field.effectiveScale;
                 if (s < 1.0) {
                     yield (float) Math.clamp(0.35 + 0.65 * Math.sqrt(s), 0.35, 1.0);

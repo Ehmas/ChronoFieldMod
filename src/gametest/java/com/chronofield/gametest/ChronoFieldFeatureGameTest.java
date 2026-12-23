@@ -910,39 +910,46 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         });
         context.waitTicks(10);
         anchorTabs(anchorPos, "_en", "General", "Rewind", "Loop", "Done");
-        context.runOnClient(client -> {
-            client.getLanguageManager().setSelected("tr_tr");
-            client.options.languageCode = "tr_tr";
-            client.reloadResourcePacks();
-        });
-        context.waitTicks(60);
-        anchorTabs(anchorPos, "_tr", "Genel", "Geri Sarma", "Döngü", "Tamam");
-        // The new blocks and items in the world
-        server((level, player) -> {
-            ChronoFieldManager.get(level).removeField(com.chronofield.block.ChronoAnchorBlockEntity.defaultFieldId(anchorPos));
-            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
-            BlockPos row = c.offset(-3, 0, 3);
-            level.setBlock(row.east(2), ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState()
-                    .setValue(ChronoRecorderBlock.MODE, ChronoRecorderBlock.PLAYING), 3);
-            level.setBlock(row.east(4), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
-            level.setBlock(row.east(6), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState()
-                    .setValue(com.chronofield.block.TemporalSensorBlock.POWER, 15), 3);
-            player.getInventory().setItem(0, new ItemStack(ModRegistry.HOURGLASS_ITEM));
-            player.getInventory().setItem(1, new ItemStack(ModRegistry.AGING_WAND_ITEM));
-            player.getInventory().setItem(2, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM, 16));
-            player.getInventory().setItem(3, new ItemStack(ModRegistry.CHRONO_RECORDER_ITEM));
-            player.getInventory().setItem(4, new ItemStack(ModRegistry.TEMPORAL_SENSOR_ITEM));
-            player.getInventory().setSelectedSlot(1);
-            player.teleportTo(level, c.getX() + 0.5, c.getY() + 1.5, c.getZ() - 2.5, java.util.Set.of(), 0.0f, 25.0f, true);
-        });
-        context.waitTicks(20);
-        context.takeScreenshot("visual_blocks_tr");
-        context.runOnClient(client -> {
-            client.getLanguageManager().setSelected("en_us");
-            client.options.languageCode = "en_us";
-            client.reloadResourcePacks();
-        });
-        context.waitTicks(60);
+        try {
+            java.util.concurrent.atomic.AtomicBoolean trDone = new java.util.concurrent.atomic.AtomicBoolean();
+            context.runOnClient(client -> {
+                client.getLanguageManager().setSelected("tr_tr");
+                client.options.languageCode = "tr_tr";
+                client.reloadResourcePacks().whenComplete((v, err) -> trDone.set(true));
+            });
+            context.waitFor(client -> trDone.get(), 300);
+            context.waitTicks(10);
+            anchorTabs(anchorPos, "_tr", "Genel", "Geri Sarma", "Döngü", "Tamam");
+            // The new blocks and items in the world
+            server((level, player) -> {
+                ChronoFieldManager.get(level).removeField(com.chronofield.block.ChronoAnchorBlockEntity.defaultFieldId(anchorPos));
+                level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+                BlockPos row = c.offset(-3, 0, 3);
+                level.setBlock(row.east(2), ModRegistry.CHRONO_RECORDER_BLOCK.defaultBlockState()
+                        .setValue(ChronoRecorderBlock.MODE, ChronoRecorderBlock.PLAYING), 3);
+                level.setBlock(row.east(4), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState(), 3);
+                level.setBlock(row.east(6), ModRegistry.TEMPORAL_SENSOR_BLOCK.defaultBlockState()
+                        .setValue(com.chronofield.block.TemporalSensorBlock.POWER, 15), 3);
+                player.getInventory().setItem(0, new ItemStack(ModRegistry.HOURGLASS_ITEM));
+                player.getInventory().setItem(1, new ItemStack(ModRegistry.AGING_WAND_ITEM));
+                player.getInventory().setItem(2, new ItemStack(ModRegistry.CHRONO_ARROW_ITEM, 16));
+                player.getInventory().setItem(3, new ItemStack(ModRegistry.CHRONO_RECORDER_ITEM));
+                player.getInventory().setItem(4, new ItemStack(ModRegistry.TEMPORAL_SENSOR_ITEM));
+                player.getInventory().setSelectedSlot(1);
+                player.teleportTo(level, c.getX() + 0.5, c.getY() + 1.5, c.getZ() - 2.5, java.util.Set.of(), 0.0f, 25.0f, true);
+            });
+            context.waitTicks(20);
+            context.takeScreenshot("visual_blocks_tr");
+        } finally {
+            java.util.concurrent.atomic.AtomicBoolean enDone = new java.util.concurrent.atomic.AtomicBoolean();
+            context.runOnClient(client -> {
+                client.getLanguageManager().setSelected("en_us");
+                client.options.languageCode = "en_us";
+                client.reloadResourcePacks().whenComplete((v, err) -> enDone.set(true));
+            });
+            context.waitFor(client -> enDone.get(), 300);
+            context.waitTicks(10);
+        }
     }
 
     /** Puts the item in the hotbar and looks straight down at the block in front of the player's feet. */
@@ -1081,6 +1088,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                     case 7 -> {
                         if (r % 30 == 7) {
                             player.setGameMode(GameType.SURVIVAL);
+                            player.setHealth(player.getMaxHealth());
                             player.teleportTo(x, c.getY() + 4, z);
                             HourglassBubbles.stop(level.getServer(), player.getUUID());
                             HourglassBubbles.start(player);

@@ -100,6 +100,17 @@ public final class PhaseCaliperHud {
                 tintColor = shift == 0 ? 0x22E879F9 : (shift == 1 ? 0x2222D3EE : 0x22FBBF24);
                 borderColor = shift == 0 ? 0x88E879F9 : (shift == 1 ? 0x8822D3EE : 0x88FBBF24);
             }
+            case KINETIC -> {
+                if (field.effectiveScale < 0.35) {
+                    tintColor = 0x1606B6D4;
+                    borderColor = 0x5522D3EE;
+                } else if (field.effectiveScale > 1.05) {
+                    tintColor = 0x16EF4444;
+                    borderColor = 0x55F87171;
+                } else {
+                    return;
+                }
+            }
             case DILATION -> {
                 if (field.effectiveScale < 0.98) {
                     tintColor = 0x1438BDF8; // Cool cyan

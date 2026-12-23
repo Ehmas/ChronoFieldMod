@@ -96,6 +96,8 @@ public final class ChronoField {
     private long anomalySeed = 0L;
     private int anomalyTick = 0;
     private double anomalyBaseRadius = 8.0;
+    // Kinetic (motion-linked / Superhot) dynamic effective scale
+    private double kineticEffectiveScale = 0.05;
     @Nullable
     private String suppressedByRiftId = null;
     @Nullable
@@ -151,6 +153,7 @@ public final class ChronoField {
             case REWIND -> Math.max(-2.0, Math.min(-0.5, scale < 0 ? scale : -1.0));
             case LOOP -> 1.0;
             case ANOMALY -> 1.0;
+            case KINETIC -> Math.max(0.5, Math.min(cfg.maxTimeScale, scale));
             case DILATION -> Math.max(cfg.minTimeScale, Math.min(cfg.maxTimeScale, scale));
         };
     }
@@ -337,6 +340,27 @@ public final class ChronoField {
 
     public void setAnomalyBaseRadius(double anomalyBaseRadius) {
         this.anomalyBaseRadius = Math.max(3.0, anomalyBaseRadius);
+    }
+
+    public double getKineticEffectiveScale() {
+        return kineticEffectiveScale;
+    }
+
+    /** Smooth asymmetric EMA: speeds up briskly on movement (0.35), brakes smoothly on stop (0.18). */
+    public void updateKineticScale(double targetScale) {
+        double peak = computeDesiredKineticPeakScale();
+        double clamped = Math.clamp(targetScale, 0.05, peak);
+        double alpha = clamped > this.kineticEffectiveScale ? 0.35 : 0.18;
+        this.kineticEffectiveScale += (clamped - this.kineticEffectiveScale) * alpha;
+        if (Math.abs(clamped - this.kineticEffectiveScale) < 0.005) {
+            this.kineticEffectiveScale = clamped;
+        }
+        this.kineticEffectiveScale = Math.clamp(this.kineticEffectiveScale, 0.05, peak);
+    }
+
+    public double computeDesiredKineticPeakScale() {
+        double desired = computeDesiredDilationScale();
+        return Math.max(0.5, desired);
     }
 
     public boolean isCreativeMode() {
@@ -702,6 +726,15 @@ public final class ChronoField {
             case REWIND -> addTemporalStress(0.060);
             case ANOMALY -> addTemporalStress(0.035);
             case LOOP -> addTemporalStress(0.015);
+            case KINETIC -> {
+                if (Math.abs(effectiveScale - 1.0) <= 0.02) {
+                    this.temporalStress = Math.max(0.0, this.temporalStress - 0.02);
+                } else if (effectiveScale > 1.02) {
+                    addTemporalStress(0.018 * Math.min(3.0, effectiveScale - 1.0));
+                } else {
+                    addTemporalStress(0.028 * (1.0 - effectiveScale));
+                }
+            }
         }
     }
 
@@ -712,8 +745,8 @@ public final class ChronoField {
             addTemporalStress(24.0);
         }
         if (this.mode != TimeMode.REWIND) {
-            if (this.mode == TimeMode.DILATION) {
-                this.postRewindMode = TimeMode.DILATION;
+            if (this.mode == TimeMode.DILATION || this.mode == TimeMode.KINETIC) {
+                this.postRewindMode = this.mode;
                 this.postRewindTimeScale = this.configuredTimeScale;
             } else {
                 // Returning from Stasis/Loop -> Rewind cleanly releases to normal 1.0x time
@@ -811,6 +844,7 @@ public final class ChronoField {
             case REWIND -> configuredTimeScale; // negative
             case LOOP -> 1.0;
             case ANOMALY -> 1.0;
+            case KINETIC -> kineticEffectiveScale;
             case DILATION -> computeDesiredDilationScale();
         };
 
@@ -862,6 +896,11 @@ public final class ChronoField {
             case REWIND -> cfg.fluxCostPerTickRewind * volumeFactor;
             case LOOP -> cfg.fluxCostPerTickLoop * volumeFactor;
             case ANOMALY -> 0.0;
+            case KINETIC -> {
+                double deviation = Math.abs(kineticEffectiveScale - 1.0);
+                if (deviation < 0.01) yield 0.0;
+                yield cfg.fluxCostPerTickDilation * (1.0 + deviation * 1.5) * volumeFactor;
+            }
             case DILATION -> {
                 // Use desired scale rather than effectiveTimeScale so starvedOfFlux doesn't zero out the cost
                 double deviation = Math.abs(computeDesiredDilationScale() - 1.0);

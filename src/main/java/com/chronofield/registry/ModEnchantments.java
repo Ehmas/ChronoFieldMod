@@ -26,6 +26,8 @@ public final class ModEnchantments {
     public static final ResourceKey<Enchantment> TEMPORAL_WARD = key("temporal_ward");
     /** Melee weapons: siphons speed from the target (and its projectiles) into the attacker for 2 seconds. */
     public static final ResourceKey<Enchantment> TIME_SIPHON = key("time_siphon");
+    /** Boots: mid-air jump summons a time-affected Echo Platform beneath the wearer. */
+    public static final ResourceKey<Enchantment> ECHO_STEP = key("echo_step");
 
     private static final EquipmentSlot[] WARD_SLOTS = {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.BODY

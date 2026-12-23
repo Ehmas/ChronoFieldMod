@@ -80,6 +80,8 @@ public final class ChronoFieldManager {
     private final Map<UUID, Integer> syncedImmuneMobs = new HashMap<>();
     // Authoritative locked pose for non-exempt players currently frozen inside an operational Stasis / Anomaly field
     private final Map<UUID, LockedPose> stasisFrozenPlayers = new HashMap<>();
+    // Previous-tick player positions used by TimeMode.KINETIC (ServerPlayer.getDeltaMovement() is stale on server)
+    private final Map<UUID, Vec3> lastPlayerPos = new HashMap<>();
 
     private int syncTickCounter = 0;
     /** Sync rounds since every field was last sent whether it changed or not (refreshes HUD telemetry). */
@@ -168,6 +170,7 @@ public final class ChronoFieldManager {
     public static void releaseStasisPlayerEverywhere(UUID playerId) {
         for (ChronoFieldManager mgr : MANAGERS.values()) {
             mgr.stasisFrozenPlayers.remove(playerId);
+            mgr.lastPlayerPos.remove(playerId);
         }
     }
 
@@ -243,6 +246,7 @@ public final class ChronoFieldManager {
             mgr.entityDilations.clear();
             mgr.syncedImmuneMobs.clear();
             mgr.stasisFrozenPlayers.clear();
+            mgr.lastPlayerPos.clear();
             mgr.lastSyncSignature.clear();
             mgr.syncedPlayersByField.clear();
         }
@@ -347,6 +351,62 @@ public final class ChronoFieldManager {
     /** Hourglass bubbles and Temporal Rifts are never pushed out to make room for orb and arrow bubbles. */
     public static final String HOURGLASS_PREFIX = "hourglass_";
     public static final String RIFT_PREFIX = "rift_";
+    public static final String RUNE_PREFIX = "rune_";
+    private static final int MAX_ACTIVE_RUNE_FIELDS = 16;
+
+    /**
+     * Triggers or refreshes a Chrono Rune's pocket field using a deterministic id per rune position,
+     * so repeated Creative activations refresh one bubble instead of leaking duplicates.
+     */
+    public ChronoField triggerOrRefreshRuneField(
+            String id,
+            Vec3 center,
+            double radius,
+            TimeMode mode,
+            double scale,
+            int durationTicks,
+            @Nullable UUID exemptPlayerId
+    ) {
+        ChronoField existing = savedData.getFieldsMap().get(id);
+        if (existing != null && existing.isTemporary()) {
+            existing.setSphereBounds(center, radius);
+            existing.setMode(mode);
+            existing.setConfiguredTimeScale(scale);
+            existing.setTemporaryTicksRemaining(Math.max(20, durationTicks));
+            existing.setExemptionMode(ExemptionMode.LISTED_ONLY);
+            if (exemptPlayerId != null) {
+                existing.addExemptPlayer(exemptPlayerId);
+            }
+            reindexField(existing);
+            return existing;
+        }
+        int runeCount = 0;
+        ChronoField oldestRune = null;
+        for (ChronoField f : savedData.getFieldsMap().values()) {
+            if (f.isTemporary() && f.getId().startsWith(RUNE_PREFIX)) {
+                runeCount++;
+                if (oldestRune == null || f.getCreatedOrder() < oldestRune.getCreatedOrder()) {
+                    oldestRune = f;
+                }
+            }
+        }
+        if (runeCount >= MAX_ACTIVE_RUNE_FIELDS && oldestRune != null) {
+            removeField(oldestRune.getId());
+        }
+        long order = savedData.allocateTransientOrder();
+        ChronoField field = ChronoField.createSphere(id, order, center, radius, mode, scale);
+        field.setCreativeMode(true);
+        field.setTemporaryTicksRemaining(Math.max(20, durationTicks));
+        field.setExemptionMode(ExemptionMode.LISTED_ONLY);
+        if (exemptPlayerId != null) {
+            field.addExemptPlayer(exemptPlayerId);
+        }
+        savedData.getFieldsMap().put(id, field);
+        spatialIndex.indexField(field);
+        refreshCachedFlags();
+        broadcastFieldSync(field);
+        return field;
+    }
 
     public ChronoField createTemporalRift(Vec3 center, double baseRadius, int durationTicks) {
         return createTemporalRift(center, baseRadius, durationTicks, null);
@@ -395,7 +455,8 @@ public final class ChronoFieldManager {
         int tempCount = 0;
         ChronoField oldestTemp = null;
         for (ChronoField f : savedData.getFieldsMap().values()) {
-            if (f.isTemporary() && !f.getId().startsWith(HOURGLASS_PREFIX) && !f.getId().startsWith(RIFT_PREFIX)) {
+            if (f.isTemporary() && !f.getId().startsWith(HOURGLASS_PREFIX)
+                    && !f.getId().startsWith(RIFT_PREFIX) && !f.getId().startsWith(RUNE_PREFIX)) {
                 tempCount++;
                 if (oldestTemp == null || f.getCreatedOrder() < oldestTemp.getCreatedOrder()) {
                     oldestTemp = f;
@@ -533,7 +594,7 @@ public final class ChronoFieldManager {
                 follower.finishRewind();
             }
             follower.setActive(masterActive);
-            if (masterMode == TimeMode.DILATION || masterMode == TimeMode.STASIS) {
+            if (masterMode == TimeMode.DILATION || masterMode == TimeMode.STASIS || masterMode == TimeMode.KINETIC) {
                 if (follower.getMode() == TimeMode.LOOP) {
                     follower.getLoopRecorder().stop(level);
                 }
@@ -775,7 +836,8 @@ public final class ChronoFieldManager {
             ChronoField f = candidates.get(0);
             if (!f.isOperational() || !f.contains(x, y, z)) return ResolvedFieldState.NORMAL;
             if (subjectEntity instanceof Player p) {
-                if (f.isPlayerExempt(p)) return ResolvedFieldState.NORMAL;
+                // In KINETIC mode, players drive the field's clock and move at normal 1.0x speed
+                if (f.getMode() == TimeMode.KINETIC || f.isPlayerExempt(p)) return ResolvedFieldState.NORMAL;
             } else if (subjectEntity != null) {
                 if (!f.affectsEntity(subjectEntity)) return ResolvedFieldState.NORMAL;
                 if (f.getMode() != TimeMode.ANOMALY && ModEnchantments.hasTemporalProtection(subjectEntity)) {
@@ -809,7 +871,7 @@ public final class ChronoFieldManager {
             ChronoField f = candidates.get(i);
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
             if (subjectEntity instanceof Player p) {
-                if (f.isPlayerExempt(p)) continue;
+                if (f.getMode() == TimeMode.KINETIC || f.isPlayerExempt(p)) continue;
             } else if (subjectEntity != null) {
                 if (!f.affectsEntity(subjectEntity)) continue;
                 if (f.getMode() != TimeMode.ANOMALY && ModEnchantments.hasTemporalProtection(subjectEntity)) continue;
@@ -836,7 +898,7 @@ public final class ChronoFieldManager {
                 TimeMode m0 = first.getMode();
                 if (m0 == TimeMode.STASIS || m0 == TimeMode.REWIND) {
                     stasisOrRewind = first;
-                } else if (m0 == TimeMode.DILATION) {
+                } else if (m0 == TimeMode.DILATION || m0 == TimeMode.KINETIC) {
                     productScale = s0;
                 }
                 minScale = s0;
@@ -857,7 +919,7 @@ public final class ChronoFieldManager {
                 if (stasisOrRewind == null || f.getPriority() >= stasisOrRewind.getPriority()) {
                     stasisOrRewind = f;
                 }
-            } else if (m == TimeMode.DILATION) {
+            } else if (m == TimeMode.DILATION || m == TimeMode.KINETIC) {
                 productScale *= s;
             }
             if (s < minScale || (s == minScale && f.getPriority() > minField.getPriority())) {
@@ -968,8 +1030,76 @@ public final class ChronoFieldManager {
 
     // ---- Server Tick Lifecycle ----
 
+    /**
+     * Pure multiplayer Kinetic mode formula:
+     * - 0 players inside -> 0.05x (waiting room)
+     * - 1 player inside  -> 0.05x..peakScale linearly by normalized speed
+     * - 2+ players       -> 70% max player speed + 30% average player speed so an AFK/camping player
+     *                       can never freeze an active opponent, yet standing still noticeably slows the duel.
+     */
+    public static double computeKineticTargetScale(List<Double> playerDisplacements, double peakScale) {
+        double safePeak = Math.max(0.5, peakScale);
+        if (playerDisplacements.isEmpty()) return 0.05;
+        double maxNorm = 0.0;
+        double sumNorm = 0.0;
+        for (int i = 0; i < playerDisplacements.size(); i++) {
+            double d = playerDisplacements.get(i);
+            double norm = Math.clamp((d - 0.015) / 0.265, 0.0, 1.0);
+            if (norm > maxNorm) maxNorm = norm;
+            sumNorm += norm;
+        }
+        double combined = playerDisplacements.size() == 1
+                ? maxNorm
+                : (0.70 * maxNorm + 0.30 * (sumNorm / playerDisplacements.size()));
+        return 0.05 + combined * (safePeak - 0.05);
+    }
+
+    private void updateKineticFields() {
+        boolean anyKinetic = false;
+        for (ChronoField field : savedData.getFieldsMap().values()) {
+            if (field.getMode() == TimeMode.KINETIC && field.isOperational()) {
+                anyKinetic = true;
+                break;
+            }
+        }
+        if (!anyKinetic) {
+            if (!lastPlayerPos.isEmpty()) lastPlayerPos.clear();
+            return;
+        }
+        List<ServerPlayer> players = level.players();
+        int n = players.size();
+        double[] speeds = new double[n];
+        for (int i = 0; i < n; i++) {
+            ServerPlayer p = players.get(i);
+            Vec3 now = p.position();
+            Vec3 prev = lastPlayerPos.put(p.getUUID(), now);
+            speeds[i] = prev != null ? now.distanceTo(prev) : 0.0;
+        }
+        if (lastPlayerPos.size() > n) {
+            lastPlayerPos.keySet().removeIf(uuid -> {
+                ServerPlayer sp = level.getServer().getPlayerList().getPlayer(uuid);
+                return sp == null || sp.level() != level;
+            });
+        }
+        List<Double> insideSpeeds = new ArrayList<>(Math.min(8, n));
+        for (ChronoField field : savedData.getFieldsMap().values()) {
+            if (field.getMode() != TimeMode.KINETIC || !field.isOperational()) continue;
+            insideSpeeds.clear();
+            for (int i = 0; i < n; i++) {
+                ServerPlayer p = players.get(i);
+                if (p.isSpectator() || !p.isAlive()) continue;
+                if (field.contains(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ())) {
+                    insideSpeeds.add(speeds[i]);
+                }
+            }
+            double target = computeKineticTargetScale(insideSpeeds, field.computeDesiredKineticPeakScale());
+            field.updateKineticScale(target);
+        }
+    }
+
     public void onStartServerTick() {
         long gameTime = level.getGameTime();
+        updateKineticFields();
 
         // Decrement single-entity local stasis timers
         if (!singleEntityStasis.isEmpty()) {
@@ -1171,7 +1301,8 @@ public final class ChronoFieldManager {
                     double scale = field.getEffectiveTimeScale();
                     boolean clientsStepIt = field.isOperational() && (
                             (field.getMode() == TimeMode.DILATION && Math.abs(scale - Math.rint(scale)) > 1.0E-6)
-                            || field.getMode() == TimeMode.ANOMALY);
+                            || field.getMode() == TimeMode.ANOMALY
+                            || field.getMode() == TimeMode.KINETIC);
                     long[] prevSig = lastSyncSignature.get(field.getId());
                     boolean sigChanged = updateSyncSignature(field, followers, riftReason, prevSig);
                     if (prevSig == null) {

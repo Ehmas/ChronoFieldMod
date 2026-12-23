@@ -1,6 +1,7 @@
 package com.chronofield.network;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.HeldProjectiles;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -17,17 +18,20 @@ public final class ModNetworking {
     // The screen sends at most four updates at once; anything far beyond that is a flood
     private static final RateLimiter ANCHOR_UPDATES = new RateLimiter(20, 20);
     private static final RateLimiter RELEASE_PRESSES = new RateLimiter(5, 20);
+    private static final RateLimiter ECHO_STEP_PRESSES = new RateLimiter(6, 20);
 
     private ModNetworking() {}
 
     public static void forgetPlayer(UUID playerId) {
         ANCHOR_UPDATES.forget(playerId);
         RELEASE_PRESSES.forget(playerId);
+        ECHO_STEP_PRESSES.forget(playerId);
     }
 
     public static void clearRateLimits() {
         ANCHOR_UPDATES.clear();
         RELEASE_PRESSES.clear();
+        ECHO_STEP_PRESSES.clear();
     }
 
     public static void registerPayloadsAndServerHandlers() {
@@ -43,6 +47,15 @@ public final class ModNetworking {
         // C2S
         PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ReleaseDelayedPayload.TYPE, ReleaseDelayedPayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(EchoStepPayload.TYPE, EchoStepPayload.STREAM_CODEC);
+
+        ServerPlayNetworking.registerGlobalReceiver(EchoStepPayload.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                if (!ECHO_STEP_PRESSES.allow(player.getUUID(), context.server().getTickCount())) return;
+                EchoSteps.tryTrigger(player);
+            });
+        });
 
         ServerPlayNetworking.registerGlobalReceiver(ReleaseDelayedPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
