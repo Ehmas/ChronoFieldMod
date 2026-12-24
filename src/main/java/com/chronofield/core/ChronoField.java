@@ -550,6 +550,10 @@ public final class ChronoField {
         return exemptPlayers.remove(uuid);
     }
 
+    public void clearExemptPlayers() {
+        exemptPlayers.clear();
+    }
+
     /** Whether this field's own rules (Spectator, ALL_PLAYERS, LISTED_ONLY) exempt this player. */
     public boolean isPlayerFieldExempt(Player player) {
         if (player.isSpectator()) return true;
@@ -678,16 +682,27 @@ public final class ChronoField {
     /** Returns a cached ResolvedFieldState for single-field lookups without per-call heap allocation. */
     public ChronoFieldManager.ResolvedFieldState getResolvedState() {
         double scale = getEffectiveTimeScale();
+        TimeMode effectiveMode = (this.mode == TimeMode.PULSE && scale == 0.0) ? TimeMode.STASIS : this.mode;
         ChronoFieldManager.ResolvedFieldState cached = this.cachedResolvedState;
-        if (cached != null && cached.effectiveMode() == this.mode
+        if (cached != null && cached.effectiveMode() == effectiveMode
                 && Double.doubleToRawLongBits(cached.effectiveScale()) == Double.doubleToRawLongBits(scale)
                 && cached.ticksToRun() == this.ticksToRunThisServerTick) {
             return cached;
         }
         ChronoFieldManager.ResolvedFieldState fresh = new ChronoFieldManager.ResolvedFieldState(
-                this, this.mode, scale, this.ticksToRunThisServerTick);
+                this, effectiveMode, scale, this.ticksToRunThisServerTick);
         this.cachedResolvedState = fresh;
         return fresh;
+    }
+
+    /** Immediately aligns effectiveTimeScale & ticksToRun after configuring PULSE mode. */
+    public void syncPulseEffectiveScaleImmediate() {
+        if (this.mode != TimeMode.PULSE) return;
+        double desired = isOperational() ? applyVolumeCapIfNeeded(getActivePulseScale()) : 1.0;
+        this.effectiveTimeScale = desired;
+        if (desired == 0.0) {
+            this.ticksToRunThisServerTick = 0;
+        }
     }
 
     public boolean isStarvedOfFlux() {

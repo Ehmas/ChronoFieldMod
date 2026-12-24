@@ -98,14 +98,23 @@ public class KineticBufferBlock extends BaseEntityBlock {
     @Override
     protected void onProjectileHit(Level level, BlockState state, BlockHitResult hit, Projectile projectile) {
         if (!(level instanceof ServerLevel serverLevel)) return;
+        if (projectile.typeHolder().is(com.chronofield.core.ChronoFieldTags.IMMUNE_ENTITIES)) return;
+        Direction facing = state.getValue(FACING);
+        if (hit.getDirection() != facing) return;
+        BlockPos frontPos = hit.getBlockPos().relative(facing);
+        if (!serverLevel.isLoaded(frontPos) || serverLevel.getBlockState(frontPos).isCollisionShapeFullBlock(serverLevel, frontPos)) {
+            return;
+        }
         if (!(serverLevel.getBlockEntity(hit.getBlockPos()) instanceof KineticBufferBlockEntity be)) return;
-        if (be.isCharged()) return;
+        if (be.isCharged() || be.isInPostLaunchCooldown()) return;
         double speed = KineticBufferBlockEntity.speedFromProjectile(projectile.getDeltaMovement().length());
         if (speed <= 0.0) return;
         be.chargeFrom(serverLevel, state, speed, projectile.getUUID(), KineticBufferBlockEntity.OBJ_ARM_GRACE_TICKS);
-        projectile.setDeltaMovement(0.0, 0.0, 0.0);
-        projectile.needsSync = true;
-        projectile.syncVelocity = true;
+        if (!(projectile instanceof net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile)) {
+            projectile.setDeltaMovement(0.0, 0.0, 0.0);
+            projectile.needsSync = true;
+            projectile.syncVelocity = true;
+        }
     }
 
     @Override

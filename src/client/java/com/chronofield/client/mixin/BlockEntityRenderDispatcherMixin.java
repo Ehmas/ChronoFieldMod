@@ -1,8 +1,12 @@
 package com.chronofield.client.mixin;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoRuneBlockEntity;
+import com.chronofield.block.FluxRelayBlockEntity;
+import com.chronofield.block.TemporalBellBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.core.ChronoFieldTags;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -21,7 +25,11 @@ public abstract class BlockEntityRenderDispatcherMixin {
         if (!ClientFieldCache.hasAnyFields()
                 || blockEntity == null
                 || blockEntity instanceof ChronoAnchorBlockEntity
-                || blockEntity instanceof TemporalCapacitorBlockEntity) {
+                || blockEntity instanceof TemporalCapacitorBlockEntity
+                || blockEntity instanceof FluxRelayBlockEntity
+                || blockEntity instanceof ChronoRuneBlockEntity
+                || blockEntity instanceof TemporalBellBlockEntity
+                || blockEntity.getBlockState().is(ChronoFieldTags.IMMUNE_BLOCKS)) {
             return partialTick;
         }
         BlockPos pos = blockEntity.getBlockPos();

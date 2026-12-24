@@ -6,6 +6,7 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -14,9 +15,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.gamerules.GameRules;
 
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -57,9 +60,12 @@ public final class TimeDebts {
 
     /** From ALLOW_DAMAGE: false keeps the hit for later instead of letting it land. */
     public static boolean allowDamage(LivingEntity victim, DamageSource source, float amount) {
-        if (landing || ParadoxEchoes.isEchoing() || amount <= 0.0f || !(victim.level() instanceof ServerLevel level)) return true;
+        if (landing || ParadoxEchoes.isEchoing() || EchoVials.isExecutingCloneAction()
+                || amount <= 0.0f || !(victim.level() instanceof ServerLevel level)) return true;
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return true;
         if (victim.isInvulnerableTo(level, source)) return true;
+        if (victim.getInvulnerableTime() > 10) return true;
+        if (victim.isBlocking()) return true;
         if (victim instanceof Player p && (p.isCreative() || p.isSpectator() || !attacker.canHarmPlayer(p))) return true;
         if (!ModEnchantments.has(source.getWeaponItem(), ModEnchantments.TIME_DEBT) || !isHeld(level, victim)) return true;
 
@@ -141,9 +147,14 @@ public final class TimeDebts {
 
     private static void land(ServerLevel level, LivingEntity victim, Debt debt) {
         ServerPlayer attacker = level.getServer().getPlayerList().getPlayer(debt.attacker);
-        if (victim instanceof Player vp && attacker != null && !attacker.canHarmPlayer(vp)) return;
-        // The kept source names its attacker; one who left gets no credit for the blow
-        DamageSource source = attacker != null && attacker.level() == level ? debt.source : level.damageSources().magic();
+        if (victim instanceof Player vp) {
+            if (attacker != null && !attacker.canHarmPlayer(vp)) return;
+            if (attacker == null && !level.getGameRules().get(GameRules.PVP)) return;
+        }
+        // Keep physical mitigation (armor/shields) even if the attacker left the dimension or server
+        DamageSource source = attacker != null && attacker.level() == level
+                ? debt.source
+                : new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(DamageTypes.MOB_ATTACK));
         landing = true;
         try {
             victim.setInvulnerableTime(0);

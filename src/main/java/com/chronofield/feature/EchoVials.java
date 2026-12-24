@@ -223,6 +223,7 @@ public final class EchoVials {
             CompoundTag t = list.getCompoundOrEmpty(i);
             BlockPos origin = BlockPos.of(t.getLongOr("Origin", 0L));
             List<EchoFrame> frames = WorkerRecordingCodec.decodeFrames(t.getLongArray("Frames").orElse(new long[0]));
+            frames.removeIf(java.util.Objects::isNull);
             if (frames.size() > MAX_RECORD_TICKS) {
                 frames = new ArrayList<>(frames.subList(0, MAX_RECORD_TICKS));
             }
@@ -361,6 +362,15 @@ public final class EchoVials {
         }
         UUID vialId = getOrCreateVialId(stack);
         ServerLevel level = player.level();
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
+        if (mgr != null && !player.isCreative()) {
+            var resolved = mgr.resolveAt(player.getX(), player.getY() + player.getBbHeight() * 0.5, player.getZ(), player);
+            if (resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(player)
+                    && resolved.effectiveScale() <= 0.0) {
+                player.sendOverlayMessage(Component.translatable("message.chronofield.vial_busy"));
+                return false;
+            }
+        }
         long now = level.getGameTime();
 
         // Survival 10s cooldown per vial (Creative has 0 cooldown)
@@ -526,12 +536,29 @@ public final class EchoVials {
                 while (cloneIt.hasNext()) {
                     ActiveClone clone = cloneIt.next();
                     if (level.dimension() != clone.dimension || clone.cursorTick >= clone.track.durationTicks()
-                            || clone.cursorTick >= clone.track.frames().size()) {
+                            || clone.cursorTick >= clone.track.frames().size()
+                            || !owner.isAlive() || owner.isSpectator()
+                            || com.chronofield.watch.PocketWatchRewinder.isRewinding(ownerId)) {
                         despawnOne(level, clone.echoEntityId);
                         cloneIt.remove();
                         continue;
                     }
-                    EchoFrame frame = offsetFrame(clone.track.frames().get(clone.cursorTick), clone.offset);
+                    EchoFrame rawFrame = clone.track.frames().get(clone.cursorTick);
+                    if (rawFrame == null) {
+                        clone.cursorTick++;
+                        continue;
+                    }
+                    EchoFrame frame = offsetFrame(rawFrame, clone.offset);
+                    if (frame.interactedBlock() != null) {
+                        BlockPos ip = frame.interactedBlock();
+                        if (!owner.mayBuild() || !level.mayInteract(owner, ip)
+                                || !level.getWorldBorder().isWithinBounds(ip)
+                                || ip.distToCenterSqr(owner.getX(), owner.getY(), owner.getZ()) > MAX_ACTION_RANGE_SQ
+                                || ChronoFieldManager.get(level).isInEphemeralLoopAt(ip.getX() + 0.5, ip.getY() + 0.5, ip.getZ() + 0.5)) {
+                            frame = new EchoFrame(frame.x(), frame.y(), frame.z(), frame.yRot(), frame.xRot(),
+                                    frame.sneaking(), frame.sprinting(), frame.swinging(), null, frame.heldItem());
+                        }
+                    }
                     EchoPhantomEntity echo = resolveEcho(level, clone.echoEntityId);
                     if (echo == null) {
                         echo = EchoPhantomEntity.spawnForField(level, ModRegistry.ECHO_PHANTOM_ENTITY,
@@ -550,6 +577,10 @@ public final class EchoVials {
                         executingCloneAction = true;
                         try {
                             for (WorkerAction action : actions) {
+                                if (!owner.isAlive() || owner.isSpectator()
+                                        || com.chronofield.watch.PocketWatchRewinder.isRewinding(ownerId)) {
+                                    break;
+                                }
                                 performForOwner(level, owner, clone.offset, action);
                             }
                         } finally {
@@ -598,7 +629,7 @@ public final class EchoVials {
     }
 
     private static void breakForOwner(ServerLevel level, ServerPlayer owner, BlockPos pos, WorkerAction action) {
-        if (!level.mayInteract(owner, pos)) return;
+        if (!owner.mayBuild() || !level.mayInteract(owner, pos)) return;
         BlockState current = level.getBlockState(pos);
         Block block = current.getBlock();
         float destroySpeed = current.getDestroySpeed(level, pos);
@@ -622,12 +653,13 @@ public final class EchoVials {
         }
         if (!owner.isCreative() && tool.isDamageableItem() && destroySpeed > 0) {
             tool.hurtAndBreak(1, level, owner, broken -> {});
+            owner.containerMenu.sendAllDataToRemote();
         }
         ChronoFieldManager.get(level).forgetHistoryAt(pos);
     }
 
     private static void placeForOwner(ServerLevel level, ServerPlayer owner, BlockPos pos, WorkerAction action) {
-        if (!level.mayInteract(owner, pos)) return;
+        if (!owner.mayBuild() || !level.mayInteract(owner, pos)) return;
         BlockState current = level.getBlockState(pos);
         BlockState state = action.after();
         if (action.item() == Items.AIR || !WorkerExecutor.isWorkable(state) || state.getBlock().asItem() != action.item()) {
@@ -693,6 +725,7 @@ public final class EchoVials {
         if (!target.hurtServer(level, level.damageSources().playerAttack(owner), dmg)) return;
         if (!owner.isCreative() && weapon.isDamageableItem()) {
             weapon.hurtAndBreak(1, level, owner, broken -> {});
+            owner.containerMenu.sendAllDataToRemote();
         }
         if (!target.isAlive()) {
             ChronoFieldManager.get(level).forgetHistoryAt(target.blockPosition());
@@ -760,7 +793,7 @@ public final class EchoVials {
     }
 
     private static void interactForOwner(ServerLevel level, ServerPlayer owner, BlockPos pos, WorkerAction action) {
-        if (!level.mayInteract(owner, pos)) return;
+        if (!owner.mayBuild() || !level.mayInteract(owner, pos)) return;
         BlockState current = level.getBlockState(pos);
         Inventory inv = owner.getInventory();
 
@@ -799,6 +832,7 @@ public final class EchoVials {
         if (!level.setBlock(pos, after, Block.UPDATE_ALL)) return;
         if (!owner.isCreative() && tool.isDamageableItem()) {
             tool.hurtAndBreak(1, level, owner, broken -> {});
+            owner.containerMenu.sendAllDataToRemote();
         }
         SoundEvent sound = SoundEvents.HOE_TILL.value();
         if (action.item().builtInRegistryHolder().is(ItemTags.SHOVELS)) {

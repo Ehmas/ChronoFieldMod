@@ -92,7 +92,7 @@ public class AgingWandItem extends Item {
 
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand) {
-        if (!(target instanceof AgeableMob mob) || !mob.isAlive()) return InteractionResult.PASS;
+        if (!(target instanceof AgeableMob mob) || !mob.isAlive() || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.PASS;
         boolean backwards = player.isShiftKeyDown();
         if (backwards == mob.isBaby()) return InteractionResult.PASS;
         if (!(player.level() instanceof ServerLevel level)) return InteractionResult.SUCCESS;

@@ -44,10 +44,21 @@ public abstract class BlockItemPlaceMixin {
                         return;
                     }
                     if (!player.getAbilities().instabuild && manager.isOverdubbedAt(clicked)) {
+                        var block = ((BlockItem) (Object) this).getBlock();
+                        if (block.defaultBlockState().is(com.chronofield.core.ChronoFieldTags.IMMUNE_BLOCKS)
+                                || block instanceof net.minecraft.world.level.block.FallingBlock
+                                || block instanceof net.minecraft.world.level.block.DoublePlantBlock
+                                || block instanceof net.minecraft.world.level.block.DoorBlock
+                                || block instanceof net.minecraft.world.level.block.BedBlock) {
+                            player.containerMenu.sendAllDataToRemote();
+                            cir.setReturnValue(InteractionResult.FAIL);
+                            return;
+                        }
                         virtualRestore = context.getItemInHand().copy();
                     }
                 }
-                ItemStack refund = player.getAbilities().instabuild
+                // Never refund virtually-restored overdub placements into Pocket Watch or overlapping ChronoFields!
+                ItemStack refund = (player.getAbilities().instabuild || !virtualRestore.isEmpty())
                         ? ItemStack.EMPTY
                         : context.getItemInHand().copyWithCount(1);
                 BlockActionCapture.begin(player, refund);

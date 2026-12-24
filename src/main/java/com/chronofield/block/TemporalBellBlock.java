@@ -84,8 +84,11 @@ public class TemporalBellBlock extends BaseEntityBlock {
 
         boolean isOp = player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
         if (be.isRinging()) {
-            // Only the active shooter (or OP) can close the bell early
-            if (be.canClose(player.getUUID(), isOp)) {
+            // Only the active shooter (or OP) can close the bell early; unowned bells require mayInteract
+            boolean allowed = be.getActiveShooterId() != null
+                    ? be.canClose(player.getUUID(), isOp)
+                    : (isOp || serverLevel.mayInteract(player, pos));
+            if (allowed) {
                 be.deactivate(serverLevel, pos, state, player);
                 return InteractionResult.SUCCESS;
             }

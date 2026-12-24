@@ -208,7 +208,14 @@ public class TemporalBellBlockEntity extends BlockEntity {
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, TemporalBellBlockEntity be) {
-        if (be.activeTicksRemaining <= 0 || !(level instanceof ServerLevel serverLevel)) return;
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        if (be.activeTicksRemaining <= 0) {
+            if (state.hasProperty(TemporalBellBlock.RINGING) && state.getValue(TemporalBellBlock.RINGING)) {
+                level.setBlock(pos, state.setValue(TemporalBellBlock.RINGING, false), Block.UPDATE_ALL);
+                level.updateNeighbourForOutputSignal(pos, state.getBlock());
+            }
+            return;
+        }
 
         // If shooter disconnected, died, or left this dimension, close cleanly
         if (be.activeShooterId != null) {

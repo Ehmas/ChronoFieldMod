@@ -174,7 +174,11 @@ public abstract class ClientLevelMixin {
             ClientLevel self = (ClientLevel) (Object) this;
             for (int i = 0; i < extra; i++) {
                 if (entity.isRemoved() || !entity.isAlive()) break;
+                StasisEdge.Flight extraFlight = ClientFieldCache.hasOperationalStasisField() ? StasisEdge.watch(entity) : null;
                 self.tickNonPassenger(entity);
+                if (extraFlight != null && ClientFieldCache.freezeAtStasisEdge(entity, extraFlight)) {
+                    break;
+                }
             }
         } finally {
             CHRONOFIELD$IN_EXTRA_CLIENT_TICK.set(false);

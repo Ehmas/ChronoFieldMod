@@ -80,6 +80,7 @@ public class ChronoFieldV17GameTest implements FabricClientGameTest {
             testEchoVialMultiCloneAndInventoryRules();
             testForesightLensSyncAndCleanup();
             testPulseModeSwitchesDeterministically();
+            testBugfixRegressions();
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV17GameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -417,5 +418,104 @@ public class ChronoFieldV17GameTest implements FabricClientGameTest {
                 "Pulse mode settings must survive NBT save/load");
 
         server((level, player) -> ChronoFieldManager.get(level).removeField("pulse_gt"));
+    }
+
+    private void testBugfixRegressions() {
+        BlockPos base = origin(180);
+
+        // 1. TimeBuffer + DeathInsurance: no CME during drain pulse, clean death save & pending clear
+        server((level, player) -> {
+            clearBox(level, base, 6);
+            player.setGameMode(GameType.SURVIVAL);
+            player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+            player.getInventory().clearContent();
+            ItemStack chest = new ItemStack(Items.LEATHER_CHESTPLATE);
+            chest.enchant(level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(ModEnchantments.TIME_BUFFER), 1);
+            player.setItemSlot(EquipmentSlot.CHEST, chest);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ModRegistry.DEATH_INSURANCE_ITEM));
+            player.setHealth(player.getMaxHealth());
+            player.setInvulnerableTime(0);
+            TimeBuffers.forget(player.getUUID());
+            player.hurtServer(level, level.damageSources().magic(), 8.0f);
+            player.setHealth(0.5f);
+        });
+        context.waitTicks(20);
+        boolean survivedBuffer = compute((level, player) -> player.isAlive());
+        check(survivedBuffer, "Player must survive TimeBuffer drain + DeathInsurance trigger with no CME");
+        server((level, player) -> {
+            player.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            player.setHealth(player.getMaxHealth());
+            TimeBuffers.forget(player.getUUID());
+        });
+
+        // 2. EntityDilation acceleration attribute cleans up cleanly with 0 fields present
+        boolean hadModifierBeforeExpiry = compute((level, player) -> {
+            var mgr = ChronoFieldManager.get(level);
+            List<String> ids = new ArrayList<>();
+            for (ChronoField f : mgr.getAllFields()) ids.add(f.getId());
+            for (String id : ids) mgr.removeField(id);
+            mgr.applyEntityDilation(player, 2.0, 4);
+            return true;
+        });
+        context.waitTicks(2);
+        boolean activeDuring = compute((level, player) -> {
+            var atk = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_SPEED);
+            return atk != null && atk.hasModifier(ModRegistry.id("temporal_accel_attack"));
+        });
+        context.waitTicks(10);
+        boolean clearedAfter = compute((level, player) -> {
+            var atk = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_SPEED);
+            return atk == null || !atk.hasModifier(ModRegistry.id("temporal_accel_attack"));
+        });
+        check(hadModifierBeforeExpiry && activeDuring, "EntityDilation 2.0x must apply temporal_accel_attack modifier");
+        check(clearedAfter, "EntityDilation 2.0x modifier must be cleared after expiring with 0 active fields");
+
+        // 3. Temporal Bell stuck RINGING=true reset & orb-eviction immunity
+        BlockPos bellPos = base.offset(0, 1, 0);
+        server((level, player) -> {
+            level.setBlock(bellPos, ModRegistry.TEMPORAL_BELL_BLOCK.defaultBlockState().setValue(TemporalBellBlock.RINGING, true), 3);
+        });
+        context.waitTicks(3);
+        boolean stuckReset = compute((level, player) ->
+                !level.getBlockState(bellPos).getValue(TemporalBellBlock.RINGING));
+        check(stuckReset, "TemporalBell with activeTicksRemaining == 0 must reset stuck RINGING=true state");
+
+        boolean bellSurvivedOrbs = compute((level, player) -> {
+            TemporalBellBlockEntity be = (TemporalBellBlockEntity) level.getBlockEntity(bellPos);
+            Arrow arrow = new Arrow(level, bellPos.getX() + 0.5, bellPos.getY() + 1.5, bellPos.getZ() + 0.5,
+                    new ItemStack(Items.ARROW), null);
+            arrow.setOwner(player);
+            be.onArrowHit(level, bellPos, level.getBlockState(bellPos), arrow);
+            var mgr = ChronoFieldManager.get(level);
+            for (int i = 0; i < 10; i++) {
+                mgr.createTemporarySphereField(Vec3.atCenterOf(base.offset(40 + i * 6, 1, 0)), 3.0, TimeMode.STASIS, 0.0, 200, null);
+            }
+            boolean stillThere = mgr.getField(be.getFieldId()) != null;
+            be.deactivate(level, bellPos, level.getBlockState(bellPos), player);
+            List<String> orbIds = new ArrayList<>();
+            for (ChronoField f : mgr.getAllFields()) {
+                if (f.getId().startsWith("orb_")) orbIds.add(f.getId());
+            }
+            for (String id : orbIds) mgr.removeField(id);
+            return stillThere;
+        });
+        check(bellSurvivedOrbs, "10 Chrono Orbs must NOT evict an active Temporal Bell field");
+
+        // 4. PULSE 0.0x resolves immediately as TimeMode.STASIS
+        boolean pulseResolvedStasis = compute((level, player) -> {
+            var mgr = ChronoFieldManager.get(level);
+            var f = mgr.createSphereField("pulse_stasis_reg", Vec3.atCenterOf(base), 6.0, TimeMode.PULSE, 0.0, true);
+            f.setPulseScaleA(0.0);
+            f.setPulseScaleB(0.0);
+            f.setPulseIntervalTicks(60);
+            f.updatePulsePhase(level.getGameTime());
+            f.syncPulseEffectiveScaleImmediate();
+            mgr.markDirtyAndSync(f);
+            var res = mgr.resolveAt(base.getX() + 0.5, base.getY() + 0.5, base.getZ() + 0.5, null);
+            mgr.removeField("pulse_stasis_reg");
+            return res.effectiveMode() == TimeMode.STASIS && res.effectiveScale() == 0.0;
+        });
+        check(pulseResolvedStasis, "PULSE 0.0x phase must resolve as TimeMode.STASIS with scale 0.0");
     }
 }

@@ -258,6 +258,8 @@ public final class TemporalTickScheduler {
                 brk.addOrUpdateTransientModifier(new AttributeModifier(
                         TEMPORAL_ACCEL_BREAK_ID, bonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
             }
+            ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(player.level());
+            if (mgr != null) mgr.markPlayerAccelerated(player.getUUID());
         } else {
             clearPlayerAccelerationAttributes(player);
         }
@@ -272,6 +274,8 @@ public final class TemporalTickScheduler {
         if (brk != null && brk.hasModifier(TEMPORAL_ACCEL_BREAK_ID)) {
             brk.removeModifier(TEMPORAL_ACCEL_BREAK_ID);
         }
+        ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(player.level());
+        if (mgr != null) mgr.unmarkPlayerAccelerated(player.getUUID());
     }
 
     private static void holdNonExemptPlayerInStasis(ChronoFieldManager manager, ServerPlayer player) {

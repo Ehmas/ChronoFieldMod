@@ -423,6 +423,9 @@ public final class LoopRecorder {
                 return list;
             });
             BlockPos interacted = pendingInteractions.remove(id);
+            if (interacted != null && !field.contains(interacted)) {
+                interacted = null;
+            }
             track.add(new EchoFrame(
                     player.getX(), player.getY(), player.getZ(),
                     player.getYRot(), player.getXRot(),

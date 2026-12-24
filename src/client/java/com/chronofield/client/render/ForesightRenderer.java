@@ -35,6 +35,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -248,7 +249,7 @@ public final class ForesightRenderer {
         for (int i = 0; i < MAX_SIM_STEPS; i++) {
             Vec3 next = pos.add(vel);
             BlockHitResult hit = level.clip(new ClipContext(
-                    pos, next, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
+                    pos, next, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
             if (hit.getType() != HitResult.Type.MISS) {
                 BlockPos hitPos = hit.getBlockPos();
                 BlockState state = level.getBlockState(hitPos);

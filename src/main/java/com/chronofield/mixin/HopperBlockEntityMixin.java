@@ -105,7 +105,11 @@ public abstract class HopperBlockEntityMixin {
         BlockState state = hopper.getBlockState();
         if (state.hasProperty(HopperBlock.FACING)) {
             BlockPos target = pos.relative(state.getValue(HopperBlock.FACING));
-            if (manager.isInEphemeralLoopAt(target.getX() + 0.5, target.getY() + 0.5, target.getZ() + 0.5)) {
+            Container targetContainer = HopperBlockEntity.getContainerAt(level, target);
+            boolean inLoop = targetContainer != null
+                    ? TemporalTickScheduler.isContainerInEphemeralLoop(serverLevel, targetContainer)
+                    : manager.isInEphemeralLoopAt(target.getX() + 0.5, target.getY() + 0.5, target.getZ() + 0.5);
+            if (inLoop) {
                 cir.setReturnValue(false);
             }
         }
@@ -121,7 +125,13 @@ public abstract class HopperBlockEntityMixin {
         manager.forgetHistoryAt(pos);
         BlockState state = hopper.getBlockState();
         if (state.hasProperty(HopperBlock.FACING)) {
-            manager.forgetHistoryAt(pos.relative(state.getValue(HopperBlock.FACING)));
+            BlockPos target = pos.relative(state.getValue(HopperBlock.FACING));
+            Container targetContainer = HopperBlockEntity.getContainerAt(level, target);
+            if (targetContainer != null) {
+                TemporalTickScheduler.forEachContainerPos(targetContainer, manager::forgetHistoryAt);
+            } else {
+                manager.forgetHistoryAt(target);
+            }
         }
     }
 }

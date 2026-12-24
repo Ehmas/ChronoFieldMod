@@ -58,6 +58,10 @@ public class KineticBufferBlockEntity extends BlockEntity {
         return storedSpeed > 0.0;
     }
 
+    public boolean isInPostLaunchCooldown() {
+        return postLaunchCooldown > 0;
+    }
+
     public double getStoredSpeed() {
         return storedSpeed;
     }
@@ -163,12 +167,15 @@ public class KineticBufferBlockEntity extends BlockEntity {
             for (int i = 0; i < candidates.size(); i++) {
                 Entity e = candidates.get(i);
                 if (e instanceof Projectile proj) {
+                    if (proj.typeHolder().is(com.chronofield.core.ChronoFieldTags.IMMUNE_ENTITIES)) continue;
                     double speed = speedFromProjectile(proj.getDeltaMovement().length());
                     if (speed > 0.0) {
                         be.chargeFrom(serverLevel, state, speed, proj.getUUID(), OBJ_ARM_GRACE_TICKS);
-                        proj.setDeltaMovement(Vec3.ZERO);
-                        proj.needsSync = true;
-                        proj.syncVelocity = true;
+                        if (!(proj instanceof net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile)) {
+                            proj.setDeltaMovement(Vec3.ZERO);
+                            proj.needsSync = true;
+                            proj.syncVelocity = true;
+                        }
                         return;
                     }
                 } else if (e instanceof ItemEntity || e instanceof FallingBlockEntity) {
@@ -180,7 +187,7 @@ public class KineticBufferBlockEntity extends BlockEntity {
                         e.syncVelocity = true;
                         return;
                     }
-                } else if (e instanceof LivingEntity living) {
+                } else if (e instanceof LivingEntity living && canBeLaunched(living)) {
                     double captured = evaluateLivingCapture(living, facing);
                     if (captured > 0.0) {
                         be.chargeFrom(serverLevel, state, captured, living.getUUID(), ENTITY_ARM_GRACE_TICKS);
@@ -196,7 +203,7 @@ public class KineticBufferBlockEntity extends BlockEntity {
 
         // Charged pad: wait for recorder to leave the detection zone before arming for launch
         List<LivingEntity> touchers = serverLevel.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !e.isSpectator());
+                KineticBufferBlockEntity::canBeLaunched);
         if (be.holdRecorderId != null) {
             boolean recorderStillHere = false;
             for (int i = 0; i < touchers.size(); i++) {
@@ -226,6 +233,13 @@ public class KineticBufferBlockEntity extends BlockEntity {
         }
         if (be.armGraceTicks > 0 || touchers.isEmpty()) return;
         be.launch(serverLevel, state, facing, touchers.getFirst());
+    }
+
+    private static boolean canBeLaunched(LivingEntity living) {
+        if (!living.isAlive() || living.isSpectator() || living.isPassenger()) return false;
+        if (living instanceof net.minecraft.world.entity.decoration.ArmorStand) return false;
+        if (living instanceof net.minecraft.world.entity.player.Player p && p.getAbilities().flying) return false;
+        return !living.typeHolder().is(com.chronofield.core.ChronoFieldTags.IMMUNE_ENTITIES);
     }
 
     /** Returns captured speed > 0 only for non-walking momentum (fall/jump/dash), 0.0 otherwise. */

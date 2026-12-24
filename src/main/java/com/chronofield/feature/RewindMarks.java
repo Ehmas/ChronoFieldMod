@@ -150,9 +150,13 @@ public final class RewindMarks {
 
             // Pause recording/playback while entity is frozen inside Stasis so both systems cooperate cleanly
             ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
-            if (mgr != null && (mgr.isEntityInLocalStasis(id)
-                    || mgr.resolveAt(entity.getX(), entity.getY(), entity.getZ(), entity).effectiveScale() == 0.0)) {
-                continue;
+            if (mgr != null) {
+                var resolved = mgr.resolveAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
+                if (mgr.isEntityInLocalStasis(id)
+                        || resolved.effectiveScale() == 0.0
+                        || resolved.effectiveMode() == com.chronofield.core.TimeMode.REWIND) {
+                    continue;
+                }
             }
 
             if (track.phase == Phase.RECORDING) {
@@ -183,6 +187,7 @@ public final class RewindMarks {
     private static void beginPlayback(ServerLevel level, LivingEntity entity, Track track, ChronoFieldManager mgr) {
         track.phase = Phase.REWINDING;
         track.playbackIndex = track.frames.size() - 1;
+        entity.ejectPassengers();
         entity.stopRiding();
         if (entity instanceof ServerPlayer player) {
             if (player.isSleeping()) player.stopSleeping();

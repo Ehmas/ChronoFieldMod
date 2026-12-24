@@ -25,6 +25,8 @@ final class BlockAction {
     final Map<UUID, ItemStack> drops = new LinkedHashMap<>();
     /** Experience orbs the action dropped: entity id and their value. */
     final Map<UUID, Integer> experience = new LinkedHashMap<>();
+    /** Total XP awarded directly during this action (accurate even when orbs merge!). */
+    int awardedXp;
     /** True if the action spawned a non-drop entity (e.g. PrimedTnt) and cannot be safely undone. */
     boolean unsafe;
 

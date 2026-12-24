@@ -38,9 +38,9 @@ public final class ChunkFieldIndex {
         removeField(field);
         AABB box = field.getBoundingBox();
         int minCx = Mth.floor(box.minX) >> 4;
-        int maxCx = Mth.floor(box.maxX) >> 4;
+        int maxCx = Math.max(minCx, Mth.floor(Math.nextDown(box.maxX)) >> 4);
         int minCz = Mth.floor(box.minZ) >> 4;
-        int maxCz = Mth.floor(box.maxZ) >> 4;
+        int maxCz = Math.max(minCz, Mth.floor(Math.nextDown(box.maxZ)) >> 4);
 
         LongOpenHashSet chunks = new LongOpenHashSet();
         for (int cx = minCx; cx <= maxCx; cx++) {
@@ -129,9 +129,9 @@ public final class ChunkFieldIndex {
     public boolean areAllFieldChunksLoaded(ServerLevel level, ChronoField field) {
         AABB box = field.getBoundingBox();
         int minCx = Mth.floor(box.minX) >> 4;
-        int maxCx = Mth.floor(box.maxX) >> 4;
+        int maxCx = Math.max(minCx, Mth.floor(Math.nextDown(box.maxX)) >> 4);
         int minCz = Mth.floor(box.minZ) >> 4;
-        int maxCz = Mth.floor(box.maxZ) >> 4;
+        int maxCz = Math.max(minCz, Mth.floor(Math.nextDown(box.maxZ)) >> 4);
 
         for (int cx = minCx; cx <= maxCx; cx++) {
             for (int cz = minCz; cz <= maxCz; cz++) {

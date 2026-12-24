@@ -35,7 +35,8 @@ public final class TimeSiphons {
     private TimeSiphons() {}
 
     public static void onDamaged(LivingEntity victim, DamageSource source, float damage, boolean blocked) {
-        if (blocked || damage <= 0.0f || !victim.isAlive() || !(victim.level() instanceof ServerLevel level)) return;
+        if (EchoVials.isExecutingCloneAction() || blocked || damage <= 0.0f
+                || !victim.isAlive() || !(victim.level() instanceof ServerLevel level)) return;
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return;
         if (!ModEnchantments.has(source.getWeaponItem(), ModEnchantments.TIME_SIPHON)) return;
         if (victim.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES) || ModEnchantments.hasTemporalProtection(victim)) {
@@ -60,8 +61,10 @@ public final class TimeSiphons {
             manager.applyEntityDilation(p, VICTIM_SCALE, DURATION_TICKS);
         }
 
-        // Accelerate attacker with stolen time
-        manager.applyEntityDilation(attacker, ATTACKER_SCALE, DURATION_TICKS);
+        // Accelerate attacker with stolen time (only if still alive and in the same dimension)
+        if (attacker.isAlive() && !attacker.isSpectator() && attacker.level() == level) {
+            manager.applyEntityDilation(attacker, ATTACKER_SCALE, DURATION_TICKS);
+        }
 
         level.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + victim.getBbHeight() * 0.5,
                 victim.getZ(), 10, 0.3, 0.4, 0.3, 0.02);

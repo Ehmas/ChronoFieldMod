@@ -100,7 +100,7 @@ public class ChronoFieldMod implements ModInitializer {
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
-            if (mgr != null) mgr.onChunkStatusChanged(chunk.getPos());
+            if (mgr != null) mgr.onChunkUnloading(chunk.getPos());
         });
 
         // Pocket Watch history, one sample per player per tick
@@ -137,9 +137,13 @@ public class ChronoFieldMod implements ModInitializer {
             if (!player.isSecondaryUseActive() || player.isSpectator()) return InteractionResult.PASS;
             var blockState = world.getBlockState(hit.getBlockPos());
             if (blockState.is(ModRegistry.KINETIC_BUFFER_BLOCK)) {
-                if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.SUCCESS;
+                if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.PASS;
                 if (!serverLevel.mayInteract(player, hit.getBlockPos())) return InteractionResult.PASS;
+                ItemStack held = player.getItemInHand(hand);
                 if (serverLevel.getBlockEntity(hit.getBlockPos()) instanceof KineticBufferBlockEntity be) {
+                    if (!be.isCharged() || held.getItem() instanceof net.minecraft.world.item.BlockItem) {
+                        return InteractionResult.PASS;
+                    }
                     return KineticBufferBlock.clearWithMessage(serverLevel, hit.getBlockPos(), blockState, player, be);
                 }
                 return InteractionResult.PASS;
@@ -253,6 +257,30 @@ public class ChronoFieldMod implements ModInitializer {
         // Death Insurance held in a hand turns a fatal blow into a 10 second rewind
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer player && DeathInsuranceItem.trySave(player, source)));
+        // Covered UP Kinetic Buffer pad: falling onto a carpet/plate above an empty pad captures momentum & cancels fall damage
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (source.is(DamageTypes.FALL) && entity.level() instanceof ServerLevel serverLevel) {
+                var atFeet = entity.blockPosition();
+                var beneath = atFeet.below();
+                if (serverLevel.isLoaded(beneath)) {
+                    var padState = serverLevel.getBlockState(beneath);
+                    if (padState.is(ModRegistry.KINETIC_BUFFER_BLOCK)
+                            && padState.getValue(KineticBufferBlock.FACING) == net.minecraft.core.Direction.UP
+                            && !serverLevel.getBlockState(atFeet).isCollisionShapeFullBlock(serverLevel, atFeet)
+                            && serverLevel.getBlockEntity(beneath) instanceof KineticBufferBlockEntity be
+                            && !be.isCharged() && !be.isInPostLaunchCooldown()) {
+                        double speed = KineticBufferBlockEntity.speedFromFall(Math.max(entity.fallDistance, amount + 3.0));
+                        if (speed > 0.0) {
+                            be.chargeFrom(serverLevel, padState, speed, entity.getUUID(),
+                                    KineticBufferBlockEntity.ENTITY_ARM_GRACE_TICKS);
+                            entity.resetFallDistance();
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        });
         // Time Debt keeps the hits on a creature held in Stasis until its time runs again. It goes before
         // the Ghost Workers, so that a kept hit is not recorded as one that landed.
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(TimeDebts::allowDamage);
@@ -316,7 +344,7 @@ public class ChronoFieldMod implements ModInitializer {
             TimeBuffers.forget(player.getUUID());
             FastForwardEffects.forget(player.getUUID());
             EchoVials.forget(server, player.getUUID());
-            ForesightTracker.forget(player.getUUID());
+            ForesightTracker.forgetAndClear(player);
             ParadoxTwins.forget(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
             RewindMarks.forget(player);
@@ -335,7 +363,7 @@ public class ChronoFieldMod implements ModInitializer {
                 TimeBuffers.forget(oldPlayer.getUUID());
                 FastForwardEffects.forget(oldPlayer.getUUID());
                 EchoVials.forget(server, oldPlayer.getUUID());
-                ForesightTracker.forget(oldPlayer.getUUID());
+                ForesightTracker.forgetAndClear(newPlayer);
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
                 RewindMarks.forget(oldPlayer);
                 HeldProjectiles.forget(server, oldPlayer.getUUID());

@@ -244,6 +244,8 @@ public final class PocketWatchRewinder {
             player.setAirSupply(existing.air());
             player.setRemainingFireTicks(existing.fire());
             history.graceTicks = Math.max(history.graceTicks, 10);
+            com.chronofield.core.ChronoFieldManager.releaseStasisPlayerEverywhere(player.getUUID());
+            com.chronofield.feature.RewindMarks.forget(player);
             com.chronofield.feature.TimeBuffers.clearOnRewind(player);
 
             level.sendParticles(ParticleTypes.END_ROD, dest.x, dest.y + 1.0, dest.z, 18, 0.35, 0.6, 0.35, 0.04);

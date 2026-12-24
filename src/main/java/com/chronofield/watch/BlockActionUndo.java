@@ -11,8 +11,14 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.CandleBlock;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.SeaPickleBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.TurtleEggBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,22 +42,24 @@ final class BlockActionUndo {
         for (ItemStack stack : owed) {
             if (available(player, action, droppedBefore, stack) < stack.getCount()) return;
         }
-        // If XP orbs dropped by this block were already collected (e.g. Mending or another player),
-        // require the player to hold enough XP to pay it back so ores cannot be farmed for free XP.
-        int missingXp = 0;
+        // If XP awarded by this block was collected (or merged into an older orb), require the player
+        // to hold enough XP to pay it back so ores cannot be farmed for free XP.
+        int liveOrbXp = 0;
         for (Map.Entry<UUID, Integer> orb : action.experience.entrySet()) {
             Entity entity = action.level.getEntity(orb.getKey());
-            if (entity == null || entity.isRemoved()) {
-                missingXp += orb.getValue();
+            if (entity != null && !entity.isRemoved()) {
+                liveOrbXp += orb.getValue();
             }
         }
+        int totalXp = Math.max(action.awardedXp, action.experience.values().stream().mapToInt(Integer::intValue).sum());
+        int missingXp = Math.max(0, totalXp - liveOrbXp);
         if (missingXp > 0 && TemporalCapacitorBlock.experiencePoints(player) < missingXp) {
             return;
         }
         for (ItemStack stack : owed) {
             reclaim(player, action, droppedBefore, stack);
         }
-        reclaimExperience(player, action);
+        reclaimExperience(player, action, missingXp);
 
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(action.level);
         for (Map.Entry<BlockPos, BlockState> entry : action.before.entrySet()) {
@@ -83,8 +91,16 @@ final class BlockActionUndo {
             BlockState current = action.level.getBlockState(pos);
             BlockState expected = entry.getValue();
             BlockState before = action.before.get(pos);
-            // Stacked/counted states (double slabs, candles, snow layers, pickles) must still match exact state
-            if (before != null && before.is(expected.getBlock())) {
+            // Stacked/counted states (double slabs, candles, snow layers, pickles, turtle eggs, flower amount)
+            // must always match exact state so another player's stacked additions are never destroyed!
+            boolean hasCountState = expected.hasProperty(SlabBlock.TYPE)
+                    || expected.hasProperty(CandleBlock.CANDLES)
+                    || expected.hasProperty(SeaPickleBlock.PICKLES)
+                    || expected.hasProperty(TurtleEggBlock.EGGS)
+                    || expected.hasProperty(SnowLayerBlock.LAYERS)
+                    || expected.hasProperty(BlockStateProperties.FLOWER_AMOUNT)
+                    || expected.hasProperty(BlockStateProperties.WATERLOGGED);
+            if ((before != null && before.is(expected.getBlock())) || hasCountState) {
                 if (!current.equals(expected)) return false;
                 continue;
             }
@@ -167,14 +183,15 @@ final class BlockActionUndo {
         }
     }
 
-    private static void reclaimExperience(ServerPlayer player, BlockAction action) {
+    private static void reclaimExperience(ServerPlayer player, BlockAction action, int missingXp) {
         for (Map.Entry<UUID, Integer> orb : action.experience.entrySet()) {
             Entity entity = action.level.getEntity(orb.getKey());
             if (entity != null && !entity.isRemoved()) {
                 entity.discard();
-            } else {
-                player.giveExperiencePoints(-orb.getValue());
             }
+        }
+        if (missingXp > 0) {
+            player.giveExperiencePoints(-missingXp);
         }
     }
 }

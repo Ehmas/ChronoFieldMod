@@ -10,10 +10,12 @@ import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AbstractMountInventoryMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -42,8 +44,34 @@ public abstract class AbstractContainerMenuMixin {
     public NonNullList<Slot> slots;
 
     @Unique
-    private static boolean chronofield$isWorldContainer(net.minecraft.world.Container container) {
-        return container instanceof BlockEntity || container instanceof CompoundContainer || container instanceof Entity;
+    private boolean chronofield$isWorldContainer(net.minecraft.world.Container container) {
+        if (container instanceof BlockEntity || container instanceof CompoundContainer || container instanceof Entity) {
+            return true;
+        }
+        return (Object) this instanceof AbstractMountInventoryMenu && !(container instanceof net.minecraft.world.entity.player.Inventory);
+    }
+
+    @Unique
+    @Nullable
+    private BlockPos chronofield$resolveSlotPos(Slot s, ServerPlayer fallbackPlayer) {
+        if ((Object) this instanceof AbstractMountInventoryMenu && !(s.container instanceof net.minecraft.world.entity.player.Inventory)) {
+            var mount = ((MountMenuAccessor) this).chronofield$getMount();
+            if (mount != null) return mount.blockPosition();
+        }
+        BlockPos pos = TemporalTickScheduler.resolveContainerSlotPos(s.container, s.getContainerSlot());
+        return pos != null ? pos : fallbackPlayer.blockPosition();
+    }
+
+    @Unique
+    private boolean chronofield$isInEphemeralLoop(ServerLevel serverLevel, net.minecraft.world.Container c) {
+        if ((Object) this instanceof AbstractMountInventoryMenu && !(c instanceof net.minecraft.world.entity.player.Inventory)) {
+            var mount = ((MountMenuAccessor) this).chronofield$getMount();
+            if (mount != null) {
+                ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(serverLevel);
+                return mgr != null && mgr.isInEphemeralLoopAt(mount.getX(), mount.getY() + mount.getBbHeight() * 0.5, mount.getZ());
+            }
+        }
+        return TemporalTickScheduler.isContainerInEphemeralLoop(serverLevel, c);
     }
 
     @Inject(method = "clicked", at = @At("HEAD"), cancellable = true)
@@ -62,7 +90,7 @@ public abstract class AbstractContainerMenuMixin {
             net.minecraft.world.Container c = this.slots.get(i).container;
             if (c == lastChecked || !chronofield$isWorldContainer(c)) continue;
             lastChecked = c;
-            if (TemporalTickScheduler.isContainerInEphemeralLoop(serverLevel, c)) {
+            if (chronofield$isInEphemeralLoop(serverLevel, c)) {
                 serverPlayer.containerMenu.sendAllDataToRemote();
                 ci.cancel();
                 return;
@@ -79,8 +107,7 @@ public abstract class AbstractContainerMenuMixin {
                 if (!chronofield$isWorldContainer(s.container)) continue;
                 ItemStack st = s.getItem();
                 if (st.isEmpty()) continue;
-                BlockPos pos = TemporalTickScheduler.resolveContainerSlotPos(s.container, s.getContainerSlot());
-                if (pos == null) pos = serverPlayer.blockPosition();
+                BlockPos pos = chronofield$resolveSlotPos(s, serverPlayer);
                 if (list == null) list = new ArrayList<>(4);
                 list.add(new PendingExtraction(s, pos.immutable(), st.copy()));
             }
@@ -97,10 +124,7 @@ public abstract class AbstractContainerMenuMixin {
         ItemStack stack = slot.getItem();
         if (stack.isEmpty()) return;
 
-        BlockPos containerPos = TemporalTickScheduler.resolveContainerSlotPos(slot.container, slot.getContainerSlot());
-        if (containerPos == null) {
-            containerPos = serverPlayer.blockPosition();
-        }
+        BlockPos containerPos = chronofield$resolveSlotPos(slot, serverPlayer);
         CHRONOFIELD$PENDING_EXTRACTIONS.set(List.of(new PendingExtraction(slot, containerPos.immutable(), stack.copy())));
     }
 

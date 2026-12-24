@@ -1,9 +1,13 @@
 package com.chronofield.feature;
 
+import com.chronofield.mixin.LivingEntityAccessor;
 import com.chronofield.registry.ModEnchantments;
+import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,12 +15,13 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 
-import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +37,8 @@ public final class TimeBuffers {
     public static final float MIN_SPLIT_DAMAGE = 2.0f;
     public static final float MAX_PENDING_DAMAGE = 60.0f;
     private static final float MIN_SLICE = 0.01f;
+    private static final ResourceKey<DamageType> TEMPORAL_DRAIN_TYPE =
+            ResourceKey.create(Registries.DAMAGE_TYPE, ModRegistry.id("temporal_drain"));
 
     private static final class BufferEntry {
         float pendingDamage;
@@ -105,6 +112,11 @@ public final class TimeBuffers {
         // Let Time Debt / non-applicable hits stay clean; only intercept real damage
         ServerLevel level = player.level();
         if (player.isInvulnerableTo(level, source)) return true;
+        // During active vanilla i-frames, do not halve a hit that would otherwise land its excess over lastHurt
+        if (player.getInvulnerableTime() > 10
+                && amount * 0.5f <= ((LivingEntityAccessor) player).chronofield$getLastHurt()) {
+            return true;
+        }
 
         float hpBefore = player.getHealth() + player.getAbsorptionAmount();
         boolean hurt;
@@ -145,19 +157,17 @@ public final class TimeBuffers {
 
     public static void tick(MinecraftServer server) {
         if (BUFFERS.isEmpty()) return;
-        Iterator<Map.Entry<UUID, BufferEntry>> it = BUFFERS.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, BufferEntry> mapEntry = it.next();
-            UUID id = mapEntry.getKey();
-            BufferEntry entry = mapEntry.getValue();
+        for (UUID id : List.copyOf(BUFFERS.keySet())) {
+            BufferEntry entry = BUFFERS.get(id);
+            if (entry == null) continue;
             ServerPlayer player = server.getPlayerList().getPlayer(id);
             if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()
                     || entry.pendingDamage <= MIN_SLICE) {
-                it.remove();
+                BUFFERS.remove(id);
                 continue;
             }
             if (PocketWatchRewinder.isRewinding(id)) {
-                it.remove();
+                BUFFERS.remove(id);
                 continue;
             }
 
@@ -172,15 +182,16 @@ public final class TimeBuffers {
 
                 if (slice > MIN_SLICE) {
                     applyDrainSlice(player, slice);
-                    if (!player.isAlive()) {
-                        it.remove();
+                    // Death Insurance / Pocket Watch may have cleansed this entry re-entrantly
+                    if (!player.isAlive() || BUFFERS.get(id) != entry || PocketWatchRewinder.isRewinding(id)) {
+                        if (BUFFERS.get(id) == entry) BUFFERS.remove(id);
                         continue;
                     }
                 }
             }
 
             if (entry.pendingDamage <= MIN_SLICE || entry.ticksRemaining <= 0) {
-                it.remove();
+                BUFFERS.remove(id);
                 continue;
             }
 
@@ -193,14 +204,19 @@ public final class TimeBuffers {
 
     private static void applyDrainSlice(ServerPlayer player, float slice) {
         ServerLevel level = player.level();
+        LivingEntityAccessor acc = (LivingEntityAccessor) player;
         int savedInvuln = player.getInvulnerableTime();
+        float savedLastHurt = acc.chronofield$getLastHurt();
+        DamageSource source = new DamageSource(
+                level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(TEMPORAL_DRAIN_TYPE));
         draining = true;
         try {
             player.setInvulnerableTime(0);
-            player.hurtServer(level, level.damageSources().magic(), slice);
+            player.hurtServer(level, source, slice);
         } finally {
             draining = false;
-            player.setInvulnerableTime(Math.max(savedInvuln, player.getInvulnerableTime()));
+            player.setInvulnerableTime(savedInvuln);
+            acc.chronofield$setLastHurt(savedLastHurt);
         }
     }
 

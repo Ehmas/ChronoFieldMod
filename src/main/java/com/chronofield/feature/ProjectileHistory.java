@@ -13,9 +13,12 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -133,6 +136,7 @@ public final class ProjectileHistory {
 
     public static void onProjectileLoaded(ServerLevel level, Projectile projectile) {
         if (projectile.isRemoved() || projectile.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
+        if (projectile instanceof FishingHook || projectile instanceof ThrownEnderpearl) return;
         Map<UUID, Trail> trails = BY_LEVEL.computeIfAbsent(level, k -> new HashMap<>());
         UUID id = projectile.getUUID();
         if (trails.containsKey(id)) return;
@@ -211,7 +215,9 @@ public final class ProjectileHistory {
             if (trail.recalling || trail.count < 3) continue;
             Entity e = level.getEntity(trail.id);
             if (!(e instanceof Projectile proj) || !proj.isAlive() || proj.isRemoved()) continue;
+            if (proj instanceof FishingHook || proj instanceof ThrownEnderpearl) continue;
             if (proj.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) continue;
+            if (proj.getOwner() instanceof Player owner && owner != player && !player.canHarmPlayer(owner)) continue;
 
             Vec3 to = proj.position().subtract(eye);
             double distSq = to.lengthSqr();
@@ -266,8 +272,10 @@ public final class ProjectileHistory {
         if (proj instanceof AbstractArrow arrow) {
             ((AbstractArrowAccessor) arrow).chronofield$setInGround(false);
         }
-        // Transfer ownership to recaller so the original shooter CAN be struck and damaged!
-        proj.setOwner(recaller);
+        // Never reassign ownership of Tridents/EnderPearls/FishingHooks (prevents Trident theft & pearl hijacking!)
+        if (!(proj instanceof ThrownTrident) && !(proj instanceof ThrownEnderpearl) && !(proj instanceof FishingHook)) {
+            proj.setOwner(recaller);
+        }
         ((ProjectileAccessor) proj).chronofield$setLastDeflectedBy(null);
         proj.setNoGravity(true);
         proj.setDeltaMovement(Vec3.ZERO);
@@ -320,7 +328,7 @@ public final class ProjectileHistory {
             AABB sweep = new AABB(from, to).inflate(0.35);
             EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(
                     level, proj, from, to, sweep,
-                    target -> isValidRecallTarget(target, recaller, trail.recallStepsDone)
+                    target -> isValidRecallTarget(proj, target, recaller, trail.recallStepsDone)
             );
             if (entityHit != null) {
                 Vec3 hitPos = entityHit.getLocation();
@@ -331,7 +339,7 @@ public final class ProjectileHistory {
                 orientAlong(proj, dir);
                 proj.needsSync = true;
                 proj.syncVelocity = true;
-                ((ProjectileAccessor) proj).chronofield$invokeOnHitEntity(entityHit);
+                ((ProjectileAccessor) proj).chronofield$invokeOnHit(entityHit);
                 level.sendParticles(ParticleTypes.CRIT, hitPos.x, hitPos.y, hitPos.z, 8, 0.15, 0.15, 0.15, 0.1);
                 return true;
             }
@@ -350,7 +358,7 @@ public final class ProjectileHistory {
                 orientAlong(proj, dir);
                 proj.needsSync = true;
                 proj.syncVelocity = true;
-                ((ProjectileAccessor) proj).chronofield$invokeOnHitBlock(blockHit);
+                ((ProjectileAccessor) proj).chronofield$invokeOnHit(blockHit);
                 return true;
             }
         }
@@ -375,10 +383,12 @@ public final class ProjectileHistory {
         return false;
     }
 
-    private static boolean isValidRecallTarget(Entity target, @Nullable ServerPlayer recaller, int stepsDone) {
+    private static boolean isValidRecallTarget(Projectile proj, Entity target, @Nullable ServerPlayer recaller, int stepsDone) {
         if (!(target instanceof LivingEntity living) || !living.isAlive() || target.isSpectator()) return false;
+        if (target instanceof Player p && p.isCreative()) return false;
         if (target.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
         if (ModEnchantments.hasTemporalProtection(target)) return false;
+        if (!((ProjectileAccessor) proj).chronofield$invokeCanHitEntity(target)) return false;
         if (recaller != null) {
             if (target == recaller && stepsDone <= 3) return false;
             if (target instanceof Player other && !recaller.canHarmPlayer(other)) return false;

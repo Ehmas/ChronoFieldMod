@@ -27,7 +27,10 @@
     "AbstractArrowMixin",
     "EntityMixin",
     "ProjectileAccessor",
-    "BlockStateBaseMixin"
+    "BlockStateBaseMixin",
+    "MountMenuAccessor",
+    "ExperienceOrbMixin",
+    "TrapDoorBlockAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

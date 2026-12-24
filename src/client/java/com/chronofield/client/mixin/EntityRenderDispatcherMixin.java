@@ -28,14 +28,14 @@ public abstract class EntityRenderDispatcherMixin {
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
             return partialTick;
         }
+        if (!ModEnchantments.hasTemporalProtection(entity) && ClientFieldCache.isEntityInLocalStasis(entity.getId())) {
+            return 1.0f;
+        }
         if (ClientFieldCache.isEntityInsideAnomaly(entity)) {
             return ClientFieldCache.computeSubTickPartialTickForEntity(entity, partialTick);
         }
         if (ModEnchantments.hasTemporalProtection(entity)) {
             return partialTick;
-        }
-        if (ClientFieldCache.isEntityInLocalStasis(entity.getId())) {
-            return 1.0f;
         }
         return ClientFieldCache.computeSubTickPartialTickForEntity(entity, partialTick);
     }

@@ -1,5 +1,6 @@
 package com.chronofield.loop;
 
+import com.chronofield.mixin.TrapDoorBlockAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -15,7 +16,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LeverBlock;
@@ -94,8 +94,8 @@ public class EchoPhantomEntity extends Entity {
 
     @Override
     public boolean shouldBeSaved() {
-        // A twin lives a few seconds and is driven from memory: it must not come back from disk
-        return !isParadoxTwin() && super.shouldBeSaved();
+        // Echo phantoms are runtime projections driven from memory/field state; never persist orphans to disk
+        return false;
     }
 
     public String getFieldId() {
@@ -204,7 +204,8 @@ public class EchoPhantomEntity extends Entity {
             if (door.type().canOpenByHand()) {
                 door.setOpen(this, level, state, pos, !door.isOpen(state));
             }
-        } else if (state.getBlock() instanceof TrapDoorBlock && !state.is(Blocks.IRON_TRAPDOOR)) {
+        } else if (state.getBlock() instanceof TrapDoorBlock trapDoor
+                && ((TrapDoorBlockAccessor) trapDoor).chronofield$getType().canOpenByHand()) {
             if (state.hasProperty(TrapDoorBlock.OPEN)) {
                 boolean open = !state.getValue(TrapDoorBlock.OPEN);
                 level.setBlock(pos, state.setValue(TrapDoorBlock.OPEN, open), 10);

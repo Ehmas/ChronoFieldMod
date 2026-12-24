@@ -191,7 +191,7 @@ public class PhaseCaliperItem extends Item {
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand) {
         // Cancelling a player's server tick would break their connection
-        if (player.isSpectator() || target instanceof Player || !target.isAlive()) {
+        if (player.isSpectator() || target instanceof Player || !target.isAlive() || player.getCooldowns().isOnCooldown(stack)) {
             return InteractionResult.PASS;
         }
         if (player.level().isClientSide()) return InteractionResult.SUCCESS;
@@ -235,7 +235,7 @@ public class PhaseCaliperItem extends Item {
                             && !p.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
                             && (manager.getPhaseShiftPhysics().isLockedInStasis(p.getUUID())
                             || manager.isEntityInLocalStasis(p.getUUID())
-                            || manager.resolveAt(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ(), p).effectiveMode() == TimeMode.STASIS));
+                            || isPointFrozenInField(manager, p)));
 
             if (!frozenProjectiles.isEmpty()) {
                 Vec3 aimTarget = computeAimTargetPoint(serverLevel, player, eye, look, 48.0);
@@ -286,7 +286,9 @@ public class PhaseCaliperItem extends Item {
         if (bestTarget != null) {
             ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAt(
                     bestTarget.getX(), bestTarget.getY() + bestTarget.getBbHeight() * 0.5, bestTarget.getZ(), bestTarget);
-            boolean frozen = resolved.effectiveMode() == TimeMode.STASIS || manager.isEntityInLocalStasis(bestTarget.getUUID());
+            boolean frozen = (resolved.primaryField() != null && resolved.effectiveScale() <= 0.0
+                    && resolved.effectiveMode() != TimeMode.REWIND)
+                    || manager.isEntityInLocalStasis(bestTarget.getUUID());
 
             if (frozen && (bestTarget instanceof Projectile || PhaseShiftPhysics.isMomentumSubject(bestTarget))) {
                 // Redirect the frozen projectile / TNT / falling block toward where the player is aiming!
@@ -314,6 +316,11 @@ public class PhaseCaliperItem extends Item {
         }
 
         return InteractionResult.PASS;
+    }
+
+    private static boolean isPointFrozenInField(ChronoFieldManager manager, Entity e) {
+        var resolved = manager.resolveAt(e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ(), e);
+        return resolved.primaryField() != null && resolved.effectiveScale() <= 0.0 && resolved.effectiveMode() != TimeMode.REWIND;
     }
 
     /** The block or creature the player aims at within {@code range}, or a point 32 blocks ahead. */

@@ -26,6 +26,11 @@ public final class ChronophageSpawner {
                 && Math.abs(field.getConfiguredTimeScale() - 1.0) <= 0.02) {
             return false;
         }
+        if (field.getMode() == TimeMode.PULSE
+                && Math.abs(field.getPulseScaleA() - 1.0) <= 0.02
+                && Math.abs(field.getPulseScaleB() - 1.0) <= 0.02) {
+            return false;
+        }
         return true;
     }
 

@@ -2,6 +2,7 @@ package com.chronofield.feature;
 
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.registry.ModEnchantments;
+import com.chronofield.watch.PocketWatchRewinder;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -86,7 +87,7 @@ public final class FastForwardEffects {
             if (target == null || target.isRemoved() || !target.isAlive()
                     || target.level().dimension() != entry.dimension
                     || ModEnchantments.hasTemporalProtection(target)
-                    || (target instanceof ServerPlayer sp && sp.isSpectator())) {
+                    || (target instanceof ServerPlayer sp && (sp.isSpectator() || PocketWatchRewinder.isProtected(sp.getUUID())))) {
                 it.remove();
                 continue;
             }
@@ -97,7 +98,7 @@ public final class FastForwardEffects {
                 for (MobEffectInstance effect : snapshot) {
                     if (effect.isInfiniteDuration()) continue;
                     for (int step = 0; step < EXTRA_TICKS_PER_SERVER_TICK; step++) {
-                        if (!target.isAlive()) break;
+                        if (!target.isAlive() || target.getEffect(effect.getEffect()) != effect) break;
                         boolean aliveEffect = effect.tickServer(level, target, () -> {});
                         if (!aliveEffect) {
                             target.removeEffect(effect.getEffect());

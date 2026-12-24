@@ -308,5 +308,7 @@
   "message.chronofield.vial_busy": "Başka şişe kullanmadan önce aktif Yankı Şişesinin bitmesini bekle.",
   "message.chronofield.vial_max_clones": "Maksimum aktif klon sınırına ulaşıldı (%s).",
   "message.chronofield.vial_cooldown": "Yankı Şişesi yenileniyor: %ss",
-  "message.chronofield.vial_playing": "%s Yankı klonu çağrıldı!"
+  "message.chronofield.vial_playing": "%s Yankı klonu çağrıldı!",
+  "death.attack.chronofield.temporal_drain": "%1$s tamponlanmış zamana yenik düştü",
+  "death.attack.chronofield.temporal_drain.player": "%1$s, %2$s ile savaşırken tamponlanmış zamana yenik düştü"
 }

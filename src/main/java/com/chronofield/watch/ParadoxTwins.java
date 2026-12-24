@@ -7,6 +7,7 @@ import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.mixin.LivingEntityAccessor;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.feature.EchoVials;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -93,7 +94,8 @@ public final class ParadoxTwins {
 
     /** After a creature took damage: keeps the player's own melee hits. */
     public static void onDamaged(LivingEntity victim, DamageSource source, float damage, boolean blocked) {
-        if (blocked || damage <= 0.0f || ParadoxEchoes.isEchoing() || TimeDebts.isLanding()) return;
+        if (blocked || damage <= 0.0f || ParadoxEchoes.isEchoing() || TimeDebts.isLanding()
+                || EchoVials.isExecutingCloneAction()) return;
         if (!(source.getDirectEntity() instanceof ServerPlayer player) || source.getEntity() != player || victim == player) return;
         record(player, sequence -> new Strike(sequence, victim.getUUID(), damage, player.getMainHandItem().copy()));
     }

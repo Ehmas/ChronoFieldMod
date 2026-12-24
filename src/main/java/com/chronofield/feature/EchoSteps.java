@@ -69,10 +69,10 @@ public final class EchoSteps {
     public static boolean tryTrigger(ServerPlayer player) {
         if (!canTrigger(player)) return false;
         ServerLevel level = player.level();
-        if (!level.mayInteract(player, player.blockPosition())) return false;
+        if (!player.mayBuild() || !level.mayInteract(player, player.blockPosition())) return false;
 
         BlockPos target = computeTargetPos(player.getX(), player.getY(), player.getZ());
-        if (!level.isInWorldBounds(target) || !level.isLoaded(target)) return false;
+        if (!level.isInWorldBounds(target) || !level.isLoaded(target) || !level.mayInteract(player, target)) return false;
         if (!level.getBlockState(target).isAir()) return false;
         if (!level.getWorldBorder().isWithinBounds(target)) return false;
 
@@ -96,11 +96,11 @@ public final class EchoSteps {
 
         player.fallDistance = 0.0;
         Vec3 vel = player.getDeltaMovement();
+        double standY = target.getY() + 1.0;
+        if (player.getY() < standY && level.noCollision(player, player.getBoundingBox().move(0.0, standY - player.getY(), 0.0))) {
+            player.teleportTo(player.getX(), standY, player.getZ());
+        }
         if (player.isShiftKeyDown()) {
-            double standY = target.getY() + 1.0;
-            if (player.getY() < standY && level.noCollision(player, player.getBoundingBox().move(0.0, standY - player.getY(), 0.0))) {
-                player.teleportTo(player.getX(), standY, player.getZ());
-            }
             player.setDeltaMovement(vel.x, Math.max(0.0, vel.y), vel.z);
         } else {
             player.setDeltaMovement(vel.x, Math.max(DOUBLE_JUMP_VY, vel.y), vel.z);

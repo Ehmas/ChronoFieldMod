@@ -42,6 +42,7 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.animal.allay.Allay;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.decoration.ArmorStand;
@@ -96,6 +97,7 @@ public final class CausalityRecorder {
     private final Map<UUID, Long> entityLastSeenTick = new HashMap<>();
     private final Map<UUID, Vec3> pendingReleaseVelocities = new HashMap<>();
     private final Map<UUID, Boolean> savedNoGravityBeforeRewind = new HashMap<>();
+    private final Set<BlockPos> rewoundBreakPositions = new HashSet<>();
     private final CausalityLedger ledger = new CausalityLedger();
 
     @Nullable
@@ -305,7 +307,7 @@ public final class CausalityRecorder {
 
         // In Stasis, time inside the field is frozen (0.0x). Do not overwrite the Rewind history buffer
         // with hundreds of identical unchanged frozen frames unless a block/event/entity actually changed!
-        if (field.getMode() == TimeMode.STASIS && isUnchangedSinceLast(snap)) {
+        if (field.isEffectivelyStasis() && isUnchangedSinceLast(snap)) {
             return;
         }
 
@@ -439,10 +441,19 @@ public final class CausalityRecorder {
                                 | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
                 );
 
-                // Refund non-creative player-placed block if it still matches what was placed and no pickup occurred nearby
+                boolean wasBreakOrReplace = !delta.oldState().isAir()
+                        && !delta.oldState().is(delta.newState().getBlock());
+                if (wasBreakOrReplace) {
+                    rewoundBreakPositions.add(pos.immutable());
+                }
+
+                // Refund non-creative player-placed block if it still matches what was placed and no break/pickup occurred here
                 UUID placerId = delta.placerId();
                 ItemStack refund = delta.placedItemRefund();
-                if (placerId != null && refund != null && !refund.isEmpty() && !ledger.hasPickupNear(pos, targetTime)) {
+                if (placerId != null && refund != null && !refund.isEmpty()
+                        && !rewoundBreakPositions.contains(pos)
+                        && !hasBreakDeltaFor(deltas, pos, i)
+                        && !ledger.hasPickupNear(pos, targetTime)) {
                     boolean matchesPlaced = delta.oldState().is(delta.newState().getBlock())
                             ? currentState.equals(delta.newState())
                             : (!currentState.isAir() && !currentState.equals(delta.oldState())
@@ -607,8 +618,20 @@ public final class CausalityRecorder {
         return entity.entityTags().contains(ChronoFieldTags.PLAYER_DROP);
     }
 
+    private static boolean hasBreakDeltaFor(List<BlockDelta> deltas, BlockPos pos, int beforeIndex) {
+        for (int j = beforeIndex - 1; j >= 0; j--) {
+            BlockDelta earlier = deltas.get(j);
+            if (earlier.pos().equals(pos)
+                    && !earlier.oldState().isAir()
+                    && !earlier.oldState().is(earlier.newState().getBlock())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Splits stacks that merged during the rewound tick, without ever adding to the total. */
-    private static void unmergeItems(ServerLevel level, List<ItemMerge> merges, @Nullable Set<UUID> respawnedThisStep) {
+    private void unmergeItems(ServerLevel level, List<ItemMerge> merges, @Nullable Set<UUID> respawnedThisStep) {
         for (int i = merges.size() - 1; i >= 0; i--) {
             ItemMerge merge = merges.get(i);
             if (!(level.getEntity(merge.from()) instanceof ItemEntity from) || from.isRemoved()) continue;
@@ -629,6 +652,7 @@ public final class CausalityRecorder {
             }
             if (merge.fromAfter() == 0) {
                 // Its items are still counted elsewhere (or were taken): it must not come back as well
+                ledger.recordConsumed(merge.from());
                 from.discard();
             }
         }
@@ -744,6 +768,17 @@ public final class CausalityRecorder {
             return false;
         }
         if (ModEnchantments.hasTemporalProtection(existing)) {
+            UUID id = existing.getUUID();
+            Boolean origNoGrav = savedNoGravityBeforeRewind.remove(id);
+            if (origNoGrav != null) {
+                Vec3 releaseVel = pendingReleaseVelocities.remove(id);
+                existing.setNoGravity(origNoGrav);
+                if (releaseVel != null) {
+                    existing.setDeltaMovement(releaseVel);
+                    existing.syncVelocity = true;
+                }
+                existing.needsSync = true;
+            }
             return false;
         }
         applyFrameToEntity(level, existing, frame, broadcastSync, animBatch, !ledger.hasPickupNear(existing.blockPosition(), targetTime));
@@ -821,9 +856,15 @@ public final class CausalityRecorder {
     ) {
         UUID id = entity.getUUID();
         if (!savedNoGravityBeforeRewind.containsKey(id)) {
-            var physics = ChronoFieldManager.get(level).getPhaseShiftPhysics();
-            savedNoGravityBeforeRewind.put(id, physics.getOriginalNoGravity(entity));
-            physics.releaseControlToRewind(id);
+            var manager = ChronoFieldManager.get(level);
+            HeldMotion held = manager.heldMotion(id);
+            if (held != null) {
+                savedNoGravityBeforeRewind.put(id, held.noGravity());
+            } else {
+                var physics = manager.getPhaseShiftPhysics();
+                savedNoGravityBeforeRewind.put(id, physics.getOriginalNoGravity(entity));
+                physics.releaseControlToRewind(id);
+            }
         }
         pendingReleaseVelocities.put(id, new Vec3(frame.vx(), frame.vy(), frame.vz()));
 
@@ -989,8 +1030,8 @@ public final class CausalityRecorder {
     }
 
     private static void restoreMobEquipment(ServerLevel level, LivingEntity living, @Nullable ItemStack[] targetEquip) {
-        // ArmorStand equipment is player-managed storage (handled by CausalityLedger anti-dupe on respawn)
-        if (living instanceof ArmorStand) return;
+        // ArmorStand and Allay equipment is player-managed storage (anti-dupe: never conjure held items)
+        if (living instanceof ArmorStand || living instanceof Allay) return;
         EquipmentSlot[] slots = EntityFrame.TRACKED_EQUIPMENT_SLOTS;
         List<Pair<EquipmentSlot, ItemStack>> changed = null;
         for (int i = 0; i < slots.length; i++) {
@@ -1119,6 +1160,7 @@ public final class CausalityRecorder {
         }
         pendingReleaseVelocities.clear();
         savedNoGravityBeforeRewind.clear();
+        rewoundBreakPositions.clear();
     }
 
     private static ItemStack extractItemStackFromNbt(ServerLevel level, CompoundTag entityTag) {
@@ -1142,6 +1184,7 @@ public final class CausalityRecorder {
         entityLastSeenTick.clear();
         pendingReleaseVelocities.clear();
         savedNoGravityBeforeRewind.clear();
+        rewoundBreakPositions.clear();
         ledger.clear();
         currentTickSnapshot = null;
         totalEstimatedBytes = 0;

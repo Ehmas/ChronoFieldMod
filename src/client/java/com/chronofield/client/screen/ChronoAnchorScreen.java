@@ -160,6 +160,10 @@ public class ChronoAnchorScreen extends Screen {
         }
         ClientFieldCache.ClientField live = ClientFieldCache.getField(fieldId);
         if (live != null) {
+            if (this.mode == TimeMode.REWIND && live.mode != TimeMode.REWIND) {
+                this.mode = live.mode;
+                this.timeScale = live.configuredScale;
+            }
             this.fluxCurrent = live.fluxCurrent;
             this.fluxMax = live.fluxMax;
             if (!this.pendingClearHistory) {
@@ -708,6 +712,9 @@ public class ChronoAnchorScreen extends Screen {
         if (ghostWorkers != initialGhostWorkers) {
             sendUpdate(UpdateAnchorPayload.Action.TOGGLE_GHOST_WORKERS);
         }
+        if (pendingClearHistory && action != UpdateAnchorPayload.Action.TRIGGER_REWIND) {
+            sendUpdate(UpdateAnchorPayload.Action.CLEAR_REWIND_HISTORY);
+        }
         sendUpdate(action);
         onClose();
     }
@@ -717,6 +724,7 @@ public class ChronoAnchorScreen extends Screen {
     }
 
     private void sendUpdate(UpdateAnchorPayload.Action action) {
+        if (!ClientPlayNetworking.canSend(UpdateAnchorPayload.TYPE)) return;
         ClientPlayNetworking.send(new UpdateAnchorPayload(
                 anchorPos, mode, shape, radius, timeScale, exemptionMode, redstoneMode,
                 active, loopDurationTicks, maxRewindTicks, rewindSpeed, autoRewindOnExplosion,

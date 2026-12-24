@@ -300,6 +300,10 @@ public final class PhaseShiftPhysics {
         return tracked.containsKey(entityId);
     }
 
+    public boolean hasTrackedEntities() {
+        return !tracked.isEmpty();
+    }
+
     /**
      * Returns the entity's true pre-Stasis noGravity flag so Rewind doesn't mistake
      * PhaseShiftPhysics' temporary Stasis gravity lock for the entity's natural state.
@@ -315,13 +319,14 @@ public final class PhaseShiftPhysics {
         }
     }
 
-    public void tickCleanup() {
+    public void tickCleanup(net.minecraft.server.level.ServerLevel level) {
         boolean removedAny = false;
         Iterator<Map.Entry<UUID, MomentumState>> it = tracked.entrySet().iterator();
         while (it.hasNext()) {
-            MomentumState state = it.next().getValue();
+            Map.Entry<UUID, MomentumState> entry = it.next();
+            MomentumState state = entry.getValue();
             state.ticksSinceSeen++;
-            if (state.ticksSinceSeen > 600) {
+            if (state.ticksSinceSeen > 600 && level.getEntity(entry.getKey()) == null) {
                 it.remove();
                 removedAny = true;
             }

@@ -222,9 +222,16 @@ public final class ClientFieldCache {
             this.pulseTicksUntilSwitch = p.pulseTicksUntilSwitch();
             this.expandStartRadius = p.expandStartRadius();
             this.expandTargetRadius = p.expandTargetRadius();
-            if (this.expandDurationTicks != p.expandDurationTicks() || Math.abs(this.expandElapsedTicks - p.expandElapsedTicks()) > 2) {
+            if (p.expandDurationTicks() > 0 && p.expandElapsedTicks() >= p.expandDurationTicks()) {
                 this.expandDurationTicks = p.expandDurationTicks();
                 this.expandElapsedTicks = p.expandElapsedTicks();
+            } else if (this.expandDurationTicks != p.expandDurationTicks() || Math.abs(this.expandElapsedTicks - p.expandElapsedTicks()) > 2) {
+                this.expandDurationTicks = p.expandDurationTicks();
+                this.expandElapsedTicks = p.expandElapsedTicks();
+            }
+            if (this.expandDurationTicks > 0 && this.expandElapsedTicks < this.expandDurationTicks && isOperational()) {
+                syncExpandedRadius(ChronoField.computeExpandedRadius(
+                        this.expandStartRadius, this.expandTargetRadius, this.expandElapsedTicks, this.expandDurationTicks));
             }
             if (prevMode != TimeMode.ANOMALY || Math.abs(this.anomalyTick - p.anomalyTick()) > 2) {
                 this.anomalyTick = p.anomalyTick();
@@ -411,6 +418,7 @@ public final class ClientFieldCache {
     private static final class ClientEntityOverride {
         float scale;
         double accumulator;
+        double combinedAcc;
         int ticksToRun = 1;
         int remainingTicks;
 
@@ -479,6 +487,11 @@ public final class ClientFieldCache {
         return REWIND_ANIM_SYNCED_THIS_TICK.remove(entityId);
     }
 
+    public static void clearPerTickRewindFlags() {
+        REWIND_SYNCED_THIS_TICK.clear();
+        REWIND_ANIM_SYNCED_THIS_TICK.clear();
+    }
+
     public static void handleRewindEntityAnim(ClientLevel level, RewindEntityAnimPayload payload) {
         List<RewindEntityAnimPayload.Entry> entries = payload.entries();
         for (int i = 0; i < entries.size(); i++) {
@@ -536,6 +549,7 @@ public final class ClientFieldCache {
             REWIND_SYNCED_THIS_TICK.clear();
             REWIND_ANIM_SYNCED_THIS_TICK.clear();
             ClientParticleRewind.clear();
+            com.chronofield.client.render.ForesightRenderer.clear();
             structureChanged = true;
         }
         currentDimension = payload.dimension();
@@ -608,6 +622,7 @@ public final class ClientFieldCache {
         REWIND_SYNCED_THIS_TICK.clear();
         REWIND_ANIM_SYNCED_THIS_TICK.clear();
         ClientParticleRewind.clear();
+        com.chronofield.client.render.ForesightRenderer.clear();
         currentDimension = dim;
         setOperationalStasis(false);
     }
@@ -637,15 +652,24 @@ public final class ClientFieldCache {
             return;
         }
         boolean stasis = false;
+        boolean anyRewind = false;
         ClientField[] arr = fieldArray;
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
             f.clientTick();
             ClientParticleRewind.onFieldClientTick(f, level);
-            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY
-                    || (f.mode == TimeMode.PULSE && (f.pulseScaleA == 0.0 || f.pulseScaleB == 0.0)))) {
-                stasis = true;
+            if (f.isOperational()) {
+                if (f.mode == TimeMode.REWIND) {
+                    anyRewind = true;
+                }
+                if (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY
+                        || (f.mode == TimeMode.PULSE && (f.pulseScaleA == 0.0 || f.pulseScaleB == 0.0))) {
+                    stasis = true;
+                }
             }
+        }
+        if (!anyRewind && (!REWIND_SYNCED_THIS_TICK.isEmpty() || !REWIND_ANIM_SYNCED_THIS_TICK.isEmpty())) {
+            clearPerTickRewindFlags();
         }
         setOperationalStasis(stasis);
         if (!LOCAL_STASIS_ENTITIES.isEmpty()) {
@@ -837,6 +861,13 @@ public final class ClientFieldCache {
         return false;
     }
 
+    private static int fieldTier(ClientField f) {
+        if (f.mode == TimeMode.REWIND) return 3;
+        if (f.isEffectivelyStasis()) return 2;
+        if (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC || f.mode == TimeMode.PULSE) return 1;
+        return 0;
+    }
+
     @Nullable
     private static ClientField findPrimaryMatching(
             double x, double y, double z, @Nullable Entity entity, boolean blockQuery, boolean skipLocalPlayerExempt
@@ -844,6 +875,7 @@ public final class ClientFieldCache {
         ClientField[] arr = fieldArray;
         if (arr.length == 0) return null;
         ClientField chosen = null;
+        int chosenTier = -1;
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
             if (!f.isOperational() || !f.contains(x, y, z)) continue;
@@ -854,18 +886,16 @@ public final class ClientFieldCache {
                 if (entity.isVehicle() && carriesExemptLocalPlayer(entity, f)) continue;
             }
             if (blockQuery && (!f.affectsBlocks() || f.mode == TimeMode.ANOMALY)) continue;
-            if (chosen == null) {
+            int tier = fieldTier(f);
+            if (chosen == null || tier > chosenTier) {
                 chosen = f;
-            } else if (f.mode == TimeMode.REWIND && chosen.mode != TimeMode.REWIND) {
-                chosen = f;
-            } else if (f.isEffectivelyStasis() && chosen.mode != TimeMode.REWIND && !chosen.isEffectivelyStasis()) {
-                chosen = f;
-            } else if (f.mode == chosen.mode && f.priority > chosen.priority) {
-                chosen = f;
-            } else if ((chosen.mode == TimeMode.DILATION || chosen.mode == TimeMode.KINETIC || chosen.mode == TimeMode.PULSE)
-                    && (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC || f.mode == TimeMode.PULSE)
-                    && f.priority == chosen.priority && f.effectiveScale < chosen.effectiveScale) {
-                chosen = f;
+                chosenTier = tier;
+            } else if (tier == chosenTier) {
+                if (f.priority > chosen.priority) {
+                    chosen = f;
+                } else if (tier == 1 && f.priority == chosen.priority && f.effectiveScale < chosen.effectiveScale) {
+                    chosen = f;
+                }
             }
         }
         return chosen;
@@ -875,6 +905,8 @@ public final class ClientFieldCache {
     public static boolean freezeAtStasisEdge(Entity entity, StasisEdge.Flight flight) {
         if (!hasOperationalStasis) return false;
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        ClientEntityOverride ov = ENTITY_OVERRIDES.get(entity.getId());
+        if (ov != null && ov.scale < 0.0f) return false;
         if (ModEnchantments.hasTemporalProtection(entity)) return false;
         Vec3 stopPos = StasisEdge.stopPosition(entity, flight, (e, from, move) -> {
             double toX = from.x + move.x;
@@ -961,7 +993,11 @@ public final class ClientFieldCache {
         }
         int ticks = field.clientTicksToRun;
         if (ov != null && ov.scale > 0.0f) {
-            ticks = Math.clamp((int) Math.round(ticks * ov.scale), 0, 4);
+            double combined = Math.clamp(field.effectiveScale * ov.scale, 0.05, 3.5);
+            ov.combinedAcc += combined;
+            ticks = Math.clamp((int) Math.floor(ov.combinedAcc), 0, 4);
+            ov.combinedAcc -= ticks;
+            if (ov.combinedAcc < 0.0) ov.combinedAcc = 0.0;
         }
         if (ticks <= 0) {
             return ClientTickDecision.SKIP;
@@ -1024,6 +1060,13 @@ public final class ClientFieldCache {
         if (field == null) {
             if (ov != null && ov.scale > 0.0f && ov.scale < 1.0f) {
                 return (float) Math.clamp(ov.accumulator + ov.scale * vanillaPartialTick, 0.0, 1.0);
+            }
+            return vanillaPartialTick;
+        }
+        if (!field.isEffectivelyStasis() && field.mode != TimeMode.REWIND && ov != null && ov.scale > 0.0f) {
+            double combined = Math.clamp(field.effectiveScale * ov.scale, 0.05, 3.5);
+            if (combined < 1.0) {
+                return (float) Math.clamp(ov.combinedAcc + combined * vanillaPartialTick, 0.0, 1.0);
             }
             return vanillaPartialTick;
         }

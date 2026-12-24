@@ -266,6 +266,7 @@ public final class TemporalRiftSpawner {
     }
 
     public static boolean tryCollapseRift(ServerLevel level, ServerPlayer player) {
+        if (player.isSpectator()) return false;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.hasAnyFields()) return false;
 

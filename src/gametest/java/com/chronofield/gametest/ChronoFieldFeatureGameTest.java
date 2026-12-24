@@ -918,6 +918,15 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                 client.reloadResourcePacks().whenComplete((v, err) -> trDone.set(true));
             });
             context.waitFor(client -> trDone.get(), 300);
+            context.waitTicks(40);
+            // Dismiss PauseScreen / LoadingOverlay if MC 26.4 resource reload paused the client
+            context.runOnClient(client -> {
+                if (client.canInterruptScreen()) {
+                    client.setScreenAndShow(null);
+                }
+            });
+            server((level, player) -> player.teleportTo(level, c.getX() + 0.5, c.getY(), c.getZ() - 1.6,
+                    java.util.Set.of(), 0.0f, 30.0f, true));
             context.waitTicks(10);
             anchorTabs(anchorPos, "_tr", "Genel", "Geri Sarma", "Döngü", "Tamam");
             // The new blocks and items in the world
@@ -948,6 +957,12 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                 client.reloadResourcePacks().whenComplete((v, err) -> enDone.set(true));
             });
             context.waitFor(client -> enDone.get(), 300);
+            context.waitTicks(40);
+            context.runOnClient(client -> {
+                if (client.canInterruptScreen()) {
+                    client.setScreenAndShow(null);
+                }
+            });
             context.waitTicks(10);
         }
     }
@@ -1032,6 +1047,8 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         java.util.Random random = new java.util.Random(1234);
         server((level, player) -> {
             player.setGameMode(GameType.CREATIVE);
+            player.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                    net.minecraft.world.effect.MobEffects.RESISTANCE, 1000, 4, false, false));
             player.teleportTo(c.getX() + 0.5, c.getY() + 10, c.getZ() - 14.5);
             for (int dx = -10; dx <= 10; dx++) {
                 for (int dz = -10; dz <= 10; dz++) {
@@ -1105,6 +1122,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
         }
         // Let everything settle: rewinds finish, bubbles expire
         server((level, player) -> {
+            player.removeEffect(net.minecraft.world.effect.MobEffects.RESISTANCE);
             player.setGameMode(GameType.CREATIVE);
             HourglassBubbles.stop(level.getServer(), player.getUUID());
             level.getEntitiesOfClass(net.minecraft.world.entity.item.PrimedTnt.class, new AABB(c).inflate(30)).forEach(Entity::discard);

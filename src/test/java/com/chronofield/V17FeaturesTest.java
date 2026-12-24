@@ -3,10 +3,13 @@ package com.chronofield;
 import com.chronofield.block.TemporalBellBlockEntity;
 import com.chronofield.block.TemporalSensorBlockEntity;
 import com.chronofield.core.ChronoField;
+import com.chronofield.core.ChunkFieldIndex;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.ChronophageSpawner;
 import com.chronofield.feature.EchoVials;
 import com.chronofield.feature.TimeBuffers;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -107,5 +110,41 @@ public class V17FeaturesTest {
         assertEquals(40, loaded.getPulseIntervalTicks());
         assertTrue(loaded.isEntityOnly());
         assertFalse(loaded.affectsBlocks());
+    }
+
+    @Test
+    void pulseZeroMapsResolvedStateToStasisAndStablePulseNotDistorted() {
+        ChronoField pulse = ChronoField.createSphere("pulse_res", 2L, new Vec3(0, 64, 0), 8.0, TimeMode.PULSE, 0.0);
+        pulse.setPulseScaleA(0.0);
+        pulse.setPulseScaleB(2.0);
+        pulse.setPulseIntervalTicks(40);
+        pulse.updatePulsePhase(0L);
+        pulse.syncPulseEffectiveScaleImmediate();
+        assertTrue(pulse.isEffectivelyStasis());
+        assertEquals(TimeMode.STASIS, pulse.getResolvedState().effectiveMode());
+        assertEquals(0.0, pulse.getResolvedState().effectiveScale(), 0.001);
+        assertTrue(ChronophageSpawner.isTimeDistorted(pulse));
+
+        pulse.updatePulsePhase(40L);
+        pulse.syncPulseEffectiveScaleImmediate();
+        assertFalse(pulse.isEffectivelyStasis());
+        assertEquals(TimeMode.PULSE, pulse.getResolvedState().effectiveMode());
+        assertEquals(2.0, pulse.getResolvedState().effectiveScale(), 0.001);
+
+        ChronoField stablePulse = ChronoField.createSphere("pulse_stable", 3L, new Vec3(0, 64, 0), 8.0, TimeMode.PULSE, 1.0);
+        stablePulse.setPulseScaleA(1.0);
+        stablePulse.setPulseScaleB(1.0);
+        assertFalse(ChronophageSpawner.isTimeDistorted(stablePulse));
+    }
+
+    @Test
+    void chunkFieldIndexRespectsExactChunkBoundaries() {
+        ChunkFieldIndex index = new ChunkFieldIndex();
+        ChronoField exact = ChronoField.createBox("exact_chunk", 1L, new AABB(0, 0, 0, 16, 16, 16), TimeMode.STASIS, 0.0);
+        index.indexField(exact);
+        assertTrue(index.hasFieldsInChunk(0, 0));
+        assertFalse(index.hasFieldsInChunk(1, 0), "Box ending at x=16.0 must not bleed into chunk x=1");
+        assertFalse(index.hasFieldsInChunk(0, 1), "Box ending at z=16.0 must not bleed into chunk z=1");
+        assertFalse(index.hasFieldsInChunk(1, 1));
     }
 }

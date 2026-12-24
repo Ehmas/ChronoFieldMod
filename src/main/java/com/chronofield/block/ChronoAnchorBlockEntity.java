@@ -368,21 +368,11 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 if (field.getMode() == TimeMode.REWIND && requestedMode != TimeMode.REWIND) {
                     field.getCausalityRecorder().releaseRewoundEntities(level);
                 }
-                if (payload.active() && requestedMode == TimeMode.REWIND && field.getMode() != TimeMode.REWIND) {
-                    int recorded = field.getCausalityRecorder().recordedTickCount();
-                    if (recorded > 0) {
-                        double speed = field.getRewindSpeed();
-                        int rewindTicks = Math.max(1, (int) Math.ceil(recorded / Math.abs(speed)));
-                        field.setActive(true);
-                        field.startRewind(rewindTicks, speed);
-                        manager.propagateChainRewind(field, rewindTicks, speed);
-                    } else {
-                        player.sendOverlayMessage(Component.translatable("message.chronofield.rewind_empty"));
-                    }
-                } else if (requestedMode != TimeMode.REWIND && requestedMode != TimeMode.ANOMALY) {
+                if (requestedMode != TimeMode.REWIND && requestedMode != TimeMode.ANOMALY) {
                     field.setMode(requestedMode);
                     if (requestedMode == TimeMode.PULSE) {
                         field.updatePulsePhase(level.getGameTime());
+                        field.syncPulseEffectiveScaleImmediate();
                     }
                     if (Double.isFinite(payload.timeScale())) field.setConfiguredTimeScale(payload.timeScale());
                     manager.propagateChainModeAndStatus(field);

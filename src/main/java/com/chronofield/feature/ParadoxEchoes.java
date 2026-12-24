@@ -1,5 +1,6 @@
 package com.chronofield.feature;
 
+import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
@@ -55,14 +56,20 @@ public final class ParadoxEchoes {
 
     /** Called after a creature took damage. */
     public static void onDamaged(LivingEntity victim, DamageSource source, float damage, boolean blocked) {
-        if (echoing || TimeDebts.isLanding() || blocked || damage <= 0.0f || !victim.isAlive()
+        if (echoing || TimeDebts.isLanding() || EchoVials.isExecutingCloneAction()
+                || blocked || damage <= 0.0f || !victim.isAlive()
                 || !(victim.level() instanceof ServerLevel level)) return;
         if (source.getDirectEntity() instanceof EchoPhantomEntity) return;
         if (!(source.getEntity() instanceof ServerPlayer attacker) || attacker == victim) return;
         ItemStack weapon = source.getWeaponItem();
         if (!ModEnchantments.has(weapon, ModEnchantments.PARADOX)) return;
-        if (ModEnchantments.hasTemporalProtection(victim)) return;
+        if (victim.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES) || ModEnchantments.hasTemporalProtection(victim)) return;
         if (PENDING.size() >= MAX_PENDING || PENDING.containsKey(victim.getUUID())) return;
+
+        // Deduct durability up front so hotbar-swapping cannot dodge durability cost
+        if (source.getDirectEntity() == attacker && !attacker.isCreative() && weapon.isDamageableItem()) {
+            weapon.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND);
+        }
 
         boolean lightning = source.getDirectEntity() instanceof ThrownTrident
                 && ModEnchantments.has(weapon, Enchantments.CHANNELING)
@@ -85,9 +92,12 @@ public final class ParadoxEchoes {
             it.remove();
             ServerLevel level = server.getLevel(echo.dimension());
             ServerPlayer attacker = server.getPlayerList().getPlayer(echo.attacker());
-            if (level == null || attacker == null || attacker.level() != level
+            if (level == null || attacker == null || !attacker.isAlive() || attacker.isSpectator()
+                    || attacker.level() != level
                     || !(level.getEntity(entry.getKey()) instanceof LivingEntity victim)
-                    || !victim.isAlive() || ModEnchantments.hasTemporalProtection(victim)
+                    || !victim.isAlive()
+                    || victim.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                    || ModEnchantments.hasTemporalProtection(victim)
                     || (victim instanceof Player vp && (vp.isCreative() || vp.isSpectator() || !attacker.canHarmPlayer(vp)))) {
                 continue;
             }
@@ -125,12 +135,6 @@ public final class ParadoxEchoes {
                 victim.getZ(), 14, 0.3, 0.4, 0.3, 0.1);
         level.playSound(null, victim.getX(), victim.getY(), victim.getZ(),
                 SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.PLAYERS, 1.0f, 0.6f);
-        if (!attacker.isRemoved()) {
-            ItemStack held = attacker.getMainHandItem();
-            if (echo.source().getDirectEntity() == attacker && ModEnchantments.has(held, ModEnchantments.PARADOX)) {
-                held.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND);
-            }
-        }
     }
 
     /** The ground shake of a mace smash, around the victim (as MaceItem does it). */
@@ -140,6 +144,8 @@ public final class ParadoxEchoes {
                 heavy ? SoundEvents.MACE_SMASH_GROUND_HEAVY : SoundEvents.MACE_SMASH_GROUND, SoundSource.PLAYERS, 1.0f, 1.0f);
         for (LivingEntity nearby : level.getEntitiesOfClass(LivingEntity.class, victim.getBoundingBox().inflate(SMASH_RADIUS),
                 e -> e != attacker && e != victim && !e.isSpectator() && !attacker.isAlliedTo(e)
+                        && !e.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                        && !ModEnchantments.hasTemporalProtection(e)
                         && !(e instanceof Player p && (p.isCreative() || !attacker.canHarmPlayer(p)))
                         && !(e instanceof TamableAnimal pet && pet.isOwnedBy(attacker))
                         && victim.distanceToSqr(e) <= SMASH_RADIUS * SMASH_RADIUS)) {

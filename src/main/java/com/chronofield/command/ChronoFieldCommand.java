@@ -453,6 +453,7 @@ public final class ChronoFieldCommand {
         f.setPulseScaleB(scaleB);
         f.setPulseIntervalTicks(intervalTicks);
         f.updatePulsePhase(level.getGameTime());
+        f.syncPulseEffectiveScaleImmediate();
         mgr.markDirtyAndSync(f);
         mgr.propagateChainModeAndStatus(f);
         ctx.getSource().sendSuccess(() -> Component.literal(

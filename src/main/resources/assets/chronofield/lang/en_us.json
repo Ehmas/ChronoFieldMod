@@ -316,5 +316,7 @@
   "message.chronofield.vial_busy": "Wait for the active Echo Vial to finish before using another.",
   "message.chronofield.vial_max_clones": "Maximum active Echo clones reached (%s).",
   "message.chronofield.vial_cooldown": "Echo Vial recharging: %ss",
-  "message.chronofield.vial_playing": "Released %s Echo clone(s)!"
+  "message.chronofield.vial_playing": "Released %s Echo clone(s)!",
+  "death.attack.chronofield.temporal_drain": "%1$s succumbed to buffered time",
+  "death.attack.chronofield.temporal_drain.player": "%1$s succumbed to buffered time whilst fighting %2$s"
 }

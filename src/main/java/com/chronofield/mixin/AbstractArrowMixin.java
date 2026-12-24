@@ -128,6 +128,31 @@ public abstract class AbstractArrowMixin {
                 SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 0.5f);
     }
 
+    @Inject(method = "onHitBlock", at = @At("HEAD"), cancellable = true)
+    private void chronofield$sweptRedirectorCheck(BlockHitResult hit, CallbackInfo ci) {
+        AbstractArrow self = (AbstractArrow) (Object) this;
+        if (!(self.level() instanceof ServerLevel level)) return;
+        Vec3 prevPos = self.position();
+        Vec3 endPos = hit.getLocation();
+        if (prevPos.distanceToSqr(endPos) < 1.0E-6) {
+            prevPos = new Vec3(self.xo, self.yo, self.zo);
+        }
+        if (prevPos.distanceToSqr(endPos) < 1.0E-6) return;
+        BlockHitResult redirHit = level.clip(new net.minecraft.world.level.ClipContext(
+                prevPos, endPos,
+                net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                net.minecraft.world.level.ClipContext.Fluid.NONE,
+                net.minecraft.world.phys.shapes.CollisionContext.empty()));
+        if (redirHit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            BlockPos rPos = redirHit.getBlockPos();
+            BlockState rState = level.getBlockState(rPos);
+            if (rState.is(ModRegistry.PROJECTILE_REDIRECTOR_BLOCK)
+                    && com.chronofield.block.ProjectileRedirectorBlock.tryRedirect(level, rPos, rState, self)) {
+                ci.cancel();
+            }
+        }
+    }
+
     @Inject(method = "onHitBlock", at = @At("RETURN"))
     private void chronofield$openBubble(BlockHitResult hit, CallbackInfo ci) {
         AbstractArrow self = (AbstractArrow) (Object) this;
@@ -146,9 +171,10 @@ public abstract class AbstractArrowMixin {
             level.sendParticles(ParticleTypes.SNOWFLAKE, at.x, at.y, at.z, 20, 1.0, 1.0, 1.0, 0.02);
             level.playSound(null, at.x, at.y, at.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 0.55f);
         } else {
+            // Fast-Forward Arrow's 3.0x bubble intentionally affects everyone including the shooter
             var field = ChronoFieldManager.get(level).createTemporarySphereField(at, FastForwardArrowItem.BUBBLE_RADIUS,
                     TimeMode.DILATION, FastForwardArrowItem.BUBBLE_SCALE,
-                    FastForwardArrowItem.BUBBLE_TICKS, ownerPlayer != null ? ownerPlayer.getUUID() : null);
+                    FastForwardArrowItem.BUBBLE_TICKS, null);
             field.setEntityOnly(true);
             ChronoFieldManager.get(level).markDirtyAndSync(field);
             level.sendParticles(new net.minecraft.core.particles.DustParticleOptions(0xFFAA22, 1.0f),

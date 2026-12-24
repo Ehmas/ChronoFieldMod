@@ -61,6 +61,12 @@ public final class BlockActionCapture {
         action.before.put(pos.immutable(), level.getBlockState(pos));
     }
 
+    public static void onExperienceAwarded(ServerLevel level, int amount) {
+        BlockAction action = current;
+        if (action == null || action.level != level || amount <= 0) return;
+        action.awardedXp += amount;
+    }
+
     public static void onEntityAdded(Entity entity, ServerLevel level) {
         BlockAction action = current;
         if (action == null || action.level != level) return;

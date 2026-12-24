@@ -96,7 +96,7 @@ public final class ForesightTracker {
         // 2. Other nearby players' Pocket Watch destinations
         for (ServerPlayer other : level.players()) {
             if (out.size() >= ForesightSyncPayload.MAX_MARKERS) break;
-            if (other == viewer || other.isSpectator() || !other.isAlive()) continue;
+            if (other == viewer || other.isSpectator() || !other.isAlive() || other.isInvisible()) continue;
             if (other.position().distanceToSqr(viewerPos) > RANGE_SQ) continue;
             PocketWatchRewinder.ForesightPose dest = PocketWatchRewinder.peekRewindDestination(other.getUUID());
             if (dest != null && dest.dimension() == level.dimension()
@@ -149,6 +149,12 @@ public final class ForesightTracker {
 
     public static void forget(UUID playerId) {
         PLAYERS_WITH_MARKERS.remove(playerId);
+    }
+
+    public static void forgetAndClear(ServerPlayer player) {
+        if (PLAYERS_WITH_MARKERS.remove(player.getUUID())) {
+            ModNetworking.sendToPlayer(player, new ForesightSyncPayload(List.of()));
+        }
     }
 
     public static void clearAll() {

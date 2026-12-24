@@ -1,6 +1,7 @@
 package com.chronofield.core;
 
 import com.chronofield.registry.ModAdvancements;
+import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ExplosionParticleInfo;
@@ -10,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.random.WeightedList;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -134,8 +136,16 @@ public final class FrozenExplosions {
     private static boolean excluded(ChronoFieldManager manager, Context context, double x, double y, double z,
                                     @Nullable Entity entity) {
         if (context.mask != null) {
-            // Resuming: only the field's own part is left to blow, and it must not be held twice
-            return !context.mask.contains(x, y, z) || frozenFieldAt(manager, x, y, z, entity) != null;
+            // Resuming: only the field's own affected part is left to blow, and it must not be held twice
+            if (!context.mask.contains(x, y, z) || frozenFieldAt(manager, x, y, z, entity) != null) {
+                return true;
+            }
+            if (entity == null) {
+                return !context.mask.affectsBlocks();
+            }
+            if (!context.mask.affectsEntity(entity)) return true;
+            if (entity instanceof Player p && context.mask.isPlayerExempt(p)) return true;
+            return context.mask.getMode() != TimeMode.ANOMALY && ModEnchantments.hasTemporalProtection(entity);
         }
         ChronoField field = frozenFieldAt(manager, x, y, z, entity);
         if (field == null) return false;
@@ -184,7 +194,7 @@ public final class FrozenExplosions {
                 it.remove();
                 continue;
             }
-            if (registered && (field.isPausedUnloadedChunk() || (field.isOperational() && field.getMode() == TimeMode.STASIS))) {
+            if (registered && (field.isPausedUnloadedChunk() || (field.isOperational() && field.isEffectivelyStasis()))) {
                 if (flicker) {
                     for (Held h : entry.getValue()) {
                         if (h.mask() != null) continue;

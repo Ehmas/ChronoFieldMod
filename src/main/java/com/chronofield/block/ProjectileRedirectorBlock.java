@@ -130,24 +130,29 @@ public class ProjectileRedirectorBlock extends DirectionalBlock {
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity,
                                 InsideBlockEffectApplier effectApplier, boolean isPrecise) {
         if (!(level instanceof ServerLevel serverLevel) || !(entity instanceof Projectile projectile)) return;
-        if (projectile.isRemoved() || projectile.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
+        tryRedirect(serverLevel, pos, state, projectile);
+    }
+
+    /** Attempts to catch and redirect a projectile into this block's facing direction. */
+    public static boolean tryRedirect(ServerLevel serverLevel, BlockPos pos, BlockState state, Projectile projectile) {
+        if (projectile.isRemoved() || projectile.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
 
         if (projectile instanceof AbstractArrow arrow && ((AbstractArrowAccessor) arrow).chronofield$isInGround()
                 && !arrow.blockPosition().equals(pos)) {
-            return;
+            return false;
         }
 
         UUID id = projectile.getUUID();
         ChronoFieldManager manager = ChronoFieldManager.get(serverLevel);
-        if (manager.isEntityInLocalStasis(id) || manager.getPhaseShiftPhysics().isLockedInStasis(id)) return;
+        if (manager.isEntityInLocalStasis(id) || manager.getPhaseShiftPhysics().isLockedInStasis(id)) return false;
 
         long now = serverLevel.getGameTime();
         int nextChain = nextChainCount(RECENT.get(id), pos, now);
-        if (nextChain == 0) return;
+        if (nextChain == 0) return false;
 
         Vec3 velocity = projectile.getDeltaMovement();
         double speed = velocity.length();
-        if (speed < 1.0E-3) return;
+        if (speed < 1.0E-3) return false;
         speed = Math.max(MIN_EXIT_SPEED, speed);
 
         Direction facing = state.getValue(FACING);
@@ -175,5 +180,6 @@ public class ProjectileRedirectorBlock extends DirectionalBlock {
 
         serverLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK, hold.x, hold.y, hold.z, 6, 0.2, 0.2, 0.2, 0.02);
         serverLevel.playSound(null, pos, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.7f, 1.6f);
+        return true;
     }
 }

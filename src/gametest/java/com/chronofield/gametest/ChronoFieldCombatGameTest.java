@@ -861,7 +861,7 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             ItemStack book = ((CraftingRecipe) recipe.get().value()).assemble(CraftingInput.of(2, 1,
                     List.of(new ItemStack(Items.BOOK), new ItemStack(Items.AMETHYST_SHARD))));
             WrittenBookContent content = book.get(DataComponents.WRITTEN_BOOK_CONTENT);
-            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 10,
+            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 12,
                     "the guide book is wrong: " + book + " " + content);
             for (var page : content.pages()) {
                 String key = ((TranslatableContents) page.raw().getContents()).getKey();

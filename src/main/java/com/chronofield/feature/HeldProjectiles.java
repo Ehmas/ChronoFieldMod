@@ -114,6 +114,11 @@ public final class HeldProjectiles {
         if (player.isSpectator() || !ModEnchantments.has(player.getItemBlockingWith(), ModEnchantments.CHRONO_GUARD)) {
             return false;
         }
+        if (projectile instanceof net.minecraft.world.entity.projectile.FishingHook
+                || projectile instanceof net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl
+                || projectile instanceof net.minecraft.world.entity.projectile.arrow.ThrownTrident) {
+            return false;
+        }
         if (projectile.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
         if (ChronoFieldManager.get(player.level()).isEntityInLocalStasis(projectile.getUUID())) return false;
         if (count(player, Kind.CAUGHT) >= MAX_PER_KIND) return false;
@@ -218,8 +223,17 @@ public final class HeldProjectiles {
      * so a weak shot still gets there, and has it keep after the creature once it flies.
      * @return false if the creature is gone
      */
-    private static boolean aimAtMark(ChronoFieldManager manager, ServerLevel level, Entity arrow, UUID markedOn) {
-        if (!(level.getEntity(markedOn) instanceof LivingEntity creature) || !creature.isAlive() || HOMING.size() >= MAX_HOMING) {
+    private static boolean aimAtMark(ChronoFieldManager manager, ServerLevel level, @Nullable ServerPlayer shooter,
+                                     Entity arrow, UUID markedOn) {
+        if (!(level.getEntity(markedOn) instanceof LivingEntity creature) || !creature.isAlive()
+                || creature.isSpectator() || HOMING.size() >= MAX_HOMING) {
+            return false;
+        }
+        if (creature.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                || ModEnchantments.hasTemporalProtection(creature)) {
+            return false;
+        }
+        if (creature instanceof Player p && (p.isCreative() || (shooter != null && !shooter.canHarmPlayer(p)))) {
             return false;
         }
         Vec3 dir = center(creature).subtract(arrow.position());
@@ -247,12 +261,16 @@ public final class HeldProjectiles {
             Entity entity = level.getEntity(id);
             if (entity == null || !manager.isEntityInLocalStasis(id)) continue;
             UUID markedOn = kind == Kind.DELAYED ? held.marks.get(id) : null;
-            if (markedOn != null && aimAtMark(manager, level, entity, markedOn)) {
+            if (markedOn != null && aimAtMark(manager, level, player, entity, markedOn)) {
                 markedTargets.add(markedOn);
             } else if (target != null && entity instanceof Projectile projectile) {
                 Vec3 dir = target.subtract(projectile.position());
                 manager.getPhaseShiftPhysics().redirectFrozenEntity(projectile, dir.lengthSqr() < 1.0E-4 ? player.getLookAngle() : dir, 1.6);
-                projectile.setOwner(player);
+                if (!(projectile instanceof net.minecraft.world.entity.projectile.arrow.ThrownTrident)
+                        && !(projectile instanceof net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl)
+                        && !(projectile instanceof net.minecraft.world.entity.projectile.FishingHook)) {
+                    projectile.setOwner(player);
+                }
                 ((ProjectileAccessor) projectile).chronofield$setLastDeflectedBy(null);
             }
             manager.releaseLocalEntityStasis(id);
@@ -309,7 +327,7 @@ public final class HeldProjectiles {
             }
             prune(manager, player.level(), held);
             tickCaught(manager, player, held);
-            if (!held.marks.isEmpty()) launchExpiringMarks(manager, player.level(), held);
+            if (!held.marks.isEmpty()) launchExpiringMarks(manager, player, player.level(), held);
             if (!held.marks.isEmpty() && server.getTickCount() % MARK_SHOW_INTERVAL == 0) showMarks(player, held);
             if (held.caught.isEmpty() && held.delayed.isEmpty()) it.remove();
         }
@@ -328,14 +346,14 @@ public final class HeldProjectiles {
     }
 
     /** A marked arrow whose wait runs out goes at its creature, as the release key would have sent it. */
-    private static void launchExpiringMarks(ChronoFieldManager manager, ServerLevel level, Held held) {
+    private static void launchExpiringMarks(ChronoFieldManager manager, ServerPlayer shooter, ServerLevel level, Held held) {
         Iterator<Map.Entry<UUID, UUID>> it = held.marks.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, UUID> mark = it.next();
             if (manager.getLocalStasisRemaining(mark.getKey()) > 1) continue;
             it.remove();
             Entity arrow = level.getEntity(mark.getKey());
-            if (arrow != null) aimAtMark(manager, level, arrow, mark.getValue());
+            if (arrow != null) aimAtMark(manager, level, shooter, arrow, mark.getValue());
         }
     }
 
@@ -360,6 +378,10 @@ public final class HeldProjectiles {
                     || ((AbstractArrowAccessor) arrow).chronofield$isInGround()
                     || !(level.getEntity(homing.target) instanceof LivingEntity creature) || !creature.isAlive()
                     || ModEnchantments.hasTemporalProtection(creature)) {
+                it.remove();
+                continue;
+            }
+            if (ProjectileHistory.isRecalling(homing.arrow)) {
                 it.remove();
                 continue;
             }

@@ -71,6 +71,8 @@ public abstract class LocalPlayerMixin {
                     && scale > 0.0
                     && !self.isSpectator() && !self.isFallFlying()
                     && ModEnchantments.has(self.getItemBySlot(EquipmentSlot.FEET), ModEnchantments.ECHO_STEP)
+                    && self.level().getBlockState(com.chronofield.feature.EchoSteps.computeTargetPos(
+                            self.getX(), self.getY(), self.getZ())).isAir()
                     && ClientPlayNetworking.canSend(EchoStepPayload.TYPE)) {
                 this.chronofield$echoSentThisJump = true;
                 ClientPlayNetworking.send(EchoStepPayload.INSTANCE);

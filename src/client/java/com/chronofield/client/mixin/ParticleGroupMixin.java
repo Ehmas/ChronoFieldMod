@@ -39,6 +39,9 @@ public abstract class ParticleGroupMixin {
         double z = acc.chronofield$getZ();
         int ticks = ClientFieldCache.evaluateClientParticleTicks(x, y, z);
         if (ticks <= 0) {
+            acc.chronofield$setXo(x);
+            acc.chronofield$setYo(y);
+            acc.chronofield$setZo(z);
             CHRONOFIELD$PENDING_EXTRA_PARTICLE_TICKS.set(0);
             ci.cancel();
             return;
