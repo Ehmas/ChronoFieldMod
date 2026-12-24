@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " E ",
+    "ABA",
+    " G "
+  ],
+  "key": {
+    "E": "minecraft:ender_pearl",
+    "A": "minecraft:amethyst_shard",
+    "B": "minecraft:glass_bottle",
+    "G": "minecraft:gold_ingot"
+  },
+  "result": {
+    "id": "chronofield:echo_vial",
+    "count": 1
+  }
+}

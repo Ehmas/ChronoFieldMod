@@ -91,7 +91,7 @@ public final class ChronoFieldCommand {
                 return builder.buildFuture();
             });
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_CREATE_MODES =
-            SuggestionProviders.serverOnly((server, ctx, builder) -> suggestStrings(List.of("dilation", "stasis", "kinetic", "loop"), builder));
+            SuggestionProviders.serverOnly((server, ctx, builder) -> suggestStrings(List.of("dilation", "stasis", "kinetic", "pulse", "loop"), builder));
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_EXEMPT_MODES =
             SuggestionProviders.serverOnly((server, ctx, builder) -> suggestStrings(List.of("none", "listed_only", "all_players"), builder));
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_OVERLAP_RULES =
@@ -166,6 +166,13 @@ public final class ChronoFieldCommand {
                                         .executes(ctx -> setModeKinetic(ctx, 1.5))
                                         .then(Commands.argument("maxScale", DoubleArgument.doubleArg(0.5, 4.0))
                                                 .executes(ctx -> setModeKinetic(ctx, DoubleArgument.getDouble(ctx, "maxScale")))))
+                                .then(Commands.literal("pulse")
+                                        .then(Commands.argument("scaleA", DoubleArgument.doubleArg(0.0, 4.0))
+                                                .then(Commands.argument("scaleB", DoubleArgument.doubleArg(0.0, 4.0))
+                                                        .executes(ctx -> setModePulse(ctx, 60))
+                                                        .then(Commands.argument("interval", StringArgument.word())
+                                                                .suggests(SUGGEST_DURATIONS)
+                                                                .executes(ctx -> setModePulse(ctx, parseDurationTicks(StringArgument.getString(ctx, "interval"))))))))
                                 .then(Commands.literal("rewind")
                                         .then(Commands.argument("duration", StringArgument.word())
                                                 .suggests(SUGGEST_DURATIONS)
@@ -428,6 +435,28 @@ public final class ChronoFieldCommand {
         mgr.markDirtyAndSync(f);
         mgr.propagateChainModeAndStatus(f);
         ctx.getSource().sendSuccess(() -> Component.literal("Set '" + f.getId() + "' to Stasis (0.0x)."), true);
+        return 1;
+    }
+
+    private static int setModePulse(CommandContext<CommandSourceStack> ctx, int intervalTicks) throws CommandSyntaxException {
+        ServerLevel level = ctx.getSource().getLevel();
+        ChronoFieldManager mgr = ChronoFieldManager.get(level);
+        ChronoField f = requireField(ctx, "id");
+        double scaleA = DoubleArgument.getDouble(ctx, "scaleA");
+        double scaleB = DoubleArgument.getDouble(ctx, "scaleB");
+        if (f.getMode() == TimeMode.REWIND) {
+            f.getCausalityRecorder().releaseRewoundEntities(level);
+        }
+        f.getLoopRecorder().stop(level);
+        f.setMode(TimeMode.PULSE);
+        f.setPulseScaleA(scaleA);
+        f.setPulseScaleB(scaleB);
+        f.setPulseIntervalTicks(intervalTicks);
+        f.updatePulsePhase(level.getGameTime());
+        mgr.markDirtyAndSync(f);
+        mgr.propagateChainModeAndStatus(f);
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                "Set '" + f.getId() + "' to Pulse (" + scaleA + "x <-> " + scaleB + "x every " + f.getPulseIntervalTicks() + "t)."), true);
         return 1;
     }
 

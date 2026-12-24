@@ -61,6 +61,8 @@ public final class ChronoField {
     public static final int MAX_FILTERED_ENTITY_TYPES = 64;
     private TargetFilterMode filterMode = TargetFilterMode.ALL;
     private final Set<Identifier> filteredEntityTypes = new LinkedHashSet<>();
+    // Entity-only pocket fields (e.g. Fast-Forward Arrow bubble) leave blocks at normal 1.0x speed
+    private boolean entityOnly = false;
 
     // Optional binding to a ChronoAnchor block and Chrono-Link
     @Nullable
@@ -98,6 +100,17 @@ public final class ChronoField {
     private double anomalyBaseRadius = 8.0;
     // Kinetic (motion-linked / Superhot) dynamic effective scale
     private double kineticEffectiveScale = 0.05;
+    // Pulse (metronome) mode: deterministically alternates between phase A and phase B every interval ticks
+    private double pulseScaleA = 0.0;
+    private double pulseScaleB = 2.0;
+    private int pulseIntervalTicks = 60;
+    private boolean pulseInPhaseB = false;
+    private int pulseTicksUntilSwitch = 60;
+    // Smooth radius expansion (Temporal Bell: 0.5 -> 16.0 over 30 ticks)
+    private int expandElapsedTicks = 0;
+    private int expandDurationTicks = 0;
+    private double expandStartRadius = 0.5;
+    private double expandTargetRadius = 16.0;
     @Nullable
     private String suppressedByRiftId = null;
     @Nullable
@@ -154,8 +167,24 @@ public final class ChronoField {
             case LOOP -> 1.0;
             case ANOMALY -> 1.0;
             case KINETIC -> Math.max(0.5, Math.min(cfg.maxTimeScale, scale));
+            case PULSE -> clampPulseScale(scale);
             case DILATION -> Math.max(cfg.minTimeScale, Math.min(cfg.maxTimeScale, scale));
         };
+    }
+
+    public static double clampPulseScale(double scale) {
+        if (!Double.isFinite(scale) || scale <= 0.0) return 0.0;
+        ChronoFieldConfig cfg = ChronoFieldConfig.get();
+        return Math.max(cfg.minTimeScale, Math.min(cfg.maxTimeScale, scale));
+    }
+
+    /** Ease-out cubic interpolation for smooth sphere expansion (e.g. Temporal Bell 1.5s bloom). */
+    public static double computeExpandedRadius(double startRadius, double targetRadius, double elapsedTicks, int durationTicks) {
+        if (durationTicks <= 0) return targetRadius;
+        double u = Math.clamp(elapsedTicks / durationTicks, 0.0, 1.0);
+        double inv = 1.0 - u;
+        double eased = 1.0 - inv * inv * inv;
+        return startRadius + (targetRadius - startRadius) * eased;
     }
 
     public String getId() {
@@ -346,6 +375,112 @@ public final class ChronoField {
         return kineticEffectiveScale;
     }
 
+    public boolean isEntityOnly() {
+        return entityOnly;
+    }
+
+    public void setEntityOnly(boolean entityOnly) {
+        this.entityOnly = entityOnly;
+    }
+
+    public double getPulseScaleA() {
+        return pulseScaleA;
+    }
+
+    public void setPulseScaleA(double scale) {
+        this.pulseScaleA = clampPulseScale(scale);
+    }
+
+    public double getPulseScaleB() {
+        return pulseScaleB;
+    }
+
+    public void setPulseScaleB(double scale) {
+        this.pulseScaleB = clampPulseScale(scale);
+    }
+
+    public int getPulseIntervalTicks() {
+        return pulseIntervalTicks;
+    }
+
+    public void setPulseIntervalTicks(int ticks) {
+        this.pulseIntervalTicks = Math.clamp(ticks, 20, 400);
+    }
+
+    public boolean isPulseInPhaseB() {
+        return pulseInPhaseB;
+    }
+
+    public int getPulseTicksUntilSwitch() {
+        return pulseTicksUntilSwitch;
+    }
+
+    public double getActivePulseScale() {
+        return pulseInPhaseB ? pulseScaleB : pulseScaleA;
+    }
+
+    public boolean isEffectivelyStasis() {
+        return mode == TimeMode.STASIS || (mode == TimeMode.PULSE && effectiveTimeScale == 0.0);
+    }
+
+    public boolean hasStasisPhase() {
+        return mode == TimeMode.STASIS || (mode == TimeMode.PULSE && (pulseScaleA == 0.0 || pulseScaleB == 0.0));
+    }
+
+    /** Deterministically updates the active Pulse phase from server world gameTime. Returns true if phase flipped. */
+    public boolean updatePulsePhase(long gameTime) {
+        int interval = Math.max(20, pulseIntervalTicks);
+        long safeTime = Math.max(0L, gameTime);
+        boolean nextB = ((safeTime / interval) & 1L) != 0L;
+        this.pulseTicksUntilSwitch = interval - (int) (safeTime % interval);
+        boolean flipped = (nextB != this.pulseInPhaseB);
+        this.pulseInPhaseB = nextB;
+        return flipped;
+    }
+
+    public int getExpandElapsedTicks() {
+        return expandElapsedTicks;
+    }
+
+    public int getExpandDurationTicks() {
+        return expandDurationTicks;
+    }
+
+    public double getExpandStartRadius() {
+        return expandStartRadius;
+    }
+
+    public double getExpandTargetRadius() {
+        return expandTargetRadius;
+    }
+
+    public void startExpansion(double startRadius, double targetRadius, int durationTicks) {
+        this.expandStartRadius = Math.max(0.5, startRadius);
+        this.expandTargetRadius = Math.max(this.expandStartRadius, targetRadius);
+        this.expandDurationTicks = Math.max(1, durationTicks);
+        this.expandElapsedTicks = 0;
+        this.shape = FieldShape.SPHERE;
+        this.radius = this.expandStartRadius;
+        recomputeSphereBox();
+        syncGeometryCache();
+    }
+
+    public boolean isExpanding() {
+        return expandDurationTicks > 0 && expandElapsedTicks < expandDurationTicks;
+    }
+
+    /** Advances smooth expansion by one tick; returns true if radius changed (caller should reindex). */
+    public boolean advanceExpansion() {
+        if (!isExpanding()) return false;
+        this.expandElapsedTicks++;
+        double nextR = computeExpandedRadius(expandStartRadius, expandTargetRadius, expandElapsedTicks, expandDurationTicks);
+        this.shape = FieldShape.SPHERE;
+        this.radius = Math.max(0.5, nextR);
+        recomputeSphereBox();
+        syncGeometryCache();
+        return true;
+    }
+
     /** Smooth asymmetric EMA: speeds up briskly on movement (0.35), brakes smoothly on stop (0.18). */
     public void updateKineticScale(double targetScale) {
         double peak = computeDesiredKineticPeakScale();
@@ -474,7 +609,7 @@ public final class ChronoField {
      * In WHITELIST ("Only listed mobs") and HOSTILES modes, blocks run at normal 1.0x speed.
      */
     public boolean affectsBlocks() {
-        return filterMode == TargetFilterMode.ALL || filterMode == TargetFilterMode.BLACKLIST;
+        return !entityOnly && (filterMode == TargetFilterMode.ALL || filterMode == TargetFilterMode.BLACKLIST);
     }
 
     /**
@@ -735,6 +870,17 @@ public final class ChronoField {
                     addTemporalStress(0.028 * (1.0 - effectiveScale));
                 }
             }
+            case PULSE -> {
+                if (effectiveScale == 0.0) {
+                    addTemporalStress(0.040);
+                } else if (Math.abs(effectiveScale - 1.0) <= 0.02) {
+                    this.temporalStress = Math.max(0.0, this.temporalStress - 0.02);
+                } else if (effectiveScale > 1.02) {
+                    addTemporalStress(0.018 * Math.min(3.0, effectiveScale - 1.0));
+                } else {
+                    addTemporalStress(0.028 * (1.0 - effectiveScale));
+                }
+            }
         }
     }
 
@@ -745,7 +891,7 @@ public final class ChronoField {
             addTemporalStress(24.0);
         }
         if (this.mode != TimeMode.REWIND) {
-            if (this.mode == TimeMode.DILATION || this.mode == TimeMode.KINETIC) {
+            if (this.mode == TimeMode.DILATION || this.mode == TimeMode.KINETIC || this.mode == TimeMode.PULSE) {
                 this.postRewindMode = this.mode;
                 this.postRewindTimeScale = this.configuredTimeScale;
             } else {
@@ -810,12 +956,16 @@ public final class ChronoField {
             desired = configuredTimeScale;
         }
         // Volume safety cap for acceleration in survival mode
+        return applyVolumeCapIfNeeded(desired);
+    }
+
+    private double applyVolumeCapIfNeeded(double desired) {
         if (!creativeMode && desired > 1.0) {
             double vol = getApproximateVolume();
             double maxVol = ChronoFieldConfig.get().maxAcceleratedVolumeBlocks;
             if (vol > maxVol) {
                 double ratio = Math.max(0.1, maxVol / vol);
-                desired = 1.0 + (desired - 1.0) * ratio;
+                return 1.0 + (desired - 1.0) * ratio;
             }
         }
         return desired;
@@ -845,6 +995,7 @@ public final class ChronoField {
             case LOOP -> 1.0;
             case ANOMALY -> 1.0;
             case KINETIC -> kineticEffectiveScale;
+            case PULSE -> applyVolumeCapIfNeeded(getActivePulseScale());
             case DILATION -> computeDesiredDilationScale();
         };
 
@@ -856,8 +1007,8 @@ public final class ChronoField {
         this.effectiveTimeScale = desired;
         updateTemporalStress(desired);
 
-        if (mode == TimeMode.STASIS || mode == TimeMode.REWIND) {
-            // During Stasis and Rewind, forward ticks are suppressed!
+        if (mode == TimeMode.STASIS || mode == TimeMode.REWIND || (mode == TimeMode.PULSE && desired == 0.0)) {
+            // During Stasis, Pulse Stasis phase, and Rewind, forward ticks are suppressed!
             this.ticksToRunThisServerTick = 0;
             return;
         }
@@ -898,6 +1049,13 @@ public final class ChronoField {
             case ANOMALY -> 0.0;
             case KINETIC -> {
                 double deviation = Math.abs(kineticEffectiveScale - 1.0);
+                if (deviation < 0.01) yield 0.0;
+                yield cfg.fluxCostPerTickDilation * (1.0 + deviation * 1.5) * volumeFactor;
+            }
+            case PULSE -> {
+                double active = getActivePulseScale();
+                if (active == 0.0) yield cfg.fluxCostPerTickStasis * volumeFactor;
+                double deviation = Math.abs(applyVolumeCapIfNeeded(active) - 1.0);
                 if (deviation < 0.01) yield 0.0;
                 yield cfg.fluxCostPerTickDilation * (1.0 + deviation * 1.5) * volumeFactor;
             }
@@ -950,6 +1108,10 @@ public final class ChronoField {
         tag.putInt("MaxRewindTicks", maxRewindTicks);
         tag.putDouble("RewindSpeed", rewindSpeed);
         tag.putBoolean("AutoRewindOnExplosion", autoRewindOnExplosion);
+        tag.putDouble("PulseScaleA", pulseScaleA);
+        tag.putDouble("PulseScaleB", pulseScaleB);
+        tag.putInt("PulseInterval", pulseIntervalTicks);
+        if (entityOnly) tag.putBoolean("EntityOnly", true);
 
         if (anchorPos != null) {
             tag.putLong("AnchorPos", anchorPos.asLong());
@@ -1017,6 +1179,10 @@ public final class ChronoField {
         field.setMaxRewindTicks(tag.getIntOr("MaxRewindTicks", ChronoFieldConfig.get().maxRingBufferTicks));
         field.setRewindSpeed(tag.getDoubleOr("RewindSpeed", -1.0));
         field.setAutoRewindOnExplosion(tag.getBooleanOr("AutoRewindOnExplosion", false));
+        field.setPulseScaleA(finiteOr(tag.getDoubleOr("PulseScaleA", 0.0), 0.0));
+        field.setPulseScaleB(finiteOr(tag.getDoubleOr("PulseScaleB", 2.0), 2.0));
+        field.setPulseIntervalTicks(tag.getIntOr("PulseInterval", 60));
+        field.setEntityOnly(tag.getBooleanOr("EntityOnly", false));
 
         if (tag.contains("AnchorPos")) {
             field.setAnchorPos(BlockPos.of(tag.getLongOr("AnchorPos", 0L)));

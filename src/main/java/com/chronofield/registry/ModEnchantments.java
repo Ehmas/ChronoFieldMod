@@ -28,6 +28,8 @@ public final class ModEnchantments {
     public static final ResourceKey<Enchantment> TIME_SIPHON = key("time_siphon");
     /** Boots: mid-air jump summons a time-affected Echo Platform beneath the wearer. */
     public static final ResourceKey<Enchantment> ECHO_STEP = key("echo_step");
+    /** Chestplate: splits sudden damage so half arrives immediately and half drains over 4 seconds. */
+    public static final ResourceKey<Enchantment> TIME_BUFFER = key("time_buffer");
 
     private static final EquipmentSlot[] WARD_SLOTS = {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.BODY

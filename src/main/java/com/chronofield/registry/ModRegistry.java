@@ -15,10 +15,15 @@ import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.KineticBufferBlock;
 import com.chronofield.block.KineticBufferBlockEntity;
 import com.chronofield.block.ProjectileRedirectorBlock;
+import com.chronofield.block.TemporalBellBlock;
+import com.chronofield.block.TemporalBellBlockEntity;
 import com.chronofield.block.TemporalSensorBlock;
 import com.chronofield.block.TemporalSensorBlockEntity;
 import com.chronofield.item.AgingWandItem;
 import com.chronofield.item.ChronoArrowItem;
+import com.chronofield.item.EchoVialItem;
+import com.chronofield.item.FastForwardArrowItem;
+import com.chronofield.item.ForesightLensItem;
 import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
@@ -95,6 +100,11 @@ public final class ModRegistry {
     public static final ResourceKey<Item> AGING_WAND_ITEM_KEY = itemKey("aging_wand");
     public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
     public static final ResourceKey<Item> REWIND_ARROW_ITEM_KEY = itemKey("rewind_arrow");
+    public static final ResourceKey<Item> FAST_FORWARD_ARROW_ITEM_KEY = itemKey("fast_forward_arrow");
+    public static final ResourceKey<Block> TEMPORAL_BELL_BLOCK_KEY = blockKey("temporal_bell");
+    public static final ResourceKey<Item> TEMPORAL_BELL_ITEM_KEY = itemKey("temporal_bell");
+    public static final ResourceKey<Item> ECHO_VIAL_ITEM_KEY = itemKey("echo_vial");
+    public static final ResourceKey<Item> FORESIGHT_LENS_ITEM_KEY = itemKey("foresight_lens");
 
     public static final ResourceKey<Item> PHASE_CALIPER_ITEM_KEY = itemKey("phase_caliper");
     public static final ResourceKey<Item> RIFT_BAROMETER_ITEM_KEY = itemKey("rift_barometer");
@@ -131,12 +141,18 @@ public final class ModRegistry {
     public static Item AGING_WAND_ITEM;
     public static Item CHRONO_ARROW_ITEM;
     public static Item REWIND_ARROW_ITEM;
+    public static Item FAST_FORWARD_ARROW_ITEM;
+    public static Block TEMPORAL_BELL_BLOCK;
+    public static Item TEMPORAL_BELL_ITEM;
+    public static Item ECHO_VIAL_ITEM;
+    public static Item FORESIGHT_LENS_ITEM;
 
     public static BlockEntityType<ChronoRecorderBlockEntity> CHRONO_RECORDER_BE;
     public static BlockEntityType<TemporalSensorBlockEntity> TEMPORAL_SENSOR_BE;
     public static BlockEntityType<EchoPlatformBlockEntity> ECHO_PLATFORM_BE;
     public static BlockEntityType<KineticBufferBlockEntity> KINETIC_BUFFER_BE;
     public static BlockEntityType<ChronoRuneBlockEntity> CHRONO_RUNE_BE;
+    public static BlockEntityType<TemporalBellBlockEntity> TEMPORAL_BELL_BE;
 
     public static Item PHASE_CALIPER_ITEM;
     public static Item RIFT_BAROMETER_ITEM;
@@ -273,6 +289,16 @@ public final class ModRegistry {
                         .sound(BlockSoundSets.AMETHYST_BLOCK)
                         .lightLevel(state -> state.getValue(ChronoRuneBlock.READY) ? 8 : 2)));
 
+        TEMPORAL_BELL_BLOCK = Registry.register(BuiltInRegistries.BLOCK, TEMPORAL_BELL_BLOCK_KEY,
+                new TemporalBellBlock(BlockBehaviour.Properties.of()
+                        .setId(TEMPORAL_BELL_BLOCK_KEY)
+                        .mapColor(MapColor.GOLD)
+                        .strength(4.0f, 3600000.0f)
+                        .pushReaction(PushReaction.IMMOVEABLE)
+                        .requiresCorrectToolForDrops()
+                        .sound(BlockSoundSets.METAL)
+                        .lightLevel(state -> state.getValue(TemporalBellBlock.RINGING) ? 12 : 2)));
+
         // 2. Items
         CHRONO_RECORDER_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_RECORDER_ITEM_KEY,
                 new BlockItem(CHRONO_RECORDER_BLOCK, new Item.Properties().setId(CHRONO_RECORDER_ITEM_KEY).useBlockDescriptionPrefix()));
@@ -304,6 +330,17 @@ public final class ModRegistry {
         REWIND_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, REWIND_ARROW_ITEM_KEY,
                 new RewindArrowItem(new Item.Properties().setId(REWIND_ARROW_ITEM_KEY)
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
+        FAST_FORWARD_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, FAST_FORWARD_ARROW_ITEM_KEY,
+                new FastForwardArrowItem(new Item.Properties().setId(FAST_FORWARD_ARROW_ITEM_KEY)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
+        TEMPORAL_BELL_ITEM = Registry.register(BuiltInRegistries.ITEM, TEMPORAL_BELL_ITEM_KEY,
+                new BlockItem(TEMPORAL_BELL_BLOCK, new Item.Properties().setId(TEMPORAL_BELL_ITEM_KEY).useBlockDescriptionPrefix()));
+        ECHO_VIAL_ITEM = Registry.register(BuiltInRegistries.ITEM, ECHO_VIAL_ITEM_KEY,
+                new EchoVialItem(new Item.Properties().setId(ECHO_VIAL_ITEM_KEY).stacksTo(1)));
+        FORESIGHT_LENS_ITEM = Registry.register(BuiltInRegistries.ITEM, FORESIGHT_LENS_ITEM_KEY,
+                new ForesightLensItem(new Item.Properties().setId(FORESIGHT_LENS_ITEM_KEY)
+                        .stacksTo(1)
+                        .equippable(net.minecraft.world.entity.EquipmentSlot.HEAD)));
 
         CHRONO_ANCHOR_ITEM = Registry.register(
                 BuiltInRegistries.ITEM,
@@ -435,6 +472,8 @@ public final class ModRegistry {
                 FabricBlockEntityTypeBuilder.create(KineticBufferBlockEntity::new, KINETIC_BUFFER_BLOCK).build());
         CHRONO_RUNE_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("chrono_rune"),
                 FabricBlockEntityTypeBuilder.create(ChronoRuneBlockEntity::new, CHRONO_RUNE_BLOCK).build());
+        TEMPORAL_BELL_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("temporal_bell"),
+                FabricBlockEntityTypeBuilder.create(TemporalBellBlockEntity::new, TEMPORAL_BELL_BLOCK).build());
 
         // 4. EntityType (Echo Phantom for Loop mode)
         ECHO_PHANTOM_ENTITY = Registry.register(
@@ -498,11 +537,15 @@ public final class ModRegistry {
                             output.accept(AGING_WAND_ITEM);
                             output.accept(CHRONO_ARROW_ITEM);
                             output.accept(REWIND_ARROW_ITEM);
+                            output.accept(FAST_FORWARD_ARROW_ITEM);
                             output.accept(CHRONO_RECORDER_ITEM);
                             output.accept(TEMPORAL_SENSOR_ITEM);
                             output.accept(PROJECTILE_REDIRECTOR_ITEM);
                             output.accept(KINETIC_BUFFER_ITEM);
                             output.accept(CHRONO_RUNE_ITEM);
+                            output.accept(TEMPORAL_BELL_ITEM);
+                            output.accept(ECHO_VIAL_ITEM);
+                            output.accept(FORESIGHT_LENS_ITEM);
                             output.accept(RECALL_ROD_ITEM);
                             output.accept(PotionContents.createItemStack(Items.POTION, TEMPORAL_IMMUNITY_POTION));
                             output.accept(PotionContents.createItemStack(Items.SPLASH_POTION, TEMPORAL_IMMUNITY_POTION));

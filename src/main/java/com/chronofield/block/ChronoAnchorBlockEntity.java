@@ -299,7 +299,10 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 field.getLinkedRedstoneFieldId() != null ? field.getLinkedRedstoneFieldId() : "",
                 manager.countLinkedFollowers(field.getId()),
                 field.getLoopRecorder().isWorkerMode(),
-                maxRadius
+                maxRadius,
+                field.getPulseScaleA(),
+                field.getPulseScaleB(),
+                field.getPulseIntervalTicks()
         );
         ModNetworking.sendToPlayer(player, payload);
     }
@@ -338,6 +341,9 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         field.setVisibility(payload.visibility());
         field.setFilterMode(payload.filterMode());
         field.setFilteredEntityTypes(payload.filteredEntities());
+        if (Double.isFinite(payload.pulseScaleA())) field.setPulseScaleA(payload.pulseScaleA());
+        if (Double.isFinite(payload.pulseScaleB())) field.setPulseScaleB(payload.pulseScaleB());
+        field.setPulseIntervalTicks(payload.pulseIntervalTicks());
 
         if (payload.shape() == FieldShape.SPHERE) {
             field.setSphereBounds(Vec3.atCenterOf(worldPosition), clampedRadius);
@@ -375,6 +381,9 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                     }
                 } else if (requestedMode != TimeMode.REWIND && requestedMode != TimeMode.ANOMALY) {
                     field.setMode(requestedMode);
+                    if (requestedMode == TimeMode.PULSE) {
+                        field.updatePulsePhase(level.getGameTime());
+                    }
                     if (Double.isFinite(payload.timeScale())) field.setConfiguredTimeScale(payload.timeScale());
                     manager.propagateChainModeAndStatus(field);
                 } else {
@@ -607,6 +616,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             case REWIND -> 12;
             case ANOMALY -> 15;
             case LOOP -> Math.max(1, (int) Math.round(field.getLoopRecorder().getProgress() * 15.0));
+            case PULSE -> field.getEffectiveTimeScale() <= 0.0 ? 15
+                    : Math.max(1, Math.min(15, (int) Math.round(field.getEffectiveTimeScale() * 4.0)));
             case KINETIC, DILATION -> Math.max(1, Math.min(15, (int) Math.round(field.getEffectiveTimeScale() * 4.0)));
         };
     }

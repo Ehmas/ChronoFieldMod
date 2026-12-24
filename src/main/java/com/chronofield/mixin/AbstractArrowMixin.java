@@ -4,8 +4,10 @@ import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.FastForwardEffects;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.item.ChronoArrowItem;
+import com.chronofield.item.FastForwardArrowItem;
 import com.chronofield.loop.WorkerExecutor;
 import com.chronofield.registry.ModAdvancements;
 import com.chronofield.registry.ModEnchantments;
@@ -48,6 +50,11 @@ public abstract class AbstractArrowMixin {
     @Unique
     private boolean chronofield$isChronoArrow() {
         return ((AbstractArrow) (Object) this).getPickupItemStackOrigin().is(ModRegistry.CHRONO_ARROW_ITEM);
+    }
+
+    @Unique
+    private boolean chronofield$isFastForwardArrow() {
+        return ((AbstractArrow) (Object) this).getPickupItemStackOrigin().is(ModRegistry.FAST_FORWARD_ARROW_ITEM);
     }
 
     /** How the target a Rewind Arrow is about to hit stands, before the hit changes it. */
@@ -101,6 +108,14 @@ public abstract class AbstractArrowMixin {
             if (self.getOwner() instanceof ServerPlayer shooter) ModAdvancements.award(shooter, ModAdvancements.REWIND_ARROW);
             return;
         }
+        if (chronofield$isFastForwardArrow()) {
+            if (living.isAlive() && !(living instanceof Player p && p.isSpectator())
+                    && !living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
+                    && !ModEnchantments.hasTemporalProtection(living)) {
+                FastForwardEffects.apply(level, living, FastForwardArrowItem.ENTITY_EFFECT_TICKS);
+            }
+            return;
+        }
         if (!chronofield$isChronoArrow()) return;
         if (living instanceof Player || !living.isAlive() || living.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)
                 || ModEnchantments.hasTemporalProtection(living)) {
@@ -116,14 +131,30 @@ public abstract class AbstractArrowMixin {
     @Inject(method = "onHitBlock", at = @At("RETURN"))
     private void chronofield$openBubble(BlockHitResult hit, CallbackInfo ci) {
         AbstractArrow self = (AbstractArrow) (Object) this;
-        if (chronofield$bubbleOpened || !(self.level() instanceof ServerLevel level) || !chronofield$isChronoArrow()) return;
+        if (chronofield$bubbleOpened || !(self.level() instanceof ServerLevel level)) return;
+        if (level.getBlockState(hit.getBlockPos()).is(ModRegistry.TEMPORAL_BELL_BLOCK)) return;
+        boolean chrono = chronofield$isChronoArrow();
+        boolean fastForward = !chrono && chronofield$isFastForwardArrow();
+        if (!chrono && !fastForward) return;
         chronofield$bubbleOpened = true;
         Vec3 at = hit.getLocation();
         Entity owner = self.getOwner();
-        ChronoFieldManager.get(level).createTemporarySphereField(at, ChronoArrowItem.BUBBLE_RADIUS, TimeMode.STASIS, 0.0,
-                ChronoArrowItem.BUBBLE_TICKS, owner instanceof Player player ? player.getUUID() : null);
-        level.sendParticles(ParticleTypes.SNOWFLAKE, at.x, at.y, at.z, 20, 1.0, 1.0, 1.0, 0.02);
-        level.playSound(null, at.x, at.y, at.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 0.55f);
+        Player ownerPlayer = owner instanceof Player player ? player : null;
+        if (chrono) {
+            ChronoFieldManager.get(level).createTemporarySphereField(at, ChronoArrowItem.BUBBLE_RADIUS, TimeMode.STASIS, 0.0,
+                    ChronoArrowItem.BUBBLE_TICKS, ownerPlayer != null ? ownerPlayer.getUUID() : null);
+            level.sendParticles(ParticleTypes.SNOWFLAKE, at.x, at.y, at.z, 20, 1.0, 1.0, 1.0, 0.02);
+            level.playSound(null, at.x, at.y, at.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 0.55f);
+        } else {
+            var field = ChronoFieldManager.get(level).createTemporarySphereField(at, FastForwardArrowItem.BUBBLE_RADIUS,
+                    TimeMode.DILATION, FastForwardArrowItem.BUBBLE_SCALE,
+                    FastForwardArrowItem.BUBBLE_TICKS, ownerPlayer != null ? ownerPlayer.getUUID() : null);
+            field.setEntityOnly(true);
+            ChronoFieldManager.get(level).markDirtyAndSync(field);
+            level.sendParticles(new net.minecraft.core.particles.DustParticleOptions(0xFFAA22, 1.0f),
+                    at.x, at.y, at.z, 20, 0.8, 0.8, 0.8, 0.04);
+            level.playSound(null, at.x, at.y, at.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 1.75f);
+        }
     }
 
     @Inject(method = "canHitEntity", at = @At("HEAD"), cancellable = true)

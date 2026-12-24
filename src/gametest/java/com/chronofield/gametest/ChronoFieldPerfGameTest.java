@@ -387,5 +387,70 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         report.add(String.format("v1.6 load (4 kinetic fields, 20 buffers, 20 runes, %d tracked arrows): %.2f ms/tick mean, %.2f ms worst",
                 trackedArrows, v16Times[0], v16Times[1]));
         check(v16Times[0] < 20.0, String.format("v1.6 load too slow: %.2f ms/tick", v16Times[0]));
+
+        // v1.7 features: 16b expanding Temporal Bell + 4 Pulse fields + 4 Echo Vial clones + Foresight Lens + Time Buffer + FF Arrows
+        BlockPos v17At = c.offset(0, 0, -400);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(v17At.getX() + 0.5, v17At.getY() + 10, v17At.getZ() - 18.5);
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(ModRegistry.FORESIGHT_LENS_ITEM));
+            for (int dx = -16; dx <= 16; dx++) {
+                for (int dz = -16; dz <= 16; dz++) {
+                    level.setBlock(v17At.offset(dx, -1, dz), Blocks.STONE.defaultBlockState(), 2);
+                }
+            }
+            ChronoFieldManager mgr = ChronoFieldManager.get(level);
+            // 1. Expanding Temporal Bell (0.5 -> 16.0 over 30t)
+            var bellField = mgr.createSphereField("perf_bell", Vec3.atCenterOf(v17At), 0.5, TimeMode.STASIS, 0.0, true);
+            bellField.setTemporaryTicksRemaining(200);
+            bellField.startExpansion(0.5, 16.0, 30);
+            // 2. 4 Pulse Anchors switching every 20 ticks
+            for (int i = 0; i < 4; i++) {
+                var pf = mgr.createSphereField("perf_pulse_" + i,
+                        new Vec3(v17At.getX() - 9 + i * 6, v17At.getY() + 1, v17At.getZ() + 8), 5.0,
+                        TimeMode.PULSE, 0.0, true);
+                pf.setPulseScaleA(0.0);
+                pf.setPulseScaleB(2.0);
+                pf.setPulseIntervalTicks(20);
+                mgr.markDirtyAndSync(pf);
+            }
+            // 3. 24 mobs with Fast-Forward Arrow effects inside Rewind-recording area
+            for (int i = 0; i < 24; i++) {
+                Mob mob = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+                if (mob != null) {
+                    mob.snapTo(v17At.getX() + (i % 6) - 3, v17At.getY(), v17At.getZ() + (i / 6) - 2, 0, 0);
+                    mob.setNoAi(true);
+                    mob.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                            net.minecraft.world.effect.MobEffects.SPEED, 300, 0));
+                    level.addFreshEntity(mob);
+                    com.chronofield.feature.FastForwardEffects.apply(level, mob, 100);
+                }
+            }
+            // 4. 4 active Echo Vial clones
+            ItemStack vial = new ItemStack(ModRegistry.ECHO_VIAL_ITEM);
+            com.chronofield.feature.EchoVials.startRecording(player, vial);
+            player.getInventory().setItem(0, vial);
+            for (int t = 0; t < 20; t++) {
+                com.chronofield.feature.EchoVials.tick(level.getServer());
+            }
+            com.chronofield.feature.EchoVials.finishRecording(player);
+            for (int i = 0; i < 4; i++) {
+                com.chronofield.feature.EchoVials.tryPlayVial(player, vial);
+            }
+        });
+        double[] v17Times = tickTimes();
+        server((level, player) -> {
+            ChronoFieldManager mgr = ChronoFieldManager.get(level);
+            mgr.removeField("perf_bell");
+            for (int i = 0; i < 4; i++) mgr.removeField("perf_pulse_" + i);
+            com.chronofield.feature.EchoVials.forget(level.getServer(), player.getUUID());
+            com.chronofield.feature.FastForwardEffects.clearAll();
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, ItemStack.EMPTY);
+            level.getEntitiesOfClass(Entity.class, new AABB(v17At).inflate(30), e -> !(e instanceof ServerPlayer))
+                    .forEach(Entity::discard);
+        });
+        report.add(String.format("v1.7 load (16b expanding bell, 4 pulse fields, 4 echo vial clones, foresight lens, 24 FF mobs): %.2f ms/tick mean, %.2f ms worst",
+                v17Times[0], v17Times[1]));
+        check(v17Times[0] < 8.0, String.format("v1.7 load too slow (target < 8 ms/tick): %.2f ms/tick", v17Times[0]));
     }
 }

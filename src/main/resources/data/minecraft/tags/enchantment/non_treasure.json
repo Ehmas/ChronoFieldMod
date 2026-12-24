@@ -5,6 +5,7 @@
     "chronofield:temporal_ward",
     "chronofield:time_debt",
     "chronofield:time_siphon",
-    "chronofield:echo_step"
+    "chronofield:echo_step",
+    "chronofield:time_buffer"
   ]
 }

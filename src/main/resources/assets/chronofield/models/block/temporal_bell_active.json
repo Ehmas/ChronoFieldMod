@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "chronofield:block/temporal_bell_top",
+    "side": "chronofield:block/temporal_bell_active"
+  }
+}

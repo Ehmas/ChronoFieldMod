@@ -474,7 +474,7 @@ public final class WorkerExecutor {
     }
 
     /** A player cannot hit through walls, so neither can their echo. */
-    private static boolean inSight(ServerLevel level, Vec3 origin, LivingEntity target) {
+    public static boolean inSight(ServerLevel level, Vec3 origin, LivingEntity target) {
         Vec3 eye = origin.add(0.0, 1.62, 0.0);
         return hasClearLine(level, eye, target.getEyePosition())
                 || hasClearLine(level, eye, target.getBoundingBox().getCenter());
@@ -508,14 +508,14 @@ public final class WorkerExecutor {
         depot.setChanged();
     }
 
-    private static void playPlaceSound(ServerLevel level, BlockPos pos, BlockState state) {
+    public static void playPlaceSound(ServerLevel level, BlockPos pos, BlockState state) {
         BlockSoundSet sounds = state.getSounds(level);
         sounds.placeSound().ifPresent(sound -> level.playSound(null, pos, sound.value(), SoundSource.BLOCKS,
                 (sounds.volume() + 1.0f) / 2.0f, sounds.pitch() * 0.8f));
     }
 
     /** Workers leave containers, two-block structures and immune blocks alone. */
-    private static boolean isWorkable(BlockState state) {
+    public static boolean isWorkable(BlockState state) {
         return !state.isAir()
                 && !state.hasBlockEntity()
                 && !state.is(ChronoFieldTags.IMMUNE_BLOCKS)

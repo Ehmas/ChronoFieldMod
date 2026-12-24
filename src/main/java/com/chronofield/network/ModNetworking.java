@@ -43,6 +43,7 @@ public final class ModNetworking {
         PayloadTypeRegistry.clientboundPlay().register(OpenAnchorScreenPayload.TYPE, OpenAnchorScreenPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(EntityStasisSyncPayload.TYPE, EntityStasisSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(EntityTimeOverridePayload.TYPE, EntityTimeOverridePayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(ForesightSyncPayload.TYPE, ForesightSyncPayload.STREAM_CODEC);
 
         // C2S
         PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);

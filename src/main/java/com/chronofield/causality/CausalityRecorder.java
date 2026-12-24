@@ -131,6 +131,12 @@ public final class CausalityRecorder {
         return ringBuffer.size();
     }
 
+    /** O(1) read-only peek of the oldest snapshot (earliest Rewind start point) for Foresight Lens. */
+    @Nullable
+    public TickSnapshot peekOldestSnapshot() {
+        return ringBuffer.peekFirst();
+    }
+
     public int estimatedBytes() {
         return totalEstimatedBytes;
     }

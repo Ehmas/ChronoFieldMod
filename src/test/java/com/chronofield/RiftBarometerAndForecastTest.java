@@ -130,7 +130,8 @@ class RiftBarometerAndForecastTest {
                 123456789L, 42, 8.0,
                 true, false, false,
                 TemporalRiftSpawner.REASON_ELIGIBLE,
-                0.20f, 2, 1200, 745
+                0.20f, 2, 1200, 745,
+                false, 0.0, 2.0, 60, false, 60, 0, 0, 0.5f, 16.0f
         );
 
         RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), null);
@@ -167,7 +168,8 @@ class RiftBarometerAndForecastTest {
                 "", 0,
                 0L, 0, 4.0,
                 true, true, false,
-                (byte) 99, 9.5f, 99, 500, 999
+                (byte) 99, 9.5f, 99, 500, 999,
+                true, 0.0, 3.0, 40, true, 12, 5, 30, 0.5f, 16.0f
         );
 
         RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), null);

@@ -5,6 +5,7 @@ import com.chronofield.block.ChronoRuneBlockEntity;
 import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.causality.ItemMerge;
+import com.chronofield.feature.EchoVials;
 import com.chronofield.feature.ProjectileHistory;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.loop.LoopRecorder;
@@ -221,7 +222,7 @@ public final class TemporalTickScheduler {
             double minZ = Math.min(from.z, toZ), maxZ = Math.max(from.z, toZ);
             double first = 1.0;
             for (ChronoField field : manager.getAllFields()) {
-                if (!field.isOperational() || field.getMode() != TimeMode.STASIS) continue;
+                if (!field.isOperational() || !field.isEffectivelyStasis()) continue;
                 AABB box = field.getBoundingBox();
                 if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
                     continue;
@@ -718,20 +719,30 @@ public final class TemporalTickScheduler {
     }
 
     public static void onPlayerBreakBlock(ServerLevel level, BlockPos pos, BlockState before, ItemStack mainHand) {
-        Item tool = mainHand.isDamageableItem() ? mainHand.getItem() : Items.AIR;
-        recordWorkerAction(level, WorkerAction.breaking(pos.immutable(), before, tool));
+        onPlayerBreakBlock(level, null, pos, before, mainHand);
     }
 
-    public static void onPlayerPlaceBlock(ServerLevel level, BlockPos pos, BlockState before, BlockState after, Item item) {
-        recordWorkerAction(level, WorkerAction.placing(pos.immutable(), before, after, item));
+    public static void onPlayerBreakBlock(ServerLevel level, @Nullable ServerPlayer player, BlockPos pos, BlockState before, ItemStack mainHand) {
+        Item tool = mainHand.isDamageableItem() ? mainHand.getItem() : Items.AIR;
+        WorkerAction action = WorkerAction.breaking(pos.immutable(), before, tool);
+        recordWorkerAction(level, action);
+        EchoVials.recordAction(player, action);
+    }
+
+    public static void onPlayerPlaceBlock(ServerLevel level, @Nullable ServerPlayer player, BlockPos pos, BlockState before, BlockState after, Item item) {
+        WorkerAction action = WorkerAction.placing(pos.immutable(), before, after, item);
+        recordWorkerAction(level, action);
+        EchoVials.recordAction(player, action);
     }
 
     public static void onPlayerAttack(ServerLevel level, ServerPlayer player, LivingEntity victim, float damage) {
         ItemStack held = player.getMainHandItem();
         Item weapon = held.isDamageableItem() ? held.getItem() : Items.AIR;
         BlockPos pos = victim.blockPosition();
-        recordWorkerAction(level, WorkerAction.attacking(
-                pos, Blocks.AIR.defaultBlockState(), weapon, player.position(), damage, victim.getType()));
+        WorkerAction action = WorkerAction.attacking(
+                pos, Blocks.AIR.defaultBlockState(), weapon, player.position(), damage, victim.getType());
+        recordWorkerAction(level, action);
+        EchoVials.recordAction(player, action);
     }
 
     public static boolean hasRecordingWorkerLoopAt(ServerLevel level, BlockPos pos) {
@@ -755,7 +766,9 @@ public final class TemporalTickScheduler {
     public static void onPlayerShootArrow(ServerLevel level, ServerPlayer player, AbstractArrow arrow) {
         Vec3 origin = arrow.position();
         BlockPos pos = BlockPos.containing(origin);
-        if (!hasRecordingWorkerLoopAt(level, pos)) return;
+        boolean vialRecording = EchoVials.isRecording(player.getUUID());
+        boolean workerRecording = hasRecordingWorkerLoopAt(level, pos);
+        if (!workerRecording && !vialRecording) return;
         Vec3 vel = arrow.getDeltaMovement();
         if (vel.lengthSqr() <= 1.0E-4) return;
         ItemStack weaponStack = arrow.getWeaponItem();
@@ -763,23 +776,27 @@ public final class TemporalTickScheduler {
         ItemStack pickupStack = arrow.getPickupItemStackOrigin();
         Item ammo = (pickupStack != null && pickupStack.is(Items.SPECTRAL_ARROW)) ? Items.SPECTRAL_ARROW : Items.ARROW;
         float baseDamage = arrow.isCritArrow() ? 3.0f : 2.0f;
-        recordWorkerAction(level, WorkerAction.shooting(pos.immutable(), bow, ammo, origin, vel, baseDamage));
+        WorkerAction action = WorkerAction.shooting(pos.immutable(), bow, ammo, origin, vel, baseDamage);
+        if (workerRecording) recordWorkerAction(level, action);
+        if (vialRecording) EchoVials.recordAction(player, action);
     }
 
-    public static void onPlayerWorkerInteract(ServerLevel level, BlockPos pos, BlockState before, BlockState after, Item usedItem) {
+    public static void onPlayerWorkerInteract(ServerLevel level, @Nullable ServerPlayer player, BlockPos pos,
+                                              BlockState before, BlockState after, Item usedItem) {
+        WorkerAction action = null;
         // Check sweet berry harvest BEFORE bonemeal (right-clicking a ripe bush with bonemeal harvests berries)
         if (before.getBlock() instanceof SweetBerryBushBlock
                 && after.getBlock() instanceof SweetBerryBushBlock
                 && after.getValue(SweetBerryBushBlock.AGE) < before.getValue(SweetBerryBushBlock.AGE)) {
-            recordWorkerAction(level, WorkerAction.interacting(pos.immutable(), before, after, Items.AIR));
-            return;
+            action = WorkerAction.interacting(pos.immutable(), before, after, Items.AIR);
+        } else if (usedItem == Items.BONE_MEAL) {
+            action = WorkerAction.interacting(pos.immutable(), before, after, Items.BONE_MEAL);
+        } else if (before != after && WorkerExecutor.isValidToolTransform(level, pos, usedItem, before, before, after)) {
+            action = WorkerAction.interacting(pos.immutable(), before, after, usedItem);
         }
-        if (usedItem == Items.BONE_MEAL) {
-            recordWorkerAction(level, WorkerAction.interacting(pos.immutable(), before, after, Items.BONE_MEAL));
-            return;
-        }
-        if (before != after && WorkerExecutor.isValidToolTransform(level, pos, usedItem, before, before, after)) {
-            recordWorkerAction(level, WorkerAction.interacting(pos.immutable(), before, after, usedItem));
+        if (action != null) {
+            recordWorkerAction(level, action);
+            EchoVials.recordAction(player, action);
         }
     }
 
@@ -797,6 +814,7 @@ public final class TemporalTickScheduler {
     }
 
     public static void onPlayerInteractBlock(ServerLevel level, ServerPlayer player, BlockPos pos) {
+        EchoVials.recordInteraction(player, pos);
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.hasAnyFields()) return;
         List<ChronoField> hits = manager.getSpatialIndex().queryPoint(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);

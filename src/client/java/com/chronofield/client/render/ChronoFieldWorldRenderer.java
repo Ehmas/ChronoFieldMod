@@ -69,7 +69,9 @@ public final class ChronoFieldWorldRenderer {
             for (int i = 0; i < fields.length; i++) {
                 ClientFieldCache.ClientField field = fields[i];
                 if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                AABB cullBox = field.mode == TimeMode.ANOMALY ? field.box.inflate(0.5) : field.box;
+                AABB cullBox = (field.mode == TimeMode.ANOMALY || field.expandDurationTicks > 0)
+                        ? field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius))
+                        : field.box;
                 if (frustum != null && !frustum.isVisible(cullBox)) continue;
                 anyEdge = true;
                 if (field.visibility == FieldVisibility.FULL) anyShell = true;
@@ -86,7 +88,9 @@ public final class ChronoFieldWorldRenderer {
                         for (int i = 0; i < fields.length; i++) {
                             ClientFieldCache.ClientField field = fields[i];
                             if (!field.active || field.visibility != FieldVisibility.FULL) continue;
-                            AABB cullBox = field.mode == TimeMode.ANOMALY ? field.box.inflate(0.5) : field.box;
+                            AABB cullBox = (field.mode == TimeMode.ANOMALY || field.expandDurationTicks > 0)
+                                    ? field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius))
+                                    : field.box;
                             if (frustum != null && !frustum.isVisible(cullBox)) continue;
                             int rgba = getFieldShellColor(field, timeSeconds);
                             if (field.shape == FieldShape.SPHERE) {
@@ -105,7 +109,9 @@ public final class ChronoFieldWorldRenderer {
                         for (int i = 0; i < fields.length; i++) {
                             ClientFieldCache.ClientField field = fields[i];
                             if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                            AABB cullBox = field.mode == TimeMode.ANOMALY ? field.box.inflate(0.5) : field.box;
+                            AABB cullBox = (field.mode == TimeMode.ANOMALY || field.expandDurationTicks > 0)
+                                    ? field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius))
+                                    : field.box;
                             if (frustum != null && !frustum.isVisible(cullBox)) continue;
                             int rgba = getFieldEdgeColor(field, timeSeconds);
                             if (field.shape == FieldShape.SPHERE) {
@@ -120,8 +126,9 @@ public final class ChronoFieldWorldRenderer {
             }
         }
 
-        // 3. Render Phase Caliper Pos1/Pos2 selection preview & synchronized Anchor Chain beams
+        // 3. Render Phase Caliper Pos1/Pos2 selection preview, Chain beams, and Foresight Lens overlays
         renderCaliperOverlays(camPos, fields, collector);
+        ForesightRenderer.render(camPos, renderState.worldPartialTicks, collector);
     }
 
     private static void renderCaliperOverlays(
@@ -211,6 +218,14 @@ public final class ChronoFieldWorldRenderer {
                 int cb = (int) (238 - t * 165);
                 yield packRgba(cr, cg, cb, (int) (46 * pulse));
             }
+            case PULSE -> {
+                float warn = field.pulseTicksUntilSwitch <= 10 ? 1.35f : 1.0f;
+                int a = Math.min(95, (int) (46 * pulse * warn));
+                if (field.effectiveScale == 0.0) yield packRgba(215, 232, 248, a);
+                if (field.effectiveScale < 0.99) yield packRgba(45, 185, 250, a);
+                if (field.effectiveScale > 1.01) yield packRgba(250, 175, 40, a);
+                yield packRgba(160, 210, 235, 24);
+            }
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {
                     yield packRgba(45, 185, 250, (int) (42 * pulse));
@@ -248,6 +263,13 @@ public final class ChronoFieldWorldRenderer {
                 int cg = (int) (235 - t * 155);
                 int cb = (int) (255 - t * 175);
                 yield packRgba(cr, cg, cb, 220);
+            }
+            case PULSE -> {
+                int alpha = field.pulseTicksUntilSwitch <= 10 ? 255 : 210;
+                if (field.effectiveScale == 0.0) yield packRgba(235, 246, 255, alpha);
+                if (field.effectiveScale < 0.99) yield packRgba(80, 220, 255, alpha);
+                if (field.effectiveScale > 1.01) yield packRgba(255, 200, 70, alpha);
+                yield packRgba(180, 220, 240, 150);
             }
             case DILATION -> {
                 if (field.effectiveScale < 0.99) {

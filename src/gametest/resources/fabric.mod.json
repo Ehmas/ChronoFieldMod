@@ -12,7 +12,8 @@
       "com.chronofield.gametest.ChronoFieldPerfGameTest",
       "com.chronofield.gametest.ChronoFieldCombatGameTest",
       "com.chronofield.gametest.ChronoFieldTimeGameTest",
-      "com.chronofield.gametest.ChronoFieldV16GameTest"
+      "com.chronofield.gametest.ChronoFieldV16GameTest",
+      "com.chronofield.gametest.ChronoFieldV17GameTest"
     ]
   },
   "depends": {

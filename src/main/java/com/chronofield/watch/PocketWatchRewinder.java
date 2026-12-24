@@ -244,6 +244,7 @@ public final class PocketWatchRewinder {
             player.setAirSupply(existing.air());
             player.setRemainingFireTicks(existing.fire());
             history.graceTicks = Math.max(history.graceTicks, 10);
+            com.chronofield.feature.TimeBuffers.clearOnRewind(player);
 
             level.sendParticles(ParticleTypes.END_ROD, dest.x, dest.y + 1.0, dest.z, 18, 0.35, 0.6, 0.35, 0.04);
             sound(level, dest);
@@ -272,6 +273,34 @@ public final class PocketWatchRewinder {
     public static boolean hasActiveBookmark(UUID playerId, long currentGameTime) {
         History history = HISTORIES.get(playerId);
         return history != null && history.bookmark != null && currentGameTime < history.bookmark.expiresAtTick();
+    }
+
+    /** Predicted landing pose for Foresight Lens previews. */
+    public record ForesightPose(ResourceKey<Level> dimension, double x, double y, double z, float yRot) {}
+
+    /** O(1) read-only peek of where a 5s Pocket Watch rewind would send this player right now. */
+    @Nullable
+    public static ForesightPose peekRewindDestination(UUID playerId) {
+        History history = HISTORIES.get(playerId);
+        if (history == null || history.rewindLength > 0 || history.dimension == null) return null;
+        int ticks = history.timeline.rewindTicks(PlayerTimeline.REWIND_TICKS, PlayerTimeline.MIN_TICKS);
+        if (ticks == 0) return null;
+        long targetSeq = history.timeline.totalRecorded() - 1 - ticks;
+        int slot = history.timeline.slot(targetSeq);
+        return new ForesightPose(history.dimension,
+                history.timeline.x(slot), history.timeline.y(slot), history.timeline.z(slot),
+                history.timeline.yRot(slot));
+    }
+
+    /** O(1) read-only peek of a player's active Time Lock bookmark for Foresight Lens previews. */
+    @Nullable
+    public static ForesightPose peekBookmark(UUID playerId, long currentGameTime) {
+        History history = HISTORIES.get(playerId);
+        if (history == null || history.bookmark == null || currentGameTime >= history.bookmark.expiresAtTick()) {
+            return null;
+        }
+        Bookmark b = history.bookmark;
+        return new ForesightPose(b.dimension(), b.x(), b.y(), b.z(), b.yRot());
     }
 
     /** Pocket Watch: 5 seconds back. */
@@ -304,6 +333,7 @@ public final class PocketWatchRewinder {
         if (player.isSleeping()) player.stopSleeping();
         player.stopFallFlying();
         com.chronofield.feature.RewindMarks.forget(player);
+        com.chronofield.feature.TimeBuffers.clearOnRewind(player);
         sound(player.level(), player.position());
         return Result.STARTED;
     }

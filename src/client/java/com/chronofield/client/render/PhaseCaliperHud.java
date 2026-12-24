@@ -111,6 +111,20 @@ public final class PhaseCaliperHud {
                     return;
                 }
             }
+            case PULSE -> {
+                if (field.effectiveScale == 0.0) {
+                    tintColor = 0x18DCE8F5;
+                    borderColor = field.pulseTicksUntilSwitch <= 10 ? 0x99F8FAFC : 0x55E2E8F0;
+                } else if (field.effectiveScale < 0.98) {
+                    tintColor = 0x1438BDF8;
+                    borderColor = field.pulseTicksUntilSwitch <= 10 ? 0x9938BDF8 : 0x5538BDF8;
+                } else if (field.effectiveScale > 1.02) {
+                    tintColor = 0x14F59E0B;
+                    borderColor = field.pulseTicksUntilSwitch <= 10 ? 0x99FBBF24 : 0x55FBBF24;
+                } else {
+                    return;
+                }
+            }
             case DILATION -> {
                 if (field.effectiveScale < 0.98) {
                     tintColor = 0x1438BDF8; // Cool cyan
@@ -232,6 +246,12 @@ public final class PhaseCaliperHud {
                     COLOR_NORMAL
             ));
 
+            if (targetField.mode == TimeMode.PULSE) {
+                String pLabel = String.format(Locale.ROOT, "%.2fx -> %.2fx (%ds)",
+                        targetField.pulseScaleA, targetField.pulseScaleB,
+                        Math.max(1, targetField.pulseTicksUntilSwitch / 20 + (targetField.pulseTicksUntilSwitch % 20 > 0 ? 1 : 0)));
+                lines.add(new HudLine(Component.literal("Pulse: " + pLabel), COLOR_TITLE));
+            }
             if (targetField.mode == TimeMode.LOOP || !"IDLE".equals(targetField.loopState)) {
                 lines.add(new HudLine(
                         Component.translatable(

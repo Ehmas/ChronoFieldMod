@@ -48,7 +48,10 @@ public record OpenAnchorScreenPayload(
         String linkedFieldId,
         int linkedFollowerCount,
         boolean ghostWorkers,
-        int maxRadius
+        int maxRadius,
+        double pulseScaleA,
+        double pulseScaleB,
+        int pulseIntervalTicks
 ) implements CustomPacketPayload {
 
     public static final Type<OpenAnchorScreenPayload> TYPE = new Type<>(
@@ -91,6 +94,9 @@ public record OpenAnchorScreenPayload(
                         buf.writeVarInt(p.linkedFollowerCount);
                         buf.writeBoolean(p.ghostWorkers);
                         buf.writeVarInt(p.maxRadius);
+                        buf.writeDouble(p.pulseScaleA);
+                        buf.writeDouble(p.pulseScaleB);
+                        buf.writeVarInt(p.pulseIntervalTicks);
                     },
                     buf -> {
                         BlockPos pos = buf.readBlockPos();
@@ -126,12 +132,18 @@ public record OpenAnchorScreenPayload(
                         int linkedFollowerCount = buf.readVarInt();
                         boolean ghostWorkers = buf.readBoolean();
                         int maxRadius = Math.clamp(buf.readVarInt(), 3, 256);
+                        double pulseScaleA = buf.readDouble();
+                        double pulseScaleB = buf.readDouble();
+                        int pulseIntervalTicks = Math.clamp(buf.readVarInt(), 20, 400);
                         return new OpenAnchorScreenPayload(
                                 pos, fieldId, mode, shape, radius, timeScale, exemptionMode, selfExempt,
                                 redstoneMode, active, creativeMode, loopDurationTicks, fluxCurrent, fluxMax,
                                 recordedRewindTicks, maxRewindTicks, rewindSpeed, autoRewindOnExplosion,
                                 priority, loopRecordedLayers, loopMaxLayers, loopState, visibility,
-                                filterMode, filtered, linkedFieldId, linkedFollowerCount, ghostWorkers, maxRadius
+                                filterMode, filtered, linkedFieldId, linkedFollowerCount, ghostWorkers, maxRadius,
+                                Double.isFinite(pulseScaleA) ? Math.clamp(pulseScaleA, 0.0, 4.0) : 0.0,
+                                Double.isFinite(pulseScaleB) ? Math.clamp(pulseScaleB, 0.0, 4.0) : 2.0,
+                                pulseIntervalTicks
                         );
                     }
             );

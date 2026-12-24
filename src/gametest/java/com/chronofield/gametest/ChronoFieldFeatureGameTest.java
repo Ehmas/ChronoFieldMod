@@ -1214,6 +1214,7 @@ public class ChronoFieldFeatureGameTest implements FabricClientGameTest {
                     anchorPos, TimeMode.STASIS, field.getShape(), field.getRadius(), 0.0,
                     ExemptionMode.ALL_PLAYERS, 0, true, 200, 600, -1.0, false, 0, 1,
                     com.chronofield.core.FieldVisibility.FULL, com.chronofield.core.TargetFilterMode.ALL, List.of(),
+                    0.0, 2.0, 60,
                     com.chronofield.network.UpdateAnchorPayload.Action.APPLY_SETTINGS
             );
             anchor.handleConfigUpdate(player, payload);

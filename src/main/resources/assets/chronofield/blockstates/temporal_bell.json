@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "ringing=false": {
+      "model": "chronofield:block/temporal_bell"
+    },
+    "ringing=true": {
+      "model": "chronofield:block/temporal_bell_active"
+    }
+  }
+}

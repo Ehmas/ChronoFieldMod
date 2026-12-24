@@ -1,6 +1,7 @@
 {
   "values": [
     "chronofield:paradox",
-    "chronofield:echo_step"
+    "chronofield:echo_step",
+    "chronofield:time_buffer"
   ]
 }

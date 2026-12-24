@@ -6,6 +6,7 @@ import com.chronofield.block.FluxRelayBlockEntity;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.causality.EntityFrame;
 import com.chronofield.core.AnomalyChaos;
+import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
@@ -134,13 +135,24 @@ public final class ClientFieldCache {
         public int riftRewindStacks;
         public int riftCheckIntervalTicks = 1200;
         public int riftTicksUntilCheck = 1200;
+        public boolean entityOnly = false;
+        public double pulseScaleA = 0.0;
+        public double pulseScaleB = 2.0;
+        public int pulseIntervalTicks = 60;
+        public boolean pulseInPhaseB = false;
+        public int pulseTicksUntilSwitch = 60;
+        public int expandElapsedTicks = 0;
+        public int expandDurationTicks = 0;
+        public float expandStartRadius = 0.5f;
+        public float expandTargetRadius = 16.0f;
 
         ClientField(FieldSyncPayload p) {
             this.dimension = p.dimension();
             this.id = p.fieldId();
             update(p);
             this.clientAccumulator = p.tickAccumulator();
-            this.clientTicksToRun = p.mode() == TimeMode.STASIS || p.mode() == TimeMode.REWIND ? 0 : 1;
+            this.clientTicksToRun = (p.mode() == TimeMode.STASIS || p.mode() == TimeMode.REWIND
+                    || (p.mode() == TimeMode.PULSE && p.effectiveScale() == 0.0)) ? 0 : 1;
         }
 
         void update(FieldSyncPayload p) {
@@ -202,6 +214,18 @@ public final class ClientFieldCache {
             this.riftRewindStacks = p.riftRewindStacks();
             this.riftCheckIntervalTicks = p.riftCheckIntervalTicks();
             this.riftTicksUntilCheck = p.riftTicksUntilCheck();
+            this.entityOnly = p.entityOnly();
+            this.pulseScaleA = p.pulseScaleA();
+            this.pulseScaleB = p.pulseScaleB();
+            this.pulseIntervalTicks = p.pulseIntervalTicks();
+            this.pulseInPhaseB = p.pulseInPhaseB();
+            this.pulseTicksUntilSwitch = p.pulseTicksUntilSwitch();
+            this.expandStartRadius = p.expandStartRadius();
+            this.expandTargetRadius = p.expandTargetRadius();
+            if (this.expandDurationTicks != p.expandDurationTicks() || Math.abs(this.expandElapsedTicks - p.expandElapsedTicks()) > 2) {
+                this.expandDurationTicks = p.expandDurationTicks();
+                this.expandElapsedTicks = p.expandElapsedTicks();
+            }
             if (prevMode != TimeMode.ANOMALY || Math.abs(this.anomalyTick - p.anomalyTick()) > 2) {
                 this.anomalyTick = p.anomalyTick();
             }
@@ -218,9 +242,14 @@ public final class ClientFieldCache {
             }
             if (!isOperational()) {
                 this.clientTicksToRun = 1;
-            } else if (this.mode == TimeMode.STASIS || this.mode == TimeMode.REWIND) {
+            } else if (this.mode == TimeMode.STASIS || this.mode == TimeMode.REWIND
+                    || (this.mode == TimeMode.PULSE && this.effectiveScale == 0.0)) {
                 this.clientTicksToRun = 0;
             }
+        }
+
+        public boolean isEffectivelyStasis() {
+            return mode == TimeMode.STASIS || (mode == TimeMode.PULSE && effectiveScale == 0.0);
         }
 
         public boolean isOperational() {
@@ -228,7 +257,7 @@ public final class ClientFieldCache {
         }
 
         public boolean affectsBlocks() {
-            return filterMode == TargetFilterMode.ALL || filterMode == TargetFilterMode.BLACKLIST;
+            return !entityOnly && (filterMode == TargetFilterMode.ALL || filterMode == TargetFilterMode.BLACKLIST);
         }
 
         public boolean affectsEntity(Entity entity) {
@@ -267,9 +296,27 @@ public final class ClientFieldCache {
                 this.clientTicksToRun = 1;
                 return;
             }
+            if (expandDurationTicks > 0 && expandElapsedTicks < expandDurationTicks) {
+                expandElapsedTicks++;
+                syncExpandedRadius(ChronoField.computeExpandedRadius(
+                        expandStartRadius, expandTargetRadius, expandElapsedTicks, expandDurationTicks));
+            }
             if (mode == TimeMode.STASIS || mode == TimeMode.REWIND) {
                 this.clientTicksToRun = 0;
                 return;
+            }
+            if (mode == TimeMode.PULSE) {
+                if (pulseTicksUntilSwitch > 1) {
+                    pulseTicksUntilSwitch--;
+                } else {
+                    pulseInPhaseB = !pulseInPhaseB;
+                    pulseTicksUntilSwitch = Math.max(20, pulseIntervalTicks);
+                    effectiveScale = pulseInPhaseB ? pulseScaleB : pulseScaleA;
+                }
+                if (effectiveScale == 0.0) {
+                    this.clientTicksToRun = 0;
+                    return;
+                }
             }
             if (mode == TimeMode.LOOP) {
                 this.clientAccumulator = 0.0;
@@ -306,10 +353,26 @@ public final class ClientFieldCache {
             this.box = new AABB(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
         }
 
+        private void syncExpandedRadius(double r) {
+            this.radius = r;
+            this.radiusSq = r * r;
+            this.minX = this.cx - r;
+            this.minY = this.cy - r;
+            this.minZ = this.cz - r;
+            this.maxX = this.cx + r;
+            this.maxY = this.cy + r;
+            this.maxZ = this.cz + r;
+            this.box = new AABB(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
+        }
+
         public double computeRenderRadius(float partialTicks) {
             if (mode == TimeMode.ANOMALY && isOperational()) {
                 double t = Math.max(0.0, (this.anomalyTick - 1) + partialTicks);
                 return AnomalyChaos.computePulsedRadius(this.anomalySeed, this.anomalyBaseRadius, t);
+            }
+            if (expandDurationTicks > 0 && expandElapsedTicks < expandDurationTicks && isOperational()) {
+                double t = Math.max(0.0, (this.expandElapsedTicks - 1) + partialTicks);
+                return ChronoField.computeExpandedRadius(expandStartRadius, expandTargetRadius, t, expandDurationTicks);
             }
             return this.radius;
         }
@@ -324,10 +387,11 @@ public final class ClientFieldCache {
          */
         public float computeLocalPartialTick(float vanillaPartialTick) {
             if (!isOperational()) return vanillaPartialTick;
-            if (mode == TimeMode.STASIS) {
+            if (isEffectivelyStasis()) {
                 return 1.0f;
             }
-            if ((mode == TimeMode.DILATION || mode == TimeMode.KINETIC) && effectiveScale > 0.0 && effectiveScale < 1.0) {
+            if ((mode == TimeMode.DILATION || mode == TimeMode.KINETIC || mode == TimeMode.PULSE)
+                    && effectiveScale > 0.0 && effectiveScale < 1.0) {
                 double interp = Math.clamp(clientAccumulator + effectiveScale * vanillaPartialTick, 0.0, 1.0);
                 return (float) interp;
             }
@@ -373,7 +437,7 @@ public final class ClientFieldCache {
     public static boolean isFluidFrozenAt(BlockPos pos) {
         if (!hasOperationalStasis) return false;
         ClientField field = findPrimaryAtForBlock(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-        return field != null && field.mode == TimeMode.STASIS;
+        return field != null && field.isEffectivelyStasis();
     }
 
     private ClientFieldCache() {}
@@ -394,7 +458,8 @@ public final class ClientFieldCache {
         ClientField[] arr = fieldArray;
         for (int i = 0; i < arr.length; i++) {
             ClientField f = arr[i];
-            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY)) {
+            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY
+                    || (f.mode == TimeMode.PULSE && (f.pulseScaleA == 0.0 || f.pulseScaleB == 0.0)))) {
                 setOperationalStasis(true);
                 return;
             }
@@ -577,7 +642,8 @@ public final class ClientFieldCache {
             ClientField f = arr[i];
             f.clientTick();
             ClientParticleRewind.onFieldClientTick(f, level);
-            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY)) {
+            if (f.isOperational() && (f.mode == TimeMode.STASIS || f.mode == TimeMode.ANOMALY
+                    || (f.mode == TimeMode.PULSE && (f.pulseScaleA == 0.0 || f.pulseScaleB == 0.0)))) {
                 stasis = true;
             }
         }
@@ -792,12 +858,12 @@ public final class ClientFieldCache {
                 chosen = f;
             } else if (f.mode == TimeMode.REWIND && chosen.mode != TimeMode.REWIND) {
                 chosen = f;
-            } else if (f.mode == TimeMode.STASIS && chosen.mode != TimeMode.REWIND && chosen.mode != TimeMode.STASIS) {
+            } else if (f.isEffectivelyStasis() && chosen.mode != TimeMode.REWIND && !chosen.isEffectivelyStasis()) {
                 chosen = f;
             } else if (f.mode == chosen.mode && f.priority > chosen.priority) {
                 chosen = f;
-            } else if ((chosen.mode == TimeMode.DILATION || chosen.mode == TimeMode.KINETIC)
-                    && (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC)
+            } else if ((chosen.mode == TimeMode.DILATION || chosen.mode == TimeMode.KINETIC || chosen.mode == TimeMode.PULSE)
+                    && (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC || f.mode == TimeMode.PULSE)
                     && f.priority == chosen.priority && f.effectiveScale < chosen.effectiveScale) {
                 chosen = f;
             }
@@ -821,7 +887,7 @@ public final class ClientFieldCache {
             ClientField[] arr = fieldArray;
             for (int i = 0; i < arr.length; i++) {
                 ClientField f = arr[i];
-                if (!f.isOperational() || f.mode != TimeMode.STASIS) continue;
+                if (!f.isOperational() || !f.isEffectivelyStasis()) continue;
                 AABB box = f.box;
                 if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
                     continue;
@@ -833,7 +899,7 @@ public final class ClientFieldCache {
         });
         if (stopPos == null) return false;
         ClientField there = findPrimaryAtForEntity(stopPos.x, stopPos.y + entity.getBbHeight() * 0.5, stopPos.z, entity);
-        if (there == null || there.mode != TimeMode.STASIS) return false;
+        if (there == null || !there.isEffectivelyStasis()) return false;
         entity.setPos(stopPos);
         entity.setDeltaMovement(Vec3.ZERO);
         return true;
@@ -887,7 +953,7 @@ public final class ClientFieldCache {
             }
             return ClientTickDecision.NORMAL;
         }
-        if (field.mode == TimeMode.STASIS) {
+        if (field.isEffectivelyStasis()) {
             return ClientTickDecision.STASIS;
         }
         if (field.mode == TimeMode.REWIND) {
@@ -981,9 +1047,11 @@ public final class ClientFieldCache {
             case REWIND -> 0.55f;
             case LOOP -> 1.08f;
             case ANOMALY -> (float) (0.65 + 0.55 * Math.abs(Math.sin(field.anomalyTick * 0.17)));
-            case KINETIC, DILATION -> {
+            case KINETIC, DILATION, PULSE -> {
                 double s = field.effectiveScale;
-                if (s < 1.0) {
+                if (s <= 0.0) {
+                    yield 0.25f;
+                } else if (s < 1.0) {
                     yield (float) Math.clamp(0.35 + 0.65 * Math.sqrt(s), 0.35, 1.0);
                 } else {
                     yield (float) Math.clamp(1.0 + 0.28 * (s - 1.0), 1.0, 1.85);
@@ -1000,6 +1068,7 @@ public final class ClientFieldCache {
         if (field == null) return 1.0f;
         return switch (field.mode) {
             case STASIS -> 0.22f;
+            case PULSE -> field.effectiveScale == 0.0 ? 0.22f : 1.0f;
             case REWIND -> 0.85f;
             case ANOMALY -> 0.8f;
             default -> 1.0f;

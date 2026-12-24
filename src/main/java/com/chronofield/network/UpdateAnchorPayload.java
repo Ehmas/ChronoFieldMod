@@ -37,6 +37,9 @@ public record UpdateAnchorPayload(
         FieldVisibility visibility,
         TargetFilterMode filterMode,
         List<Identifier> filteredEntities,
+        double pulseScaleA,
+        double pulseScaleB,
+        int pulseIntervalTicks,
         Action action
 ) implements CustomPacketPayload {
 
@@ -79,6 +82,9 @@ public record UpdateAnchorPayload(
                         for (int i = 0; i < count; i++) {
                             buf.writeIdentifier(p.filteredEntities.get(i));
                         }
+                        buf.writeDouble(p.pulseScaleA);
+                        buf.writeDouble(p.pulseScaleB);
+                        buf.writeVarInt(p.pulseIntervalTicks);
                         buf.writeEnum(p.action);
                     },
                     buf -> {
@@ -103,11 +109,17 @@ public record UpdateAnchorPayload(
                         for (int i = 0; i < filterCount; i++) {
                             filtered.add(buf.readIdentifier());
                         }
+                        double pulseScaleA = buf.readDouble();
+                        double pulseScaleB = buf.readDouble();
+                        int pulseIntervalTicks = Math.clamp(buf.readVarInt(), 20, 400);
                         Action action = buf.readEnum(Action.class);
                         return new UpdateAnchorPayload(
                                 pos, mode, shape, radius, timeScale, exemptionMode, redstoneMode,
                                 active, loopDurationTicks, maxRewindTicks, rewindSpeed, autoRewindOnExplosion,
-                                priority, loopMaxLayers, visibility, filterMode, filtered, action
+                                priority, loopMaxLayers, visibility, filterMode, filtered,
+                                Double.isFinite(pulseScaleA) ? Math.clamp(pulseScaleA, 0.0, 4.0) : 0.0,
+                                Double.isFinite(pulseScaleB) ? Math.clamp(pulseScaleB, 0.0, 4.0) : 2.0,
+                                pulseIntervalTicks, action
                         );
                     }
             );

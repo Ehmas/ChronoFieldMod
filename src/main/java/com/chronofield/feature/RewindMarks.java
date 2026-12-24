@@ -251,6 +251,29 @@ public final class RewindMarks {
         return target;
     }
 
+    /** Collects active Rewind Arrow destination markers near {@code center} for Foresight Lens previews. */
+    public static void collectActiveDestinations(ServerLevel level, Vec3 center, double maxDistSq,
+                                                 List<com.chronofield.network.ForesightSyncPayload.Marker> out, int limit) {
+        if (MARKS.isEmpty() || out.size() >= limit) return;
+        for (Map.Entry<UUID, Track> entry : MARKS.entrySet()) {
+            if (out.size() >= limit) break;
+            Track track = entry.getValue();
+            if (track.dimension != level.dimension() || track.frames.isEmpty()) continue;
+            LivingEntity entity = resolveEntity(level.getServer(), level, entry.getKey());
+            if (entity == null || !entity.isAlive() || entity.level().dimension() != level.dimension()) continue;
+            if (entity.position().distanceToSqr(center) > maxDistSq) continue;
+            Frame start = track.frames.getFirst();
+            byte kind = entity instanceof ServerPlayer
+                    ? com.chronofield.network.ForesightSyncPayload.KIND_REWIND_PLAYER
+                    : com.chronofield.network.ForesightSyncPayload.KIND_REWIND_MOB;
+            out.add(new com.chronofield.network.ForesightSyncPayload.Marker(
+                    kind, entity.getId(),
+                    start.pos().x, start.pos().y, start.pos().z,
+                    start.yRot(), entity.getBbWidth(), entity.getBbHeight()
+            ));
+        }
+    }
+
     public static void clearAll() {
         MARKS.clear();
     }

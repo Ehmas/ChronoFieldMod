@@ -86,7 +86,7 @@ public abstract class BlockItemPlaceMixin {
         BlockItem self = (BlockItem) (Object) this;
         // Wall torches, wall signs... are a different block that still belongs to the item
         if (after.is(self.getBlock()) || after.getBlock().asItem() == self) {
-            TemporalTickScheduler.onPlayerPlaceBlock(level, pos, pending.before(), after, self);
+            TemporalTickScheduler.onPlayerPlaceBlock(level, (ServerPlayer) context.getPlayer(), pos, pending.before(), after, self);
         }
     }
 }

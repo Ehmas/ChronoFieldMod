@@ -21,14 +21,14 @@ import java.util.List;
 /**
  * Compact NBT form of recorded frames and Ghost Worker actions, so recordings survive leaving the world.
  */
-final class WorkerRecordingCodec {
+public final class WorkerRecordingCodec {
     private static final int LONGS_PER_FRAME = 6;
     private static final int MAX_FRAMES = 1200; // the longest loop
     private static final long PRESENT = 1, SNEAKING = 2, SPRINTING = 4, SWINGING = 8, INTERACTED = 16;
 
     private WorkerRecordingCodec() {}
 
-    static long[] encodeFrames(List<EchoFrame> frames) {
+    public static long[] encodeFrames(List<EchoFrame> frames) {
         long[] data = new long[frames.size() * LONGS_PER_FRAME];
         for (int i = 0; i < frames.size(); i++) {
             EchoFrame f = frames.get(i);
@@ -46,7 +46,7 @@ final class WorkerRecordingCodec {
         return data;
     }
 
-    static List<EchoFrame> decodeFrames(long[] data) {
+    public static List<EchoFrame> decodeFrames(long[] data) {
         List<EchoFrame> frames = new ArrayList<>(data.length / LONGS_PER_FRAME);
         for (int o = 0; o + LONGS_PER_FRAME <= data.length && frames.size() < MAX_FRAMES; o += LONGS_PER_FRAME) {
             long flags = data[o];
@@ -77,7 +77,7 @@ final class WorkerRecordingCodec {
     }
 
     /** Run-length encodes held item transitions across recorded frames for tiny NBT footprint. */
-    static ListTag encodeHeldItems(List<EchoFrame> frames) {
+    public static ListTag encodeHeldItems(List<EchoFrame> frames) {
         ListTag list = new ListTag();
         Item last = Items.AIR;
         for (int i = 0; i < frames.size(); i++) {
@@ -96,7 +96,7 @@ final class WorkerRecordingCodec {
     }
 
     /** Applies run-length encoded held item transitions back onto decoded frames. */
-    static void applyHeldItems(List<EchoFrame> frames, ListTag heldItems) {
+    public static void applyHeldItems(List<EchoFrame> frames, ListTag heldItems) {
         if (heldItems == null || heldItems.isEmpty() || frames.isEmpty()) return;
         int entryCount = Math.min(heldItems.size(), MAX_FRAMES);
         int nextIdx = 0;
@@ -119,7 +119,7 @@ final class WorkerRecordingCodec {
         }
     }
 
-    static CompoundTag encodeAction(int tick, WorkerAction action) {
+    public static CompoundTag encodeAction(int tick, WorkerAction action) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("Tick", tick);
         tag.putString("Kind", action.kind().name());
@@ -153,7 +153,7 @@ final class WorkerRecordingCodec {
     private static final float MAX_ACTION_DAMAGE = 100.0f;
     private static final double MAX_ARROW_SPEED = 4.0;
 
-    static WorkerAction decodeAction(CompoundTag tag) {
+    public static WorkerAction decodeAction(CompoundTag tag) {
         WorkerAction.Kind kind;
         try {
             kind = WorkerAction.Kind.valueOf(tag.getStringOr("Kind", "BREAK"));

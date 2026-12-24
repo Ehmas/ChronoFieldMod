@@ -127,7 +127,7 @@ public final class ChronoFieldManager {
             if (!field.isTemporary()) {
                 recording = true;
             }
-            if (field.isOperational() && (field.getMode() == TimeMode.STASIS || field.getMode() == TimeMode.ANOMALY)) {
+            if (field.isOperational() && (field.hasStasisPhase() || field.getMode() == TimeMode.ANOMALY)) {
                 stasis = true;
             }
             if (stasis && recording) break;
@@ -594,7 +594,8 @@ public final class ChronoFieldManager {
                 follower.finishRewind();
             }
             follower.setActive(masterActive);
-            if (masterMode == TimeMode.DILATION || masterMode == TimeMode.STASIS || masterMode == TimeMode.KINETIC) {
+            if (masterMode == TimeMode.DILATION || masterMode == TimeMode.STASIS
+                    || masterMode == TimeMode.KINETIC || masterMode == TimeMode.PULSE) {
                 if (follower.getMode() == TimeMode.LOOP) {
                     follower.getLoopRecorder().stop(level);
                 }
@@ -603,6 +604,11 @@ public final class ChronoFieldManager {
                 }
                 follower.setMode(masterMode);
                 follower.setConfiguredTimeScale(masterScale);
+                if (masterMode == TimeMode.PULSE) {
+                    follower.setPulseScaleA(master.getPulseScaleA());
+                    follower.setPulseScaleB(master.getPulseScaleB());
+                    follower.setPulseIntervalTicks(master.getPulseIntervalTicks());
+                }
             }
             markDirtyAndSync(follower);
         }
@@ -896,9 +902,9 @@ public final class ChronoFieldManager {
                 newest = first;
                 double s0 = first.getEffectiveTimeScale();
                 TimeMode m0 = first.getMode();
-                if (m0 == TimeMode.STASIS || m0 == TimeMode.REWIND) {
+                if (m0 == TimeMode.STASIS || m0 == TimeMode.REWIND || (m0 == TimeMode.PULSE && s0 == 0.0)) {
                     stasisOrRewind = first;
-                } else if (m0 == TimeMode.DILATION || m0 == TimeMode.KINETIC) {
+                } else if (m0 == TimeMode.DILATION || m0 == TimeMode.KINETIC || m0 == TimeMode.PULSE) {
                     productScale = s0;
                 }
                 minScale = s0;
@@ -915,11 +921,11 @@ public final class ChronoFieldManager {
             }
             double s = f.getEffectiveTimeScale();
             TimeMode m = f.getMode();
-            if (m == TimeMode.STASIS || m == TimeMode.REWIND) {
+            if (m == TimeMode.STASIS || m == TimeMode.REWIND || (m == TimeMode.PULSE && s == 0.0)) {
                 if (stasisOrRewind == null || f.getPriority() >= stasisOrRewind.getPriority()) {
                     stasisOrRewind = f;
                 }
-            } else if (m == TimeMode.DILATION || m == TimeMode.KINETIC) {
+            } else if (m == TimeMode.DILATION || m == TimeMode.KINETIC || m == TimeMode.PULSE) {
                 productScale *= s;
             }
             if (s < minScale || (s == minScale && f.getPriority() > minField.getPriority())) {
@@ -1160,7 +1166,37 @@ public final class ChronoFieldManager {
                 field.setPausedUnloadedChunk(!spatialIndex.areAllFieldChunksLoaded(level, field));
                 field.clearChunkStatusDirty();
             }
+            if (field.isOperational() && field.advanceExpansion()) {
+                spatialIndex.indexField(field);
+            }
+            boolean pulseFlipped = false;
+            boolean pulseWasStasis = false;
+            if (field.isOperational() && field.getMode() == TimeMode.PULSE) {
+                pulseWasStasis = field.getEffectiveTimeScale() == 0.0;
+                pulseFlipped = field.updatePulsePhase(gameTime);
+            }
             field.advanceTickAccumulator();
+            if (pulseFlipped) {
+                if (pulseWasStasis && field.getEffectiveTimeScale() > 0.0) {
+                    for (Entity e : level.getEntities((Entity) null, field.getBoundingBox().inflate(1.5),
+                            ent -> phaseShiftPhysics.isTracked(ent.getUUID()))) {
+                        if (isEntityInLocalStasis(e.getUUID())) continue;
+                        ResolvedFieldState remaining = resolveAt(e.getX(), e.getY() + e.getBbHeight() * 0.5, e.getZ(), e);
+                        if (remaining.effectiveMode() != TimeMode.REWIND) {
+                            phaseShiftPhysics.updateBoundaryState(e, remaining.effectiveScale(), remaining.primaryField() != null);
+                        }
+                    }
+                    for (ServerPlayer sp : level.players()) {
+                        if (field.contains(sp.getX(), sp.getY() + sp.getBbHeight() * 0.5, sp.getZ())) {
+                            releaseStasisPlayer(sp.getUUID());
+                        }
+                    }
+                }
+                level.playSound(null, field.getCenter().x, field.getCenter().y, field.getCenter().z,
+                        net.minecraft.sounds.SoundEvents.NOTE_BLOCK_HAT.value(),
+                        net.minecraft.sounds.SoundSource.BLOCKS, 0.45f,
+                        field.isPulseInPhaseB() ? 1.45f : 0.85f);
+            }
 
             if (field.getMode() == TimeMode.ANOMALY && field.isOperational()) {
                 double pulsed = AnomalyChaos.computePulsedRadius(
@@ -1175,7 +1211,7 @@ public final class ChronoFieldManager {
                 recording = true;
             }
             if (field.isOperational()) {
-                if (field.getMode() == TimeMode.STASIS || field.getMode() == TimeMode.ANOMALY) {
+                if (field.hasStasisPhase() || field.getMode() == TimeMode.ANOMALY) {
                     stasis = true;
                 }
                 if (field.getMode() != TimeMode.REWIND && field.getMode() != TimeMode.ANOMALY && !field.isTemporary()) {
@@ -1300,9 +1336,11 @@ public final class ChronoFieldManager {
                     // accumulator themselves and would drift. At 1x, 2x, 3x... the accumulator stays at zero.
                     double scale = field.getEffectiveTimeScale();
                     boolean clientsStepIt = field.isOperational() && (
-                            (field.getMode() == TimeMode.DILATION && Math.abs(scale - Math.rint(scale)) > 1.0E-6)
+                            ((field.getMode() == TimeMode.DILATION || field.getMode() == TimeMode.PULSE)
+                                    && Math.abs(scale - Math.rint(scale)) > 1.0E-6)
                             || field.getMode() == TimeMode.ANOMALY
-                            || field.getMode() == TimeMode.KINETIC);
+                            || field.getMode() == TimeMode.KINETIC
+                            || field.isExpanding());
                     long[] prevSig = lastSyncSignature.get(field.getId());
                     boolean sigChanged = updateSyncSignature(field, followers, riftReason, prevSig);
                     if (prevSig == null) {
@@ -1409,6 +1447,12 @@ public final class ChronoFieldManager {
         int linkedHash = linked != null ? linked.hashCode() : 0;
         long packedHashes = ((long) filterHash << 32) | (linkedHash & 0xFFFFFFFFL);
         h1 = mix64(h1, packedHashes);                          h2 = mix64b(h2, packedHashes);
+        h1 = mix64(h1, Double.doubleToLongBits(field.getPulseScaleA())); h2 = mix64b(h2, Double.doubleToLongBits(field.getPulseScaleB()));
+        long packedExtra = ((long) field.getPulseIntervalTicks() << 32)
+                | ((long) field.getExpandDurationTicks() << 16)
+                | (field.isPulseInPhaseB() ? 1L : 0L)
+                | (field.isEntityOnly() ? 2L : 0L);
+        h1 = mix64(h1, packedExtra);                           h2 = mix64b(h2, packedExtra);
         out[0] = h1;
         out[1] = h2;
     }

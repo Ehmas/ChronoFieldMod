@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " G ",
+    "GSC",
+    " A "
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "S": "minecraft:spyglass",
+    "C": "minecraft:clock",
+    "A": "minecraft:amethyst_shard"
+  },
+  "result": {
+    "id": "chronofield:foresight_lens",
+    "count": 1
+  }
+}

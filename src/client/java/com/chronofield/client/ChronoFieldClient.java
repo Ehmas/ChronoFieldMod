@@ -4,6 +4,7 @@ import com.chronofield.ChronoFieldMod;
 import com.chronofield.client.render.ChronophageModel;
 import com.chronofield.client.render.ChronophageRenderer;
 import com.chronofield.client.render.EchoPhantomRenderer;
+import com.chronofield.client.render.ForesightRenderer;
 import com.chronofield.client.render.PhaseCaliperHud;
 import com.chronofield.client.screen.ChronoAnchorScreen;
 import com.chronofield.core.FrozenFluids;
@@ -12,6 +13,7 @@ import com.chronofield.network.EntityStasisSyncPayload;
 import com.chronofield.network.EntityTimeOverridePayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
+import com.chronofield.network.ForesightSyncPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
 import com.chronofield.network.ReleaseDelayedPayload;
 import com.chronofield.network.RewindEffectPayload;
@@ -78,7 +80,10 @@ public class ChronoFieldClient implements ClientModInitializer {
         // Frozen water and lava hold up the local player the same way the server sees it
         FrozenFluids.setClientQuery(ClientFieldCache::isFluidFrozenAt);
 
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientFieldCache.clear());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ClientFieldCache.clear();
+            ForesightRenderer.clear();
+        });
 
         // 4. Register S2C packet receivers
         ClientPlayNetworking.registerGlobalReceiver(FieldSyncPayload.TYPE, (payload, context) ->
@@ -92,6 +97,9 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(EntityTimeOverridePayload.TYPE, (payload, context) ->
                 context.client().execute(() -> ClientFieldCache.handleEntityTimeOverride(payload)));
+
+        ClientPlayNetworking.registerGlobalReceiver(ForesightSyncPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> ForesightRenderer.handleSync(payload)));
 
         ClientPlayNetworking.registerGlobalReceiver(OpenAnchorScreenPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new ChronoAnchorScreen(payload))));

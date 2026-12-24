@@ -54,7 +54,8 @@ public abstract class ServerPlayerGameModeMixin {
         CHRONOFIELD$PENDING_INTERACT.remove();
         if (level instanceof ServerLevel serverLevel) {
             BlockPos pos = hitResult.getBlockPos();
-            if (TemporalTickScheduler.hasRecordingWorkerLoopAt(serverLevel, pos)) {
+            if (TemporalTickScheduler.hasRecordingWorkerLoopAt(serverLevel, pos)
+                    || com.chronofield.feature.EchoVials.isRecording(player.getUUID())) {
                 CHRONOFIELD$PENDING_INTERACT.set(new PendingWorkerInteract(
                         pos.immutable(), serverLevel.getBlockState(pos), stack.getItem()));
             }
@@ -70,7 +71,7 @@ public abstract class ServerPlayerGameModeMixin {
         CHRONOFIELD$PENDING_INTERACT.remove();
         if (level instanceof ServerLevel serverLevel && cir.getReturnValue().consumesAction()) {
             BlockState after = serverLevel.getBlockState(pending.pos());
-            TemporalTickScheduler.onPlayerWorkerInteract(serverLevel, pending.pos(), pending.before(), after, pending.usedItem());
+            TemporalTickScheduler.onPlayerWorkerInteract(serverLevel, player, pending.pos(), pending.before(), after, pending.usedItem());
         }
     }
 }

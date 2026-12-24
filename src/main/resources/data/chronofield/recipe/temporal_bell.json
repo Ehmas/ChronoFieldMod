@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "GGG",
+    "GBG",
+    "ACA"
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "B": "minecraft:bell",
+    "A": "minecraft:amethyst_shard",
+    "C": "minecraft:clock"
+  },
+  "result": {
+    "id": "chronofield:temporal_bell",
+    "count": 1
+  }
+}

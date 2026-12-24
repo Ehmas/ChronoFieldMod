@@ -21,12 +21,16 @@ import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.feature.EchoSteps;
+import com.chronofield.feature.EchoVials;
+import com.chronofield.feature.FastForwardEffects;
+import com.chronofield.feature.ForesightTracker;
 import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.ProjectileHistory;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.feature.TemporalRiftSpawner;
+import com.chronofield.feature.TimeBuffers;
 import com.chronofield.feature.TimeDebts;
 import com.chronofield.feature.TimeSiphons;
 import com.chronofield.watch.BlockActionCapture;
@@ -107,6 +111,10 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(ParadoxEchoes::tick);
         ServerTickEvents.END_SERVER_TICK.register(RewindMarks::tick);
         ServerTickEvents.END_SERVER_TICK.register(TimeDebts::tick);
+        ServerTickEvents.END_SERVER_TICK.register(TimeBuffers::tick);
+        ServerTickEvents.END_SERVER_TICK.register(FastForwardEffects::tick);
+        ServerTickEvents.END_SERVER_TICK.register(EchoVials::tick);
+        ServerTickEvents.END_SERVER_TICK.register(ForesightTracker::tick);
         ServerTickEvents.END_SERVER_TICK.register(EchoSteps::tick);
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
             ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked);
@@ -164,6 +172,10 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.releaseEntityDilationEverywhere(playerId);
             TimeSiphons.forget(playerId);
             TimeDebts.forget(playerId);
+            TimeBuffers.forget(playerId);
+            FastForwardEffects.forget(playerId);
+            EchoVials.forget(server, playerId);
+            ForesightTracker.forget(playerId);
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
             RewindMarks.forget(handler.getPlayer());
@@ -220,7 +232,8 @@ public class ChronoFieldMod implements ModInitializer {
             // (a Paradox twin's arrow has the player as owner, but the player did not shoot it)
             if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player
                     && arrow.tickCount == 0 && arrow.position().distanceToSqr(player.getEyePosition()) <= 9.0
-                    && !arrow.entityTags().contains(ParadoxTwins.TWIN_ARROW_TAG)) {
+                    && !arrow.entityTags().contains(ParadoxTwins.TWIN_ARROW_TAG)
+                    && !arrow.entityTags().contains(EchoVials.VIAL_ARROW_TAG)) {
                 ParadoxTwins.onArrowShot(player, arrow);
                 TemporalTickScheduler.onPlayerShootArrow(level, player, arrow);
                 HeldProjectiles.onArrowShot(level, player, arrow);
@@ -230,6 +243,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
             if (entity instanceof LivingEntity living && !(living instanceof ServerPlayer)) {
                 RewindMarks.forget(living);
+                FastForwardEffects.forget(living.getUUID());
             }
         });
         // Nothing can hurt a player while they are being played backwards
@@ -242,9 +256,12 @@ public class ChronoFieldMod implements ModInitializer {
         // Time Debt keeps the hits on a creature held in Stasis until its time runs again. It goes before
         // the Ghost Workers, so that a kept hit is not recorded as one that landed.
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(TimeDebts::allowDamage);
+        // Time Buffer splits sudden incoming damage across 4 seconds for chestplate wearers.
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register(TimeBuffers::allowDamage);
         // Ghost Workers record melee hits on creatures
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
-            if (amount > 0 && !ParadoxEchoes.isEchoing() && WorkerExecutor.isFairGame(victim)
+            if (amount > 0 && !ParadoxEchoes.isEchoing() && !TimeBuffers.isSplittingOrDraining()
+                    && !EchoVials.isExecutingCloneAction() && WorkerExecutor.isFairGame(victim)
                     && source.getDirectEntity() instanceof ServerPlayer player
                     && victim.level() instanceof ServerLevel serverLevel) {
                 TemporalTickScheduler.onPlayerAttack(serverLevel, player, victim, amount);
@@ -255,7 +272,8 @@ public class ChronoFieldMod implements ModInitializer {
         // Ghost Workers record the blocks players break (placements come from BlockItemPlaceMixin)
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (world instanceof ServerLevel serverLevel) {
-                TemporalTickScheduler.onPlayerBreakBlock(serverLevel, pos, state, player.getMainHandItem());
+                TemporalTickScheduler.onPlayerBreakBlock(serverLevel, player instanceof ServerPlayer sp ? sp : null,
+                        pos, state, player.getMainHandItem());
             }
         });
 
@@ -295,6 +313,10 @@ public class ChronoFieldMod implements ModInitializer {
             ChronoFieldManager.releaseEntityDilationEverywhere(player.getUUID());
             TimeSiphons.forget(player.getUUID());
             TimeDebts.forget(player.getUUID());
+            TimeBuffers.forget(player.getUUID());
+            FastForwardEffects.forget(player.getUUID());
+            EchoVials.forget(server, player.getUUID());
+            ForesightTracker.forget(player.getUUID());
             ParadoxTwins.forget(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
             RewindMarks.forget(player);
@@ -310,6 +332,10 @@ public class ChronoFieldMod implements ModInitializer {
             if (!alive) {
                 TimeSiphons.forget(oldPlayer.getUUID());
                 TimeDebts.forget(oldPlayer.getUUID());
+                TimeBuffers.forget(oldPlayer.getUUID());
+                FastForwardEffects.forget(oldPlayer.getUUID());
+                EchoVials.forget(server, oldPlayer.getUUID());
+                ForesightTracker.forget(oldPlayer.getUUID());
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
                 RewindMarks.forget(oldPlayer);
                 HeldProjectiles.forget(server, oldPlayer.getUUID());
@@ -340,6 +366,10 @@ public class ChronoFieldMod implements ModInitializer {
             ParadoxEchoes.clearAll();
             RewindMarks.clearAll();
             TimeDebts.clearAll();
+            TimeBuffers.clearAll();
+            FastForwardEffects.clearAll();
+            EchoVials.clearAll();
+            ForesightTracker.clearAll();
             ParadoxTwins.clearAll();
             EchoSteps.clearAll();
             ProjectileHistory.clearAll();

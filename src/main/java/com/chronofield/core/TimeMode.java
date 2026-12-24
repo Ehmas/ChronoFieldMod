@@ -6,7 +6,8 @@ public enum TimeMode {
     REWIND("rewind"),
     LOOP("loop"),
     ANOMALY("anomaly"),
-    KINETIC("kinetic");
+    KINETIC("kinetic"),
+    PULSE("pulse");
 
     private final String serializedName;
 

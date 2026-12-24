@@ -46,6 +46,8 @@ public class ChronoAnchorScreen extends Screen {
     }
 
     private static final double[] DILATION_PRESETS = {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0};
+    private static final double[] PULSE_SCALE_PRESETS = {0.0, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0};
+    private static final int[] PULSE_INTERVAL_PRESETS = {20, 40, 60, 100, 200}; // 1s, 2s, 3s, 5s, 10s
     private static final double[] REWIND_PRESETS = {-0.5, -1.0, -1.5, -2.0};
     private static final int[] REWIND_MAX_DURATIONS = {300, 600, 1200, 2400, 3600}; // 15s, 30s, 60s, 120s, 180s
     private static final int[] LOOP_DURATIONS = {100, 200, 300, 600}; // 5s, 10s, 15s, 30s
@@ -101,6 +103,9 @@ public class ChronoAnchorScreen extends Screen {
     private boolean active;
     private int loopDurationTicks;
     private int loopMaxLayers;
+    private double pulseScaleA;
+    private double pulseScaleB;
+    private int pulseIntervalTicks;
 
     private Button rewindTriggerButton;
     private Button clearHistoryButton;
@@ -140,6 +145,9 @@ public class ChronoAnchorScreen extends Screen {
         this.linkedFieldId = data.linkedFieldId();
         this.linkedFollowerCount = data.linkedFollowerCount();
         this.maxRadius = Math.max(3, data.maxRadius());
+        this.pulseScaleA = data.pulseScaleA();
+        this.pulseScaleB = data.pulseScaleB();
+        this.pulseIntervalTicks = data.pulseIntervalTicks();
     }
 
     @Override
@@ -348,6 +356,32 @@ public class ChronoAnchorScreen extends Screen {
                         new AnchorFilterScreen(this, filterMode, filteredEntities)
                 )
         ).bounds(colL + 250, row, contentW - 250, btnH).build());
+
+        if (mode == TimeMode.PULSE) {
+            row += 26;
+            int thirdGap = 4;
+            int thirdW = (contentW - thirdGap * 2) / 3;
+            addRenderableWidget(Button.builder(
+                    Component.translatable("gui.chronofield.pulse_a", pulseScaleLabel(pulseScaleA)),
+                    b -> {
+                        pulseScaleA = nextPulseScale(pulseScaleA);
+                        init();
+                    }).bounds(colL, row, thirdW, btnH).build());
+
+            addRenderableWidget(Button.builder(
+                    Component.translatable("gui.chronofield.pulse_b", pulseScaleLabel(pulseScaleB)),
+                    b -> {
+                        pulseScaleB = nextPulseScale(pulseScaleB);
+                        init();
+                    }).bounds(colL + thirdW + thirdGap, row, thirdW, btnH).build());
+
+            addRenderableWidget(Button.builder(
+                    Component.translatable("gui.chronofield.pulse_interval", Math.max(1, pulseIntervalTicks / 20)),
+                    b -> {
+                        pulseIntervalTicks = nextPulseInterval(pulseIntervalTicks);
+                        init();
+                    }).bounds(colL + (thirdW + thirdGap) * 2, row, contentW - (thirdW + thirdGap) * 2, btnH).build());
+        }
     }
 
     private void buildRewindTab(int colL, int contentW, int row, int btnH) {
@@ -489,6 +523,7 @@ public class ChronoAnchorScreen extends Screen {
                 case ANOMALY -> "???";
                 case REWIND -> String.format(Locale.ROOT, "%.2f", rewindSpeed);
                 case KINETIC -> String.format(Locale.ROOT, "0.05..%.2f", Math.max(0.5, timeScale));
+                case PULSE -> pulseScaleLabel(pulseScaleA) + " / " + pulseScaleLabel(pulseScaleB);
                 case DILATION -> String.format(Locale.ROOT, "%.2f", timeScale);
             };
             this.setMessage(Component.translatable("gui.chronofield.speed", formatted));
@@ -521,9 +556,33 @@ public class ChronoAnchorScreen extends Screen {
         return switch (current) {
             case DILATION -> TimeMode.STASIS;
             case STASIS -> TimeMode.KINETIC;
-            case KINETIC -> TimeMode.LOOP;
+            case KINETIC -> TimeMode.PULSE;
+            case PULSE -> TimeMode.LOOP;
             case LOOP, REWIND, ANOMALY -> TimeMode.DILATION;
         };
+    }
+
+    private static String pulseScaleLabel(double scale) {
+        if (scale <= 0.0) return "STASIS";
+        return String.format(Locale.ROOT, "%.2fx", scale);
+    }
+
+    private static double nextPulseScale(double current) {
+        for (int i = 0; i < PULSE_SCALE_PRESETS.length; i++) {
+            if (Math.abs(PULSE_SCALE_PRESETS[i] - current) < 0.02) {
+                return PULSE_SCALE_PRESETS[(i + 1) % PULSE_SCALE_PRESETS.length];
+            }
+        }
+        return PULSE_SCALE_PRESETS[0];
+    }
+
+    private static int nextPulseInterval(int current) {
+        for (int i = 0; i < PULSE_INTERVAL_PRESETS.length; i++) {
+            if (PULSE_INTERVAL_PRESETS[i] == current) {
+                return PULSE_INTERVAL_PRESETS[(i + 1) % PULSE_INTERVAL_PRESETS.length];
+            }
+        }
+        return PULSE_INTERVAL_PRESETS[2];
     }
 
     private void cycleRewindSpeed() {
@@ -661,7 +720,8 @@ public class ChronoAnchorScreen extends Screen {
         ClientPlayNetworking.send(new UpdateAnchorPayload(
                 anchorPos, mode, shape, radius, timeScale, exemptionMode, redstoneMode,
                 active, loopDurationTicks, maxRewindTicks, rewindSpeed, autoRewindOnExplosion,
-                priority, loopMaxLayers, visibility, filterMode, new ArrayList<>(filteredEntities), action
+                priority, loopMaxLayers, visibility, filterMode, new ArrayList<>(filteredEntities),
+                pulseScaleA, pulseScaleB, pulseIntervalTicks, action
         ));
     }
 
@@ -709,7 +769,9 @@ public class ChronoAnchorScreen extends Screen {
         // Contextual tab footer info / progress bars
         int infoY = top + 168;
         if (this.currentTab == Tab.GENERAL) {
-            graphics.centeredText(this.font, Component.translatable("gui.chronofield.general_hint"), cx, infoY, 0xFF64748B);
+            if (this.mode != TimeMode.PULSE) {
+                graphics.centeredText(this.font, Component.translatable("gui.chronofield.general_hint"), cx, infoY, 0xFF64748B);
+            }
         } else if (this.currentTab == Tab.REWIND) {
             int barX = colL;
             int barY = top + 154;

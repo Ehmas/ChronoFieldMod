@@ -73,7 +73,17 @@ public record FieldSyncPayload(
         float riftChancePerCheck,
         int riftRewindStacks,
         int riftCheckIntervalTicks,
-        int riftTicksUntilCheck
+        int riftTicksUntilCheck,
+        boolean entityOnly,
+        double pulseScaleA,
+        double pulseScaleB,
+        int pulseIntervalTicks,
+        boolean pulseInPhaseB,
+        int pulseTicksUntilSwitch,
+        int expandElapsedTicks,
+        int expandDurationTicks,
+        float expandStartRadius,
+        float expandTargetRadius
 ) implements CustomPacketPayload {
 
     public static final Type<FieldSyncPayload> TYPE = new Type<>(
@@ -143,7 +153,17 @@ public record FieldSyncPayload(
                 forecast.chancePerCheck(),
                 forecast.rewindStacks(),
                 forecast.checkIntervalTicks(),
-                forecast.ticksUntilCheck()
+                forecast.ticksUntilCheck(),
+                field.isEntityOnly(),
+                field.getPulseScaleA(),
+                field.getPulseScaleB(),
+                field.getPulseIntervalTicks(),
+                field.isPulseInPhaseB(),
+                field.getPulseTicksUntilSwitch(),
+                field.getExpandElapsedTicks(),
+                field.getExpandDurationTicks(),
+                (float) field.getExpandStartRadius(),
+                (float) field.getExpandTargetRadius()
         );
     }
 
@@ -205,6 +225,16 @@ public record FieldSyncPayload(
         buf.writeVarInt(p.riftRewindStacks);
         buf.writeVarInt(p.riftCheckIntervalTicks);
         buf.writeVarInt(p.riftTicksUntilCheck);
+        buf.writeBoolean(p.entityOnly);
+        buf.writeDouble(p.pulseScaleA);
+        buf.writeDouble(p.pulseScaleB);
+        buf.writeVarInt(p.pulseIntervalTicks);
+        buf.writeBoolean(p.pulseInPhaseB);
+        buf.writeVarInt(p.pulseTicksUntilSwitch);
+        buf.writeVarInt(p.expandElapsedTicks);
+        buf.writeVarInt(p.expandDurationTicks);
+        buf.writeFloat(p.expandStartRadius);
+        buf.writeFloat(p.expandTargetRadius);
     }
 
     private static FieldSyncPayload read(RegistryFriendlyByteBuf buf) {
@@ -263,6 +293,20 @@ public record FieldSyncPayload(
         int riftRewindStacks = Math.clamp(buf.readVarInt(), 0, 5);
         int riftCheckIntervalTicks = Math.clamp(buf.readVarInt(), 1, 72000);
         int riftTicksUntilCheck = Math.clamp(buf.readVarInt(), 0, riftCheckIntervalTicks);
+        boolean entityOnly = buf.readBoolean();
+        double rawPulseA = buf.readDouble();
+        double rawPulseB = buf.readDouble();
+        double pulseScaleA = Double.isFinite(rawPulseA) ? Math.clamp(rawPulseA, 0.0, 4.0) : 0.0;
+        double pulseScaleB = Double.isFinite(rawPulseB) ? Math.clamp(rawPulseB, 0.0, 4.0) : 2.0;
+        int pulseIntervalTicks = Math.clamp(buf.readVarInt(), 20, 400);
+        boolean pulseInPhaseB = buf.readBoolean();
+        int pulseTicksUntilSwitch = Math.clamp(buf.readVarInt(), 0, pulseIntervalTicks);
+        int expandElapsedTicks = Math.clamp(buf.readVarInt(), 0, 200);
+        int expandDurationTicks = Math.clamp(buf.readVarInt(), 0, 200);
+        float rawStartR = buf.readFloat();
+        float rawTargetR = buf.readFloat();
+        float expandStartRadius = Float.isFinite(rawStartR) ? Math.clamp(rawStartR, 0.5f, 64.0f) : 0.5f;
+        float expandTargetRadius = Float.isFinite(rawTargetR) ? Math.clamp(rawTargetR, 0.5f, 64.0f) : 16.0f;
         return new FieldSyncPayload(
                 dim, id, shape, cx, cy, cz, radius,
                 minX, minY, minZ, maxX, maxY, maxZ,
@@ -272,7 +316,9 @@ public record FieldSyncPayload(
                 loopState, loopProg, loopRecLayers, loopMaxLayers, exempt, localExempt, creative, vis,
                 filterMode, filtered, linked, linkedFollowers, anomalySeed, anomalyTick, anomalyBaseRadius,
                 isAnchorField, suppressedByRift, structurePowered, riftBlockedReason, riftChancePerCheck,
-                riftRewindStacks, riftCheckIntervalTicks, riftTicksUntilCheck
+                riftRewindStacks, riftCheckIntervalTicks, riftTicksUntilCheck,
+                entityOnly, pulseScaleA, pulseScaleB, pulseIntervalTicks, pulseInPhaseB, pulseTicksUntilSwitch,
+                expandElapsedTicks, expandDurationTicks, expandStartRadius, expandTargetRadius
         );
     }
 
