@@ -99,9 +99,15 @@ public class ChronoGateBlockEntity extends BlockEntity {
         return allowed;
     }
 
-    public void openScreenFor(ServerPlayer player) {
+    /** Permission for both this gate and the one holding the settings. */
+    public boolean mayConfigureTrack(ServerPlayer player) {
         ChronoGateBlockEntity start = startGate();
-        if (!mayConfigure(player) || (start != this && !start.mayConfigure(player))) return;
+        return mayConfigure(player) && (start == this || start.mayConfigure(player));
+    }
+
+    public void openScreenFor(ServerPlayer player) {
+        if (!mayConfigureTrack(player)) return;
+        ChronoGateBlockEntity start = startGate();
         ModNetworking.sendToPlayer(player, new OpenGateScreenPayload(worldPosition, start.settings,
                 start.last == null ? 0 : start.last.duration(), start.best == null ? 0 : start.best.duration()));
     }

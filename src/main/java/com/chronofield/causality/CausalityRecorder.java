@@ -5,7 +5,6 @@ import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
-import com.chronofield.core.TimeMode;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.mixin.IronGolemAccessor;
@@ -280,14 +279,8 @@ public final class CausalityRecorder {
         }
 
         currentTickSnapshot.addBlockDelta(new BlockDelta(pos, oldState, newState, oldBeNbt, newBeNbt, placerId, placedItemRefund));
-        if (!oldState.isAir() && newState.isAir()) {
-            currentTickSnapshot.addWorldEvent(new WorldEventDelta(
-                    WorldEventDelta.EventType.BLOCK_BREAK, pos, Block.getId(oldState)
-            ));
-        } else if (oldState.isAir() && !newState.isAir()) {
-            currentTickSnapshot.addWorldEvent(new WorldEventDelta(
-                    WorldEventDelta.EventType.BLOCK_PLACE, pos, Block.getId(newState)
-            ));
+        if (oldState.isAir() != newState.isAir()) {
+            currentTickSnapshot.addWorldEvent(new WorldEventDelta(pos));
         }
     }
 
@@ -296,10 +289,10 @@ public final class CausalityRecorder {
         if (currentTickSnapshot == null) {
             currentTickSnapshot = new TickSnapshot(lastGameTime);
         }
-        currentTickSnapshot.addWorldEvent(new WorldEventDelta(WorldEventDelta.EventType.EXPLOSION, center, 0));
+        currentTickSnapshot.addWorldEvent(new WorldEventDelta(center));
     }
 
-    public void finishTick(ServerLevel level, ChronoField field) {
+    public void finishTick(ChronoField field) {
         if (applyingRewind || currentTickSnapshot == null) return;
 
         TickSnapshot snap = currentTickSnapshot;

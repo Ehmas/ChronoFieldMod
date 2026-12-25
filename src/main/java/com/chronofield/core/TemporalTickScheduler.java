@@ -730,10 +730,6 @@ public final class TemporalTickScheduler {
         }
     }
 
-    public static void onPlayerBreakBlock(ServerLevel level, BlockPos pos, BlockState before, ItemStack mainHand) {
-        onPlayerBreakBlock(level, null, pos, before, mainHand);
-    }
-
     public static void onPlayerBreakBlock(ServerLevel level, @Nullable ServerPlayer player, BlockPos pos, BlockState before, ItemStack mainHand) {
         Item tool = mainHand.isDamageableItem() ? mainHand.getItem() : Items.AIR;
         WorkerAction action = WorkerAction.breaking(pos.immutable(), before, tool);

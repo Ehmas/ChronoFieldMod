@@ -124,7 +124,7 @@ public class KineticBufferBlock extends BaseEntityBlock {
         if (!serverLevel.mayInteract(player, pos)) return InteractionResult.PASS;
         if (serverLevel.getBlockEntity(pos) instanceof KineticBufferBlockEntity be) {
             if (player.isShiftKeyDown()) {
-                clearWithMessage(serverLevel, pos, state, player, be);
+                clearWithMessage(serverLevel, state, player, be);
             } else if (be.isCharged()) {
                 player.sendOverlayMessage(Component.translatable(
                         "message.chronofield.buffer_charged",
@@ -139,7 +139,7 @@ public class KineticBufferBlock extends BaseEntityBlock {
     }
 
     public static InteractionResult clearWithMessage(
-            ServerLevel level, BlockPos pos, BlockState state, Player player, KineticBufferBlockEntity be
+            ServerLevel level, BlockState state, Player player, KineticBufferBlockEntity be
     ) {
         if (be.isCharged()) {
             be.clearCharge(level, state);

@@ -7,24 +7,18 @@ package com.chronofield.core;
  * - HIDDEN: completely invisible boundary (zero render cost)
  */
 public enum FieldVisibility {
-    FULL("full", "Full"),
-    OUTLINE("outline", "Line"),
-    HIDDEN("hidden", "Off");
+    FULL("full"),
+    OUTLINE("outline"),
+    HIDDEN("hidden");
 
     private final String serializedName;
-    private final String shortLabel;
 
-    FieldVisibility(String serializedName, String shortLabel) {
+    FieldVisibility(String serializedName) {
         this.serializedName = serializedName;
-        this.shortLabel = shortLabel;
     }
 
     public String getSerializedName() {
         return serializedName;
-    }
-
-    public String getShortLabel() {
-        return shortLabel;
     }
 
     public FieldVisibility next() {

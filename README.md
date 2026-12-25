@@ -484,6 +484,8 @@ Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 | `hourglassCooldownTicks` / `hourglassDurationTicks` | `900` / `120` | Kum Saati bekleme süresi ve balon süresi |
 | `hourglassRadius` / `hourglassTimeScale` | `6.0` / `0.25` | Kum Saati balonunun yarıçapı ve hızı |
 | `returnPearlDelayTicks` / `returnPearlCooldownTicks` | `80` / `200` | Dönüş İncisi dönüş süresi ve bekleme süresi (iptalde iki katı) |
+| `enableEraShifter` | `true` | Çağ Değiştirici değişimlerini açar/kapatır |
+| `eraShifterMaxSurvivalRadius` / `eraShifterMaxCreativeRadius` | `8` / `16` | Çağ Değiştirici'nin en büyük yarıçapı |
 | `chronoArrowStasisTicks` | `60` | Kronoklu Ok'un vurduğu canlıyı dondurma süresi |
 
 ---

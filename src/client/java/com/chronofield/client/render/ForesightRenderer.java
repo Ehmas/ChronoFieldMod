@@ -182,7 +182,7 @@ public final class ForesightRenderer {
             }
             Vec3 pos = p.getPosition(partialTicks);
             Vec3 vel = p.getDeltaMovement();
-            results.add(simulateTrajectory(level, p, pos, vel, gravity, drag));
+            results.add(simulateTrajectory(level, pos, vel, gravity, drag));
         }
 
         return results;
@@ -232,11 +232,11 @@ public final class ForesightRenderer {
         Vec3 eye = player.getEyePosition(partialTicks);
         Vec3 dir = player.getViewVector(partialTicks).normalize();
         Vec3 start = eye.add(0.0, -0.1, 0.0);
-        return simulateTrajectory(level, player, start, dir.scale(speed), gravity, drag);
+        return simulateTrajectory(level, start, dir.scale(speed), gravity, drag);
     }
 
     private static TrajectoryResult simulateTrajectory(
-            ClientLevel level, Entity source, Vec3 startPos, Vec3 startVel, double gravity, double drag
+            ClientLevel level, Vec3 startPos, Vec3 startVel, double gravity, double drag
     ) {
         List<Vec3> points = new ArrayList<>(24);
         Vec3 pos = startPos;

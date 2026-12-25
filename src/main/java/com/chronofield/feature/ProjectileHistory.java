@@ -74,10 +74,6 @@ public final class ProjectileHistory {
             return count;
         }
 
-        public boolean isRecalling() {
-            return recalling;
-        }
-
         public boolean push(double x, double y, double z, double speed) {
             if (count > 0) {
                 int lastIdx = (head - 1 + MAX_FRAMES) % MAX_FRAMES;

@@ -151,7 +151,7 @@ public class ChronoFieldMod implements ModInitializer {
                     if (!be.isCharged() || held.getItem() instanceof net.minecraft.world.item.BlockItem) {
                         return InteractionResult.PASS;
                     }
-                    return KineticBufferBlock.clearWithMessage(serverLevel, hit.getBlockPos(), blockState, player, be);
+                    return KineticBufferBlock.clearWithMessage(serverLevel, blockState, player, be);
                 }
                 return InteractionResult.PASS;
             }
@@ -159,7 +159,7 @@ public class ChronoFieldMod implements ModInitializer {
                 if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.SUCCESS;
                 if (serverLevel.getBlockEntity(hit.getBlockPos()) instanceof ChronoRuneBlockEntity be
                         && ChronoRuneBlock.mayConfigure(serverLevel, hit.getBlockPos(), player, be)) {
-                    return ChronoRuneBlock.toggleOwnerExempt(serverLevel, hit.getBlockPos(), player, be);
+                    return ChronoRuneBlock.toggleOwnerExempt(player, be);
                 }
                 return InteractionResult.PASS;
             }

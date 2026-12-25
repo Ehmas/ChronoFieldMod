@@ -7,12 +7,14 @@ import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.HeldProjectiles;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
 
@@ -67,15 +69,9 @@ public final class ModNetworking {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
                 if (!GATE_UPDATES.allow(player.getUUID(), context.server().getTickCount())) return;
-                ServerLevel level = player.level();
-                if (player.isSpectator() || !player.mayBuild()) return;
-                if (!level.isLoaded(payload.pos())) return;
-                if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
-                if (!(level.getBlockEntity(payload.pos()) instanceof ChronoGateBlockEntity gate)
-                        || !gate.mayConfigure(player)) return;
-                ChronoGateBlockEntity start = gate.startGate();
-                if (start != gate && !start.mayConfigure(player)) return;
-                start.apply(payload.settings(), payload.clearRecordings());
+                if (!(reachable(player, payload.pos()) instanceof ChronoGateBlockEntity gate)
+                        || !gate.mayConfigureTrack(player)) return;
+                gate.startGate().apply(payload.settings(), payload.clearRecordings());
             });
         });
 
@@ -83,14 +79,10 @@ public final class ModNetworking {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
                 if (!ERA_UPDATES.allow(player.getUUID(), context.server().getTickCount())) return;
-                ServerLevel level = player.level();
-                if (player.isSpectator() || !player.mayBuild()) return;
-                if (!level.isLoaded(payload.pos())) return;
-                if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
-                if (!(level.getBlockEntity(payload.pos()) instanceof EraShifterBlockEntity shifter)
+                if (!(reachable(player, payload.pos()) instanceof EraShifterBlockEntity shifter)
                         || !shifter.mayConfigure(player)) return;
                 if (payload.action() == UpdateEraPayload.Action.SHIFT) {
-                    shifter.shift(level);
+                    shifter.shift(player.level());
                     return;
                 }
                 shifter.apply(payload.region(), payload.outline());
@@ -127,17 +119,20 @@ public final class ModNetworking {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
                 if (!ANCHOR_UPDATES.allow(player.getUUID(), context.server().getTickCount())) return;
-                ServerLevel level = player.level();
-                if (player.isSpectator() || !player.mayBuild()) return;
-                if (!level.isLoaded(payload.pos())) return;
-                if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
-
-                BlockEntity be = level.getBlockEntity(payload.pos());
-                if (be instanceof ChronoAnchorBlockEntity anchor) {
+                if (reachable(player, payload.pos()) instanceof ChronoAnchorBlockEntity anchor) {
                     anchor.handleConfigUpdate(player, payload);
                 }
             });
         });
+    }
+
+    /** The block entity at {@code pos}, if the player is in a position to change it. */
+    @Nullable
+    private static BlockEntity reachable(ServerPlayer player, BlockPos pos) {
+        ServerLevel level = player.level();
+        if (player.isSpectator() || !player.mayBuild() || !level.isLoaded(pos)
+                || player.position().distanceToSqr(Vec3.atCenterOf(pos)) > 100.0) return null;
+        return level.getBlockEntity(pos);
     }
 
     public static void sendToPlayer(ServerPlayer player, CustomPacketPayload payload) {

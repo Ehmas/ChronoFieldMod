@@ -8,7 +8,6 @@ import com.chronofield.core.TimeMode;
 import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;

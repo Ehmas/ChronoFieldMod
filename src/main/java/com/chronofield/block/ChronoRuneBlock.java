@@ -109,7 +109,7 @@ public class ChronoRuneBlock extends BaseEntityBlock {
         if (!mayConfigure(serverLevel, pos, player, be)) return InteractionResult.PASS;
 
         if (player.isShiftKeyDown()) {
-            return toggleOwnerExempt(serverLevel, pos, player, be);
+            return toggleOwnerExempt(player, be);
         }
         int nextMode = (state.getValue(MODE) + 1) % 3;
         be.setMode(serverLevel, state, nextMode);
@@ -133,7 +133,7 @@ public class ChronoRuneBlock extends BaseEntityBlock {
         return allowed;
     }
 
-    public static InteractionResult toggleOwnerExempt(ServerLevel level, BlockPos pos, Player player, ChronoRuneBlockEntity be) {
+    public static InteractionResult toggleOwnerExempt(Player player, ChronoRuneBlockEntity be) {
         boolean next = be.toggleOwnerExempt();
         player.sendOverlayMessage(Component.translatable(
                 next ? "message.chronofield.rune_exempt_on" : "message.chronofield.rune_exempt_off"));

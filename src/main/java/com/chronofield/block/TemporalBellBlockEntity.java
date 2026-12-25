@@ -69,10 +69,6 @@ public class TemporalBellBlockEntity extends BlockEntity {
         setChanged();
     }
 
-    public int getModeIndex() {
-        return modeIndex;
-    }
-
     public void setModeIndex(int modeIndex) {
         this.modeIndex = Math.floorMod(modeIndex, 3);
         setChanged();
@@ -85,10 +81,6 @@ public class TemporalBellBlockEntity extends BlockEntity {
     @Nullable
     public UUID getActiveShooterId() {
         return activeShooterId;
-    }
-
-    public int getActiveTicksRemaining() {
-        return activeTicksRemaining;
     }
 
     public boolean canClose(UUID playerId, boolean isOp) {

@@ -66,7 +66,6 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -203,8 +202,6 @@ public final class ModRegistry {
     public static EntityType<ReturnPearlEntity> RETURN_PEARL_ENTITY;
     public static EntityType<ChronophageEntity> CHRONOPHAGE_ENTITY;
     public static StructureType<WatchtowerStructure> WATCHTOWER_STRUCTURE_TYPE;
-
-    public static CreativeModeTab CHRONOFIELD_TAB;
 
     private ModRegistry() {}
 
@@ -383,7 +380,7 @@ public final class ModRegistry {
         RETURN_PEARL_ITEM = Registry.register(BuiltInRegistries.ITEM, RETURN_PEARL_ITEM_KEY,
                 new ReturnPearlItem(new Item.Properties().setId(RETURN_PEARL_ITEM_KEY)
                         .durability(64)
-                        .repairable(net.minecraft.world.item.Items.ENDER_PEARL)));
+                        .repairable(Items.ENDER_PEARL)));
         AGING_WAND_ITEM = Registry.register(BuiltInRegistries.ITEM, AGING_WAND_ITEM_KEY,
                 new AgingWandItem(new Item.Properties().setId(AGING_WAND_ITEM_KEY)
                         .durability(128)
@@ -604,7 +601,7 @@ public final class ModRegistry {
         );
 
         // 5. Creative Tab
-        CHRONOFIELD_TAB = Registry.register(
+        Registry.register(
                 BuiltInRegistries.CREATIVE_MODE_TAB,
                 id("chronofield_tab"),
                 FabricCreativeModeTab.builder()

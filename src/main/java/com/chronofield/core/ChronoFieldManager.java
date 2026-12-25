@@ -1435,7 +1435,7 @@ public final class ChronoFieldManager {
                 }
             } else if (!field.isTemporary()) {
                 // Commit forward causality snapshot for potential future Rewind (skipped for temporary orbs)
-                field.getCausalityRecorder().finishTick(level, field);
+                field.getCausalityRecorder().finishTick(field);
             }
 
             if (field.getMode() == TimeMode.LOOP) {

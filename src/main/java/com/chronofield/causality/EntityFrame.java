@@ -167,10 +167,6 @@ public final class EntityFrame {
         this.estimatedBytes = bytes;
     }
 
-    public static EntityFrame capture(Entity entity, boolean includeFullNbt) {
-        return capture(entity, null, includeFullNbt);
-    }
-
     public static EntityFrame capture(Entity entity, @Nullable EntityFrame prevFrame, boolean includeFullNbt) {
         Vec3 pos = entity.position();
         Vec3 vel = entity.getDeltaMovement();
@@ -536,11 +532,6 @@ public final class EntityFrame {
     @Nullable
     CompoundTag rawRespawnNbt() {
         return respawnNbt;
-    }
-
-    @Nullable
-    public CompoundTag respawnNbt() {
-        return respawnNbt != null ? respawnNbt.copy() : null;
     }
 
     public int estimatedBytes() {

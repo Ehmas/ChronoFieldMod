@@ -83,11 +83,6 @@ public final class TimeBuffers {
         return entry == null ? 0.0f : entry.pendingDamage;
     }
 
-    public static int getTicksRemaining(UUID playerId) {
-        BufferEntry entry = BUFFERS.get(playerId);
-        return entry == null ? 0 : entry.ticksRemaining;
-    }
-
     /**
      * From ServerLivingEntityEvents.ALLOW_DAMAGE:
      * cancels the original full hit, delivers 50% immediately through full armor/enchantment/block

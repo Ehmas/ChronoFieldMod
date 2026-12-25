@@ -3,8 +3,6 @@ package com.chronofield.causality;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.CausalityMode;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -62,10 +60,6 @@ public final class CausalityLedger {
 
         public ItemStack template() {
             return template;
-        }
-
-        public Identifier itemId() {
-            return BuiltInRegistries.ITEM.getKey(template.getItem());
         }
 
         public int count() {

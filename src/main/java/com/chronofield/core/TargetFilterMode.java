@@ -8,25 +8,19 @@ package com.chronofield.core;
  * - HOSTILES ("Host"): affects hostile mobs (Enemy), projectiles, and PrimedTnt (blocks & passive mobs unaffected)
  */
 public enum TargetFilterMode {
-    ALL("all", "All"),
-    WHITELIST("whitelist", "Only"),
-    BLACKLIST("blacklist", "Excl"),
-    HOSTILES("hostiles", "Host");
+    ALL("all"),
+    WHITELIST("whitelist"),
+    BLACKLIST("blacklist"),
+    HOSTILES("hostiles");
 
     private final String serializedName;
-    private final String shortLabel;
 
-    TargetFilterMode(String serializedName, String shortLabel) {
+    TargetFilterMode(String serializedName) {
         this.serializedName = serializedName;
-        this.shortLabel = shortLabel;
     }
 
     public String getSerializedName() {
         return serializedName;
-    }
-
-    public String getShortLabel() {
-        return shortLabel;
     }
 
     public TargetFilterMode next() {

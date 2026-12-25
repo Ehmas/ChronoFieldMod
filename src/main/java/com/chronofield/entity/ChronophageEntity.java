@@ -210,22 +210,11 @@ public class ChronophageEntity extends Monster {
         return bestRift != null ? bestRift : bestAnchor;
     }
 
-    public Vec3 getTetherCenter(@Nullable ChronoField field) {
-        if (field != null) return field.getCenter();
-        return anchor != null ? Vec3.atCenterOf(anchor) : position();
-    }
-
     public double getTetherRadius(@Nullable ChronoField field) {
         if (field != null) {
             return field.getRadius();
         }
         return UNBOUND_TETHER_RADIUS;
-    }
-
-    public boolean isWithinTether(Vec3 pos, ServerLevel level) {
-        ChronoField field = findActiveContainingField(level);
-        if (field == null) return false;
-        return field.contains(pos.x, pos.y, pos.z);
     }
 
     private boolean isValidFieldTarget(LivingEntity target, ServerLevel level) {

@@ -5,7 +5,6 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
