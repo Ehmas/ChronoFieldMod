@@ -2,6 +2,7 @@ package com.chronofield.network;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoGateBlockEntity;
+import com.chronofield.block.EraShifterBlockEntity;
 import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.HeldProjectiles;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -19,6 +20,7 @@ public final class ModNetworking {
     // The screen sends at most four updates at once; anything far beyond that is a flood
     private static final RateLimiter ANCHOR_UPDATES = new RateLimiter(20, 20);
     private static final RateLimiter GATE_UPDATES = new RateLimiter(10, 20);
+    private static final RateLimiter ERA_UPDATES = new RateLimiter(10, 20);
     private static final RateLimiter RELEASE_PRESSES = new RateLimiter(5, 20);
     private static final RateLimiter ECHO_STEP_PRESSES = new RateLimiter(6, 20);
 
@@ -27,6 +29,7 @@ public final class ModNetworking {
     public static void forgetPlayer(UUID playerId) {
         ANCHOR_UPDATES.forget(playerId);
         GATE_UPDATES.forget(playerId);
+        ERA_UPDATES.forget(playerId);
         RELEASE_PRESSES.forget(playerId);
         ECHO_STEP_PRESSES.forget(playerId);
     }
@@ -34,6 +37,7 @@ public final class ModNetworking {
     public static void clearRateLimits() {
         ANCHOR_UPDATES.clear();
         GATE_UPDATES.clear();
+        ERA_UPDATES.clear();
         RELEASE_PRESSES.clear();
         ECHO_STEP_PRESSES.clear();
     }
@@ -50,9 +54,11 @@ public final class ModNetworking {
         PayloadTypeRegistry.clientboundPlay().register(ForesightSyncPayload.TYPE, ForesightSyncPayload.STREAM_CODEC);
 
         PayloadTypeRegistry.clientboundPlay().register(OpenGateScreenPayload.TYPE, OpenGateScreenPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(OpenEraScreenPayload.TYPE, OpenEraScreenPayload.STREAM_CODEC);
 
         // C2S
         PayloadTypeRegistry.serverboundPlay().register(UpdateGatePayload.TYPE, UpdateGatePayload.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(UpdateEraPayload.TYPE, UpdateEraPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ReleaseDelayedPayload.TYPE, ReleaseDelayedPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(EchoStepPayload.TYPE, EchoStepPayload.STREAM_CODEC);
@@ -70,6 +76,25 @@ public final class ModNetworking {
                 ChronoGateBlockEntity start = gate.startGate();
                 if (start != gate && !start.mayConfigure(player)) return;
                 start.apply(payload.settings(), payload.clearRecordings());
+            });
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(UpdateEraPayload.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                if (!ERA_UPDATES.allow(player.getUUID(), context.server().getTickCount())) return;
+                ServerLevel level = player.level();
+                if (player.isSpectator() || !player.mayBuild()) return;
+                if (!level.isLoaded(payload.pos())) return;
+                if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
+                if (!(level.getBlockEntity(payload.pos()) instanceof EraShifterBlockEntity shifter)
+                        || !shifter.mayConfigure(player)) return;
+                if (payload.action() == UpdateEraPayload.Action.SHIFT) {
+                    shifter.shift(level);
+                    return;
+                }
+                shifter.apply(payload.region(), payload.outline());
+                if (payload.action() == UpdateEraPayload.Action.SAVE) shifter.save(player);
             });
         });
 

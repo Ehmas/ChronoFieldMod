@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "chronofield:block/era_shifter"
+    }
+  }
+}

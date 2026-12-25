@@ -6,6 +6,8 @@ import com.chronofield.block.ChronoAnchorBlock;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoGateBlock;
 import com.chronofield.block.ChronoGateBlockEntity;
+import com.chronofield.block.EraShifterBlock;
+import com.chronofield.block.EraShifterBlockEntity;
 import com.chronofield.block.ChronoRecorderBlock;
 import com.chronofield.block.ChronoRecorderBlockEntity;
 import com.chronofield.block.ChronoRuneBlock;
@@ -97,6 +99,8 @@ public final class ModRegistry {
     public static final ResourceKey<Item> TEMPORAL_SENSOR_ITEM_KEY = itemKey("temporal_sensor");
     public static final ResourceKey<Block> CHRONO_GATE_BLOCK_KEY = blockKey("chrono_gate");
     public static final ResourceKey<Item> CHRONO_GATE_ITEM_KEY = itemKey("chrono_gate");
+    public static final ResourceKey<Block> ERA_SHIFTER_BLOCK_KEY = blockKey("era_shifter");
+    public static final ResourceKey<Item> ERA_SHIFTER_ITEM_KEY = itemKey("era_shifter");
     public static final ResourceKey<Block> PHASE_BLOCK_KEY = blockKey("phase_block");
     public static final ResourceKey<Item> PHASE_BLOCK_ITEM_KEY = itemKey("phase_block");
     public static final ResourceKey<Block> PROJECTILE_REDIRECTOR_BLOCK_KEY = blockKey("projectile_redirector");
@@ -145,6 +149,8 @@ public final class ModRegistry {
     public static Item TEMPORAL_SENSOR_ITEM;
     public static Block CHRONO_GATE_BLOCK;
     public static Item CHRONO_GATE_ITEM;
+    public static Block ERA_SHIFTER_BLOCK;
+    public static Item ERA_SHIFTER_ITEM;
     public static Block PHASE_BLOCK;
     public static Item PHASE_BLOCK_ITEM;
     public static Block PROJECTILE_REDIRECTOR_BLOCK;
@@ -170,6 +176,7 @@ public final class ModRegistry {
     public static BlockEntityType<ChronoRecorderBlockEntity> CHRONO_RECORDER_BE;
     public static BlockEntityType<TemporalSensorBlockEntity> TEMPORAL_SENSOR_BE;
     public static BlockEntityType<ChronoGateBlockEntity> CHRONO_GATE_BE;
+    public static BlockEntityType<EraShifterBlockEntity> ERA_SHIFTER_BE;
     public static BlockEntityType<PhaseBlockEntity> PHASE_BLOCK_BE;
     public static BlockEntityType<EchoPlatformBlockEntity> ECHO_PLATFORM_BE;
     public static BlockEntityType<KineticBufferBlockEntity> KINETIC_BUFFER_BE;
@@ -290,6 +297,15 @@ public final class ModRegistry {
                         .noOcclusion()
                         .sound(BlockSoundSets.COPPER)));
 
+        ERA_SHIFTER_BLOCK = Registry.register(BuiltInRegistries.BLOCK, ERA_SHIFTER_BLOCK_KEY,
+                new EraShifterBlock(BlockBehaviour.Properties.of()
+                        .setId(ERA_SHIFTER_BLOCK_KEY)
+                        .mapColor(MapColor.COLOR_PURPLE)
+                        .strength(3.0f, 6.0f)
+                        .requiresCorrectToolForDrops()
+                        .pushReaction(PushReaction.IMMOVEABLE)
+                        .sound(BlockSoundSets.COPPER)));
+
         PROJECTILE_REDIRECTOR_BLOCK = Registry.register(BuiltInRegistries.BLOCK, PROJECTILE_REDIRECTOR_BLOCK_KEY,
                 new ProjectileRedirectorBlock(BlockBehaviour.Properties.of()
                         .setId(PROJECTILE_REDIRECTOR_BLOCK_KEY)
@@ -347,6 +363,8 @@ public final class ModRegistry {
                 new BlockItem(TEMPORAL_SENSOR_BLOCK, new Item.Properties().setId(TEMPORAL_SENSOR_ITEM_KEY).useBlockDescriptionPrefix()));
         CHRONO_GATE_ITEM = Registry.register(BuiltInRegistries.ITEM, CHRONO_GATE_ITEM_KEY,
                 new BlockItem(CHRONO_GATE_BLOCK, new Item.Properties().setId(CHRONO_GATE_ITEM_KEY).useBlockDescriptionPrefix()));
+        ERA_SHIFTER_ITEM = Registry.register(BuiltInRegistries.ITEM, ERA_SHIFTER_ITEM_KEY,
+                new BlockItem(ERA_SHIFTER_BLOCK, new Item.Properties().setId(ERA_SHIFTER_ITEM_KEY).useBlockDescriptionPrefix()));
         PHASE_BLOCK_ITEM = Registry.register(BuiltInRegistries.ITEM, PHASE_BLOCK_ITEM_KEY,
                 new BlockItem(PHASE_BLOCK, new Item.Properties().setId(PHASE_BLOCK_ITEM_KEY).useBlockDescriptionPrefix()));
         PROJECTILE_REDIRECTOR_ITEM = Registry.register(BuiltInRegistries.ITEM, PROJECTILE_REDIRECTOR_ITEM_KEY,
@@ -520,6 +538,8 @@ public final class ModRegistry {
                 FabricBlockEntityTypeBuilder.create(TemporalSensorBlockEntity::new, TEMPORAL_SENSOR_BLOCK).build());
         CHRONO_GATE_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("chrono_gate"),
                 FabricBlockEntityTypeBuilder.create(ChronoGateBlockEntity::new, CHRONO_GATE_BLOCK).build());
+        ERA_SHIFTER_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("era_shifter"),
+                FabricBlockEntityTypeBuilder.create(EraShifterBlockEntity::new, ERA_SHIFTER_BLOCK).build());
         PHASE_BLOCK_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("phase_block"),
                 FabricBlockEntityTypeBuilder.create(PhaseBlockEntity::new, PHASE_BLOCK).build());
         ECHO_PLATFORM_BE = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("echo_platform"),
@@ -611,6 +631,7 @@ public final class ModRegistry {
                             output.accept(TEMPORAL_SENSOR_ITEM);
                             output.accept(PHASE_BLOCK_ITEM);
                             output.accept(CHRONO_GATE_ITEM);
+                            output.accept(ERA_SHIFTER_ITEM);
                             output.accept(PROJECTILE_REDIRECTOR_ITEM);
                             output.accept(KINETIC_BUFFER_ITEM);
                             output.accept(CHRONO_RUNE_ITEM);

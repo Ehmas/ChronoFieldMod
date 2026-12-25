@@ -367,6 +367,16 @@ Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanl
 
 Tarif: `I C I / I A I / I R I` (I Demir Külçesi, C Saat, A Ametist Parçası, R Kızıltaş Tozu) → 2 Kronometre Kapısı.
 
+### Çağ Değiştirici (`Era Shifter`)
+Çevresindeki alanın ikinci bir halini saklar ve bir sinyalle dünyayı onunla, alttan yukarı kat kat, yer değiştirir.
+- **Sağ Tık:** yarıçap (1–16; Hayatta Kalma'da en fazla 8), yükseklik (1–32; Hayatta Kalma'da 16), dikey kaydırma (−16…16), sınır çizgisi, **Çağı kaydet** ve **Değiştir**. Alanı değiştirmek kayıtlı çağı siler (onay ister). Ayarları yalnızca sahibi ve operatörler değiştirir.
+- Her değişimde (düğme ya da redstone'un yükselen kenarı) dünyadaki bloklar saklananlarla takas edilir: arada yaptıkların bir sonraki değişimde geri gelir. Değişim sürerken gelen sinyal yok sayılır; alanın parçaları yüklü değilse bekler.
+- **Dokunulmayanlar:** blok varlığı olanlar (sandık, çapa...), kırılamazlar, pistonlar, geçitler, ekinler ve büyüyen bitkiler, sıvılar ve `chronofield:era_shifter_blacklist` etiketi. Loop alanının içindeki bloklar da atlanır.
+- **Hayatta Kalma:** kayıt bedavadır, bloklar değil. Eksik malzeme, Değiştirici'ye bitişik sandıklardan alınır (bloklar alttan üste yerleştiği için, alttan önce yukarıdan sökülecek olan malzemeyi de geçici olarak ister); yetmezse hiçbir şey olmaz ve eksikler söylenir. Artan her şey sandıklara döner. Creative oyuncunun koyduğu Değiştirici malzeme istemez.
+- Yerleşen bir bloğun içinde kalan canlılar üstüne çıkarılır.
+
+Tarif: `O C O / A E A / O C O` (O Obsidyen, C Saat, A Ametist Bloğu, E Ender Gözü).
+
 ---
 
 ## Zaman Büyüleri ve Mermi Aletleri

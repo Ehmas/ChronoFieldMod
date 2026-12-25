@@ -1,5 +1,10 @@
 package com.chronofield.client.render;
 
+import java.util.Set;
+import java.util.IdentityHashMap;
+import java.util.Collections;
+import com.chronofield.core.EraRegion;
+import com.chronofield.block.EraShifterBlockEntity;
 import com.chronofield.client.ClientFieldCache;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
@@ -55,7 +60,27 @@ public final class ChronoFieldWorldRenderer {
         }
     }
 
+    /** Era Shifters the client has loaded; gone ones are dropped while drawing their outlines. */
+    public static final Set<EraShifterBlockEntity> ERA_SHIFTERS = Collections.newSetFromMap(new IdentityHashMap<>());
+
     private ChronoFieldWorldRenderer() {}
+
+    private static void renderEraOutlines(Vec3 camPos, SubmitNodeCollector collector) {
+        if (ERA_SHIFTERS.isEmpty()) return;
+        ERA_SHIFTERS.removeIf(shifter -> shifter.isRemoved() || shifter.getLevel() != Minecraft.getInstance().level);
+        PoseStack poseStack = new PoseStack();
+        poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
+        for (EraShifterBlockEntity shifter : ERA_SHIFTERS) {
+            if (!shifter.outline()) continue;
+            EraRegion region = shifter.region();
+            BlockPos center = shifter.getBlockPos();
+            AABB box = new AABB(center.getX() - region.radius(), center.getY() + region.offset(),
+                    center.getZ() - region.radius(), center.getX() + region.radius() + 1.0,
+                    center.getY() + region.offset() + region.height(), center.getZ() + region.radius() + 1.0);
+            collector.submitCustomGeometry(poseStack, RenderTypes.linesTranslucent(), (pose, consumer) ->
+                    drawBoxEdges(pose, consumer, box, 196, 160, 255, 220, 2.5f));
+        }
+    }
 
     public static void submitFieldVisuals(LevelRenderState renderState, SubmitNodeCollector collector) {
         ClientFieldCache.ClientField[] fields = ClientFieldCache.getFieldArray();
@@ -125,6 +150,8 @@ public final class ChronoFieldWorldRenderer {
                 }
             }
         }
+
+        renderEraOutlines(camPos, collector);
 
         // 3. Render Phase Caliper Pos1/Pos2 selection preview, Chain beams, and Foresight Lens overlays
         renderCaliperOverlays(camPos, fields, collector);

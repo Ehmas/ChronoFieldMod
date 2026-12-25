@@ -21,5 +21,11 @@ public final class ChronoFieldTags {
             Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "immune_blocks")
     );
 
+    /** Blocks an Era Shifter never takes out of the world or puts into it. */
+    public static final TagKey<Block> ERA_SHIFTER_BLACKLIST = TagKey.create(
+            Registries.BLOCK,
+            Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "era_shifter_blacklist")
+    );
+
     private ChronoFieldTags() {}
 }

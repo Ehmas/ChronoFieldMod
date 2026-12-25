@@ -4,10 +4,13 @@ import com.chronofield.ChronoFieldMod;
 import com.chronofield.client.render.ChronophageModel;
 import com.chronofield.client.render.ChronophageRenderer;
 import com.chronofield.client.render.EchoPhantomRenderer;
+import com.chronofield.client.render.ChronoFieldWorldRenderer;
 import com.chronofield.client.render.ForesightRenderer;
 import com.chronofield.client.render.PhaseCaliperHud;
 import com.chronofield.client.screen.ChronoAnchorScreen;
+import com.chronofield.block.EraShifterBlockEntity;
 import com.chronofield.client.screen.ChronoGateScreen;
+import com.chronofield.client.screen.EraShifterScreen;
 import com.chronofield.core.FrozenFluids;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.EntityStasisSyncPayload;
@@ -16,6 +19,7 @@ import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.ForesightSyncPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
+import com.chronofield.network.OpenEraScreenPayload;
 import com.chronofield.network.OpenGateScreenPayload;
 import com.chronofield.network.ReleaseDelayedPayload;
 import com.chronofield.network.RewindEffectPayload;
@@ -23,6 +27,7 @@ import com.chronofield.network.RewindEntityAnimPayload;
 import com.chronofield.registry.ModRegistry;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientBlockEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -109,6 +114,13 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(OpenGateScreenPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new ChronoGateScreen(payload))));
+
+        ClientPlayNetworking.registerGlobalReceiver(OpenEraScreenPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new EraShifterScreen(payload))));
+
+        ClientBlockEntityEvents.BLOCK_ENTITY_LOAD.register((blockEntity, level) -> {
+            if (blockEntity instanceof EraShifterBlockEntity shifter) ChronoFieldWorldRenderer.ERA_SHIFTERS.add(shifter);
+        });
 
         ClientPlayNetworking.registerGlobalReceiver(RewindEffectPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> spawnRewindParticles(payload)));

@@ -8,6 +8,20 @@ import com.chronofield.core.GateRecording;
 import com.chronofield.core.TimeMode;
 import com.chronofield.feature.ReturnPearls;
 import com.chronofield.feature.SyncLinks;
+import com.chronofield.core.EraRegion;
+import com.chronofield.core.EraRules;
+import com.chronofield.core.EraStorage;
+import com.chronofield.core.MaterialLedger;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Direction;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import org.junit.jupiter.api.BeforeAll;
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.phys.Vec3;
@@ -192,5 +206,115 @@ public class V18FeaturesTest {
         assertEquals(Vec3i.ZERO, sphere(0, 0, 0, 0));
         assertEquals(Vec3i.ZERO, sphere(Double.NaN, 3, 3, 3));
         assertEquals(Vec3i.ZERO, box(Double.NaN, Double.NaN, Double.NaN, 3, 3, 3));
+    }
+
+    // ---- F6: Era Shifter ----
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @Test
+    void eraRegionNumbersPositionsBottomUp() {
+        EraRegion region = new EraRegion(2, 3, -1);
+        BlockPos center = new BlockPos(10, 64, -10);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int lastY = Integer.MIN_VALUE;
+        for (int i = 0; i < region.volume(); i++) {
+            region.position(center, i, pos);
+            assertEquals(i, region.index(center, pos));
+            assertTrue(pos.getY() >= lastY);
+            lastY = pos.getY();
+        }
+        assertEquals(-1, region.index(center, center.above(2)));
+        assertEquals(-1, region.index(center, center.east(3)));
+        assertEquals(new EraRegion(16, 32, 16), new EraRegion(99, 99, 99));
+        assertTrue(region.intersects(center, region, center.east(4)));
+        assertFalse(region.intersects(center, region, center.east(5)));
+        assertFalse(region.intersects(center, region, center.above(3)));
+    }
+
+    @Test
+    void eraStorageRoundTripsAndRejectsCorruption() {
+        EraStorage<String> storage = new EraStorage<>(5, "air");
+        storage.set(1, "stone");
+        storage.set(4, "dirt");
+        storage.set(2, "stone");
+        EraStorage<String> loaded = EraStorage.decode(storage.palette(), storage.encode(), 5);
+        assertNotNull(loaded);
+        for (int i = 0; i < 5; i++) assertEquals(storage.get(i), loaded.get(i));
+        byte[] bytes = storage.encode();
+        assertNull(EraStorage.decode(storage.palette(), bytes, 6));
+        assertNull(EraStorage.decode(List.of("air"), bytes, 5));
+        assertNull(EraStorage.decode(List.of(), bytes, 5));
+        assertNull(EraStorage.decode(storage.palette(), Arrays.copyOf(bytes, bytes.length - 1), 5));
+        bytes[0]++;
+        assertNull(EraStorage.decode(storage.palette(), bytes, 5));
+        assertTrue(new EraStorage<>(new EraRegion(16, 32, 0).volume(), "air").encode().length <= 150_000);
+    }
+
+    @Test
+    void eraCostCountsWhatAStateIsMadeOf() {
+        assertEquals(0, EraRules.count(Blocks.AIR.defaultBlockState()));
+        assertEquals(1, EraRules.count(Blocks.STONE.defaultBlockState()));
+        BlockState slab = Blocks.STONE_SLAB.defaultBlockState();
+        assertEquals(2, EraRules.count(slab.setValue(BlockStateProperties.SLAB_TYPE, SlabType.DOUBLE)));
+        assertEquals(3, EraRules.count(Blocks.CANDLE.defaultBlockState().setValue(BlockStateProperties.CANDLES, 3)));
+        assertEquals(4, EraRules.count(Blocks.SEA_PICKLE.defaultBlockState().setValue(BlockStateProperties.PICKLES, 4)));
+        assertEquals(5, EraRules.count(Blocks.SNOW.defaultBlockState().setValue(BlockStateProperties.LAYERS, 5)));
+        assertEquals(2, EraRules.count(Blocks.PINK_PETALS.defaultBlockState().setValue(BlockStateProperties.FLOWER_AMOUNT, 2)));
+        assertEquals(3, EraRules.count(Blocks.LEAF_LITTER.defaultBlockState().setValue(BlockStateProperties.SEGMENT_AMOUNT, 3)));
+        assertEquals(2, EraRules.count(Blocks.GLOW_LICHEN.defaultBlockState()
+                .setValue(BlockStateProperties.NORTH, true).setValue(BlockStateProperties.DOWN, true)));
+        BlockState door = Blocks.OAK_DOOR.defaultBlockState();
+        assertEquals(1, EraRules.count(door));
+        assertEquals(0, EraRules.count(door.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)));
+        assertEquals(Direction.UP, EraRules.partner(door));
+        assertNull(EraRules.partner(Blocks.STONE.defaultBlockState()));
+    }
+
+    @Test
+    void eraMovesOnlyWhatCannotCreateValue() {
+        for (var block : List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.STONE, Blocks.OAK_DOOR, Blocks.BED.red(),
+                Blocks.TORCH, Blocks.WALL_TORCH, Blocks.REDSTONE_WALL_TORCH, Blocks.REDSTONE_WIRE, Blocks.TRIPWIRE,
+                Blocks.OAK_STAIRS, Blocks.PISTON, Blocks.GLOW_LICHEN, Blocks.SAND)) {
+            assertTrue(EraRules.isEligible(block.defaultBlockState()), () -> block + " should move");
+        }
+        for (var block : List.of(Blocks.WHEAT, Blocks.CHEST, Blocks.BEDROCK, Blocks.WATER, Blocks.LAVA, Blocks.FIRE,
+                Blocks.LAVA_CAULDRON, Blocks.WATER_CAULDRON, Blocks.POWDER_SNOW, Blocks.SEAGRASS, Blocks.KELP_PLANT,
+                Blocks.CAKE, Blocks.COMPOSTER, Blocks.ATTACHED_MELON_STEM, Blocks.PISTON_HEAD, Blocks.MOVING_PISTON,
+                Blocks.NETHER_PORTAL, Blocks.OAK_SAPLING, Blocks.TURTLE_EGG, Blocks.RESPAWN_ANCHOR)) {
+            assertFalse(EraRules.isEligible(block.defaultBlockState()), () -> block + " should stay");
+        }
+        assertFalse(EraRules.isEligible(Blocks.PISTON.defaultBlockState().setValue(BlockStateProperties.EXTENDED, true)));
+        BlockState wet = Blocks.STONE_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true);
+        assertFalse(EraRules.placed(wet, Blocks.AIR.defaultBlockState()).getValue(BlockStateProperties.WATERLOGGED));
+        assertTrue(EraRules.placed(wet, Blocks.WATER.defaultBlockState()).getValue(BlockStateProperties.WATERLOGGED));
+        assertFalse(EraRules.placed(Blocks.STONE_BUTTON.defaultBlockState().setValue(BlockStateProperties.POWERED, true),
+                Blocks.AIR.defaultBlockState()).getValue(BlockStateProperties.POWERED));
+    }
+
+    @Test
+    void eraLedgerNeverGoesBelowZeroAndPlansThePeak() {
+        MaterialLedger<String> ledger = new MaterialLedger<>();
+        assertFalse(ledger.trade(Map.of(), Map.of("stone", 1)));
+        ledger.add("stone", 2);
+        assertFalse(ledger.trade(Map.of("planks", 1), Map.of("stone", 3)));
+        assertEquals(2, ledger.count("stone"));
+        assertEquals(0, ledger.count("planks"));
+        assertTrue(ledger.trade(Map.of("stone", 1, "planks", 1), Map.of("stone", 3)));
+        assertEquals(Map.of("planks", 1), ledger.entries());
+
+        Map<String, Integer> balance = new HashMap<>();
+        Map<String, Integer> needed = new HashMap<>();
+        // Placed twice before it is taken out three times: two are needed although one is left over
+        MaterialLedger.plan(balance, needed, Map.of(), Map.of("stone", 1));
+        MaterialLedger.plan(balance, needed, Map.of(), Map.of("stone", 1));
+        MaterialLedger.plan(balance, needed, Map.of("stone", 3), Map.of("planks", 1));
+        assertEquals(Map.of("stone", 2, "planks", 1), needed);
+        assertEquals(1, balance.get("stone"));
     }
 }

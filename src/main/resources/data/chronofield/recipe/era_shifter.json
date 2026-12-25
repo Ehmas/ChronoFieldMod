@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "OCO",
+    "AEA",
+    "OCO"
+  ],
+  "key": {
+    "O": "minecraft:obsidian",
+    "C": "minecraft:clock",
+    "A": "minecraft:amethyst_block",
+    "E": "minecraft:ender_eye"
+  },
+  "result": {
+    "id": "chronofield:era_shifter",
+    "count": 1
+  }
+}

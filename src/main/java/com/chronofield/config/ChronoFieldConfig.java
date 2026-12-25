@@ -2,6 +2,7 @@ package com.chronofield.config;
 
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.core.CausalityMode;
+import com.chronofield.core.EraRegion;
 import com.chronofield.core.OverlapRule;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -62,6 +63,11 @@ public class ChronoFieldConfig {
     // Return Pearl
     public int returnPearlDelayTicks = 80;         // 4 seconds away
     public int returnPearlCooldownTicks = 200;     // 10 seconds, doubled when the return is cancelled
+
+    // Era Shifter
+    public boolean enableEraShifter = true;
+    public int eraShifterMaxSurvivalRadius = 8;
+    public int eraShifterMaxCreativeRadius = 16;
 
     // Chrono Arrow
     public int chronoArrowStasisTicks = 60;        // 3 seconds
@@ -143,6 +149,8 @@ public class ChronoFieldConfig {
         hourglassTimeScale = Double.isFinite(hourglassTimeScale) ? Math.clamp(hourglassTimeScale, 0.05, 0.9) : 0.25;
         returnPearlDelayTicks = Math.clamp(returnPearlDelayTicks, 20, 600);
         returnPearlCooldownTicks = Math.clamp(returnPearlCooldownTicks, 0, 36000);
+        eraShifterMaxSurvivalRadius = Math.clamp(eraShifterMaxSurvivalRadius, EraRegion.MIN_RADIUS, EraRegion.MAX_RADIUS);
+        eraShifterMaxCreativeRadius = Math.clamp(eraShifterMaxCreativeRadius, eraShifterMaxSurvivalRadius, EraRegion.MAX_RADIUS);
         chronoArrowStasisTicks = Math.clamp(chronoArrowStasisTicks, 1, 1200);
         recallRodCooldownTicks = Math.clamp(recallRodCooldownTicks, 0, 600);
         chronoRuneCooldownTicks = Math.clamp(chronoRuneCooldownTicks, 0, 1200);

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "chronofield:block/era_shifter_top",
+    "side": "chronofield:block/era_shifter_side"
+  }
+}

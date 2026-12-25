@@ -8,6 +8,7 @@
     "chronofield:temporal_sensor",
     "chronofield:phase_block",
     "chronofield:chrono_gate",
+    "chronofield:era_shifter",
     "chronofield:projectile_redirector",
     "chronofield:kinetic_buffer",
     "chronofield:chrono_rune",

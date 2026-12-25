@@ -21,6 +21,7 @@ import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.feature.ChronoGates;
+import com.chronofield.feature.EraShifting;
 import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.EchoVials;
 import com.chronofield.feature.FastForwardEffects;
@@ -397,6 +398,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             ChronoFieldManager.clearAll();
+            EraShifting.clearAll();
             FluxRelayBlockEntity.clearAll();
             TemporalCapacitorBlockEntity.clearAll();
             TimeSiphons.clearAll();

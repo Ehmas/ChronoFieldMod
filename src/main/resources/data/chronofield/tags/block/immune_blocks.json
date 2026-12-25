@@ -14,6 +14,7 @@
     "chronofield:temporal_sensor",
     "chronofield:phase_block",
     "chronofield:chrono_gate",
+    "chronofield:era_shifter",
     "chronofield:chrono_rune",
     "chronofield:temporal_bell"
   ]

@@ -19,6 +19,22 @@ import com.chronofield.core.FieldShape;
 import com.chronofield.core.TimeMode;
 import com.chronofield.network.UpdateAnchorPayload;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.block.EraShifterBlockEntity;
+import com.chronofield.client.screen.EraShifterScreen;
+import com.chronofield.core.EraRegion;
+import com.chronofield.core.EraRules;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LeafLitterBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -51,6 +67,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.monster.zombie.Husk;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 
@@ -79,7 +96,8 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         boolean pearl = all || filter.contains("return");
         boolean sync = all || filter.contains("sync");
         boolean gate = all || filter.contains("gate");
-        if (!offset && !phase && !pearl && !sync && !gate) return;
+        boolean era = all || filter.contains("era");
+        if (!offset && !phase && !pearl && !sync && !gate && !era) return;
         this.context = context;
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
@@ -89,6 +107,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             if (pearl) testReturnPearl();
             if (sync) testSyncArrow();
             if (gate) testChronoGate();
+            if (era) testEraShifter();
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV18GameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -1242,5 +1261,469 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             check(seen[i] != null && seen[i].distanceTo(expected) < 0.3, "ghost off the path at tick " + i + ": " + seen[i]);
         }
         check(seen[0] != null && Math.abs(seen[0].x - GATE_START.getX() - 0.5) <= 0.8, "ghost did not set off at the start: " + seen[0]);
+    }
+
+    // ---- F6: Era Shifter ----
+
+    private static final BlockPos ERA = new BlockPos(4200, 80, 4200);
+    private static final EraRegion ERA_REGION = new EraRegion(3, 6, 0);
+    /** Where the materials of a Survival shifter wait. */
+    private static final BlockPos ERA_CHEST = ERA.north();
+
+    private static BlockPos at(int x, int y, int z) {
+        return ERA.offset(x, y, z);
+    }
+
+    private static EraShifterBlockEntity shifter(ServerLevel level) {
+        return (EraShifterBlockEntity) level.getBlockEntity(ERA);
+    }
+
+    private static void put(ServerLevel level, BlockPos pos, BlockState state) {
+        level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
+    }
+
+    /** A flat floor, empty air above it and a fresh shifter placed by the player in their current mode. */
+    private void resetEra(GameType mode) {
+        server((level, player) -> {
+            player.setGameMode(mode);
+            player.getInventory().clearContent();
+            // Within reach of the packets, on the floor built below
+            player.teleportTo(level, ERA.getX() + 0.5, ERA.getY(), ERA.getZ() + 5.5, Set.of(), 180.0f, 10.0f, true);
+            for (BlockPos p : BlockPos.betweenClosed(at(-6, -1, -6), at(6, 9, 6))) {
+                if (level.getBlockEntity(p) instanceof Container container) container.clearContent();
+                put(level, p, p.getY() == ERA.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState());
+            }
+            level.getEntitiesOfClass(ItemEntity.class, new AABB(ERA).inflate(12)).forEach(Entity::discard);
+            level.setBlockAndUpdate(ERA, ModRegistry.ERA_SHIFTER_BLOCK.defaultBlockState());
+            shifter(level).setPlacer(player);
+            shifter(level).apply(ERA_REGION, true);
+        });
+        context.waitTicks(2);
+    }
+
+    private static Map<BlockPos, BlockState> buildingA() {
+        Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
+        for (int y = 0; y < 3; y++) {
+            for (int z = -1; z <= 1; z++) blocks.put(at(-2, y, z), Blocks.STONE.defaultBlockState());
+        }
+        blocks.put(at(-1, 1, 0), Blocks.WALL_TORCH.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST));
+        BlockState door = Blocks.OAK_DOOR.defaultBlockState();
+        blocks.put(at(2, 0, 2), door);
+        blocks.put(at(2, 1, 2), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        BlockState bed = Blocks.BED.red().defaultBlockState().setValue(BedBlock.FACING, Direction.EAST);
+        blocks.put(at(1, 0, -2), bed);
+        blocks.put(at(2, 0, -2), bed.setValue(BedBlock.PART, BedPart.HEAD));
+        blocks.put(at(0, 0, 2), Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE));
+        blocks.put(at(1, 0, 1), Blocks.CANDLE.defaultBlockState().setValue(BlockStateProperties.CANDLES, 3));
+        blocks.put(at(1, 0, 0), Blocks.LEAF_LITTER.defaultBlockState().setValue(BlockStateProperties.SEGMENT_AMOUNT, 3));
+        // Stone high up in one era and low in the other has to be in hand before the sweep starts
+        blocks.put(at(3, 5, 3), Blocks.STONE.defaultBlockState());
+        return blocks;
+    }
+
+    private static Map<BlockPos, BlockState> buildingB() {
+        Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
+        for (int y = 0; y < 4; y++) blocks.put(at(-2, y, 0), Blocks.OAK_PLANKS.defaultBlockState());
+        blocks.put(at(2, 0, 2), Blocks.OAK_PLANKS.defaultBlockState());
+        blocks.put(at(3, 0, 3), Blocks.STONE.defaultBlockState());
+        blocks.put(at(0, 5, 0), Blocks.GLASS.defaultBlockState());
+        blocks.put(at(3, 5, -3), Blocks.OAK_PLANKS.defaultBlockState());
+        return blocks;
+    }
+
+    /** Makes the region (chest and shifter aside) hold exactly these blocks. */
+    private void build(Map<BlockPos, BlockState> blocks) {
+        server((level, player) -> {
+            BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+            for (int i = 0; i < ERA_REGION.volume(); i++) {
+                ERA_REGION.position(ERA, i, p);
+                if (!level.getBlockState(p).hasBlockEntity()) {
+                    put(level, p, blocks.getOrDefault(p, Blocks.AIR.defaultBlockState()));
+                }
+            }
+        });
+    }
+
+    private void checkBuilt(Map<BlockPos, BlockState> blocks, String when) {
+        server((level, player) -> {
+            BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+            for (int i = 0; i < ERA_REGION.volume(); i++) {
+                ERA_REGION.position(ERA, i, p);
+                BlockState now = level.getBlockState(p);
+                if (now.hasBlockEntity()) continue;
+                BlockState wanted = blocks.getOrDefault(p, Blocks.AIR.defaultBlockState());
+                if (now != wanted) {
+                    check(false, when + ": " + p.subtract(ERA) + " is " + now + " instead of " + wanted);
+                    return;
+                }
+            }
+        });
+    }
+
+    /** Every material there is around the shifter: blocks, containers, drops, the player and the ledger. */
+    private Map<Item, Integer> materials() {
+        return compute((level, player) -> {
+            Map<Item, Integer> count = new HashMap<>();
+            AABB area = new AABB(ERA).inflate(12);
+            for (BlockPos p : BlockPos.betweenClosed(at(-5, 0, -5), at(5, 8, 5))) {
+                BlockState state = level.getBlockState(p);
+                if (!state.isAir()) add(count, state.getBlock().asItem(), EraRules.count(state));
+                if (level.getBlockEntity(p) instanceof Container container) {
+                    for (int i = 0; i < container.getContainerSize(); i++) add(count, container.getItem(i));
+                }
+            }
+            level.getEntitiesOfClass(ItemEntity.class, area).forEach(item -> add(count, item.getItem()));
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) add(count, player.getInventory().getItem(i));
+            if (level.getBlockEntity(ERA) instanceof EraShifterBlockEntity shifter) {
+                shifter.credit().entries().forEach((item, amount) -> add(count, item, amount));
+            }
+            return count;
+        });
+    }
+
+    private static void add(Map<Item, Integer> count, ItemStack stack) {
+        if (!stack.isEmpty()) add(count, stack.getItem(), stack.getCount());
+    }
+
+    private static void add(Map<Item, Integer> count, Item item, int amount) {
+        if (amount > 0) count.merge(item, amount, Integer::sum);
+    }
+
+    private void stockChest() {
+        server((level, player) -> {
+            put(level, ERA_CHEST, Blocks.CHEST.defaultBlockState());
+            Container chest = (Container) level.getBlockEntity(ERA_CHEST);
+            Item[] items = {Items.STONE, Items.TORCH, Items.OAK_DOOR, Items.BED.red(), Items.STONE_SLAB,
+                    Items.CANDLE, Items.LEAF_LITTER, Items.OAK_PLANKS, Items.GLASS};
+            for (int i = 0; i < items.length; i++) chest.setItem(i, new ItemStack(items[i], items[i].getDefaultMaxStackSize()));
+        });
+    }
+
+    private void shift() {
+        server((level, player) -> shifter(level).shift(level));
+    }
+
+    private boolean sweeping() {
+        return compute((level, player) -> shifter(level).sweeping());
+    }
+
+    private void finishSweep() {
+        for (int i = 0; i < 200 && sweeping(); i++) context.waitTicks(1);
+        check(!sweeping(), "the sweep never ended");
+        context.waitTicks(2);
+    }
+
+    private void pulseEra() {
+        server((level, player) -> level.setBlockAndUpdate(ERA.below(), Blocks.REDSTONE_BLOCK.defaultBlockState()));
+        context.waitTicks(1);
+        server((level, player) -> level.setBlockAndUpdate(ERA.below(), Blocks.SMOOTH_STONE.defaultBlockState()));
+    }
+
+    /** Survival shifter holding {@code buildingA}, with {@code buildingB} standing and a stocked chest. */
+    private Map<Item, Integer> survivalEra() {
+        resetEra(GameType.SURVIVAL);
+        build(buildingA());
+        server((level, player) -> shifter(level).save(player));
+        build(buildingB());
+        stockChest();
+        context.waitTicks(3);
+        return materials();
+    }
+
+    private void testEraShifter() {
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(level, ERA.getX() + 0.5, ERA.getY() + 1, ERA.getZ() + 5.5, Set.of(), 180.0f, 10.0f, true);
+        });
+        context.waitTicks(30);
+        testEraCreative();
+        testEraSurvival();
+        testEraInterference();
+        testEraFields();
+        testEraLargest();
+    }
+
+    private void openEraScreen() {
+        server((level, player) -> player.gameMode.useItemOn(player, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(ERA), Direction.UP, ERA, false)));
+        context.waitForScreen(EraShifterScreen.class);
+        context.waitTicks(2);
+    }
+
+    private void testEraCreative() {
+        resetEra(GameType.CREATIVE);
+        build(buildingA());
+        server((level, player) -> {
+            put(level, at(0, 0, -3), Blocks.CHEST.defaultBlockState());
+            ((Container) level.getBlockEntity(at(0, 0, -3))).setItem(4, new ItemStack(Items.DIAMOND, 7));
+        });
+        context.waitTicks(3);
+
+        // The screen's buttons save and shift through the payloads
+        openEraScreen();
+        context.takeScreenshot("v18_era_screen");
+        context.clickScreenButton("Save era");
+        context.waitTicks(5);
+        server((level, player) -> check(shifter(level).era() != null, "Save era stored nothing"));
+        server((level, player) -> {
+            check(shifter(level).getUpdateTag(level.registryAccess()).keySet()
+                    .equals(Set.of("Radius", "Height", "Offset", "Outline")), "the update tag holds more than the outline");
+        });
+        build(buildingB());
+        openEraScreen();
+        context.clickScreenButton("Shift");
+        for (int i = 0; i < 10 && compute((level, player) -> !level.getBlockState(at(-2, 0, 0)).is(Blocks.STONE)); i++) {
+            context.waitTicks(1);
+        }
+        server((level, player) -> {
+            check(level.getBlockState(at(-2, 0, 0)).is(Blocks.STONE), "the bottom layer was not first");
+            check(level.getBlockState(at(0, 5, 0)).is(Blocks.GLASS), "the top layer changed too early");
+        });
+        finishSweep();
+        checkBuilt(buildingA(), "first shift");
+        pulseEra();
+        finishSweep();
+        checkBuilt(buildingB(), "shift back by redstone");
+        shift();
+        finishSweep();
+        checkBuilt(buildingA(), "third shift");
+        server((level, player) -> {
+            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(ERA).inflate(12)).isEmpty(), "a shift dropped items");
+            check(level.getBlockEntity(at(0, 0, -3)) instanceof ChestBlockEntity chest
+                    && chest.getItem(4).is(Items.DIAMOND) && chest.getItem(4).getCount() == 7, "the chest was touched");
+        });
+
+        // Progress that would come back for free is left alone
+        build(Map.of(at(0, 0, 0), Blocks.WHEAT.defaultBlockState().setValue(BlockStateProperties.AGE_7, 7)));
+        server((level, player) -> shifter(level).save(player));
+        build(Map.of());
+        shift();
+        finishSweep();
+        checkBuilt(Map.of(), "ripe wheat");
+
+        // Whoever ends up inside a block is put on top of it
+        build(Map.of(at(1, 0, 1), Blocks.STONE.defaultBlockState(), at(-1, 0, -1), Blocks.STONE.defaultBlockState(),
+                at(-1, 1, -1), Blocks.STONE.defaultBlockState()));
+        server((level, player) -> shifter(level).save(player));
+        build(Map.of());
+        UUID husk = compute((level, player) -> {
+            Husk mob = EntityTypes.HUSK.create(level, EntitySpawnReason.COMMAND);
+            mob.setNoAi(true);
+            mob.setPos(ERA.getX() - 0.5, ERA.getY(), ERA.getZ() - 0.5);
+            level.addFreshEntity(mob);
+            player.teleportTo(level, ERA.getX() + 1.5, ERA.getY(), ERA.getZ() + 1.5, Set.of(), 180.0f, 10.0f, true);
+            return mob.getUUID();
+        });
+        context.waitTicks(3);
+        shift();
+        finishSweep();
+        server((level, player) -> {
+            check(player.getY() >= ERA.getY() + 1 && level.noCollision(player), "the player is stuck: " + player.position());
+            Entity mob = level.getEntity(husk);
+            check(mob != null && mob.getY() >= ERA.getY() + 2 && level.noCollision(mob), "the husk is stuck");
+            if (mob != null) mob.discard();
+        });
+    }
+
+    private void testEraSurvival() {
+        // Missing materials: nothing happens at all
+        resetEra(GameType.SURVIVAL);
+        build(buildingA());
+        server((level, player) -> shifter(level).save(player));
+        build(buildingB());
+        server((level, player) -> {
+            put(level, ERA_CHEST, Blocks.CHEST.defaultBlockState());
+            ((Container) level.getBlockEntity(ERA_CHEST)).setItem(0, new ItemStack(Items.STONE, 64));
+        });
+        context.waitTicks(3);
+        Map<Item, Integer> before = materials();
+        shift();
+        check(!sweeping(), "a shift started without materials");
+        context.waitTicks(3);
+        checkBuilt(buildingB(), "unpaid shift");
+        check(materials().equals(before), "an unpaid shift took materials");
+
+        Map<Item, Integer> total = survivalEra();
+        for (int i = 1; i <= 4; i++) {
+            shift();
+            check(sweeping(), "shift " + i + " did not start");
+            finishSweep();
+            checkBuilt(i % 2 == 1 ? buildingA() : buildingB(), "survival shift " + i);
+            Map<Item, Integer> now = materials();
+            check(now.equals(total), "shift " + i + " changed the materials: " + total + " -> " + now);
+            server((level, player) -> check(shifter(level).credit().isEmpty()
+                    && level.getEntitiesOfClass(ItemEntity.class, new AABB(ERA).inflate(12)).isEmpty(),
+                    "materials left in the ledger or on the ground"));
+        }
+    }
+
+    private void testEraInterference() {
+        // Blocks broken behind and ahead of the sweep, a second signal and a save and load, all mid-way
+        Map<Item, Integer> total = survivalEra();
+        shift();
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(level.destroyBlock(at(0, 0, 2), true), "nothing to break behind the sweep");
+            check(level.destroyBlock(at(3, 5, -3), true), "nothing to break ahead of the sweep");
+        });
+        pulseEra();
+        server((level, player) -> {
+            EraShifterBlockEntity old = shifter(level);
+            int cursor = old.cursor();
+            check(cursor > 0 && cursor < ERA_REGION.volume(), "not mid-sweep: " + cursor);
+            BlockEntity copy = BlockEntity.loadStatic(ERA, old.getBlockState(),
+                    old.saveWithFullMetadata(level.registryAccess()), level.registryAccess());
+            level.removeBlockEntity(ERA);
+            level.setBlockEntity(copy);
+            check(shifter(level) != old && shifter(level).cursor() == cursor
+                    && shifter(level).credit().entries().equals(old.credit().entries()), "the sweep did not survive a load");
+        });
+        finishSweep();
+        Map<BlockPos, BlockState> expected = buildingA();
+        expected.remove(at(0, 0, 2));
+        checkBuilt(expected, "disturbed shift");
+        check(materials().equals(total), "a disturbed shift changed the materials: " + total + " -> " + materials());
+
+        // A second shifter over the same ground waits its turn
+        BlockPos other = at(5, 0, 0);
+        server((level, player) -> {
+            level.setBlockAndUpdate(other, ModRegistry.ERA_SHIFTER_BLOCK.defaultBlockState());
+            EraShifterBlockEntity second = (EraShifterBlockEntity) level.getBlockEntity(other);
+            second.setPlacer(player);
+            second.apply(ERA_REGION, false);
+            second.save(player);
+            shifter(level).shift(level);
+            second.shift(level);
+            check(!second.sweeping(), "two sweeps overlapped");
+            level.removeBlock(other, false);
+        });
+        finishSweep();
+
+        // Breaking the shifter mid-sweep drops what it holds
+        total = survivalEra();
+        shift();
+        context.waitTicks(2);
+        server((level, player) -> {
+            check(!shifter(level).credit().isEmpty(), "no credit to drop");
+            level.destroyBlock(ERA, true);
+        });
+        context.waitTicks(3);
+        check(materials().equals(total), "breaking mid-sweep changed the materials: " + total + " -> " + materials());
+    }
+
+    private void testEraFields() {
+        AABB around = new AABB(ERA).inflate(8);
+        Map<Item, Integer> total = survivalEra();
+        server((level, player) -> ChronoFieldManager.get(level)
+                .createBoxField("v18_era_rewind", around, TimeMode.DILATION, 1.0, true));
+        context.waitTicks(5);
+        shift();
+        finishSweep();
+        server((level, player) -> ChronoFieldManager.get(level).getField("v18_era_rewind").setMode(TimeMode.REWIND));
+        context.waitTicks(30);
+        server((level, player) -> ChronoFieldManager.get(level).removeField("v18_era_rewind"));
+        checkBuilt(buildingA(), "a Rewind after a shift");
+        check(materials().equals(total), "a Rewind after a shift changed the materials: " + total + " -> " + materials());
+
+        // A Loop would give back whatever changed inside it, so its blocks stay put
+        total = survivalEra();
+        server((level, player) -> ChronoFieldManager.get(level)
+                .createBoxField("v18_era_loop", new AABB(at(3, 5, -3)), TimeMode.LOOP, 1.0, true));
+        context.waitTicks(5);
+        shift();
+        finishSweep();
+        server((level, player) -> {
+            check(level.getBlockState(at(3, 5, -3)).is(Blocks.OAK_PLANKS), "a block in a Loop was swapped");
+            ChronoFieldManager.get(level).removeField("v18_era_loop");
+        });
+        check(materials().equals(total), "a Loop changed the materials: " + total + " -> " + materials());
+    }
+
+    /** The biggest region there is: every position differs. Also the half-way picture. */
+    private void testEraLargest() {
+        resetEra(GameType.CREATIVE);
+        EraRegion largest = new EraRegion(16, 32, 0);
+        server((level, player) -> {
+            player.teleportTo(level, ERA.getX() + 0.5, ERA.getY() + 30, ERA.getZ() + 44.5, Set.of(), 180.0f, 22.0f, true);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+            shifter(level).apply(largest, true);
+            buildTower(level, Blocks.BRICKS.defaultBlockState(), 9, 26);
+        });
+        context.waitTicks(40);
+        server((level, player) -> {
+            long started = System.nanoTime();
+            shifter(level).save(player);
+            double millis = (System.nanoTime() - started) / 1.0e6;
+            ChronoFieldMod.LOGGER.info("[V18Test] Save era of {} positions: {} ms", largest.volume(), millis);
+            check(millis < 50.0, "Save era stalled for " + millis + " ms");
+            buildTower(level, Blocks.PRISMARINE.defaultBlockState(), 13, 14);
+        });
+        context.waitTicks(40);
+        shift();
+        measureSweep("towers", 14);
+        server((level, player) -> {
+            check(level.getBlockState(at(9, 20, 0)).is(Blocks.BRICKS), "the tower did not come back");
+            check(level.getBlockState(at(13, 5, 0)).isAir(), "the other tower is still there");
+            buildTower(level, Blocks.AIR.defaultBlockState(), 9, 26);
+            shifter(level).save(player);
+            for (BlockPos p : BlockPos.betweenClosed(at(-16, 0, -16), at(16, 31, 16))) {
+                if (!level.getBlockState(p).hasBlockEntity()) put(level, p, Blocks.STONE.defaultBlockState());
+            }
+        });
+        context.waitTicks(40);
+        shift();
+        measureSweep("every block", -1);
+        server((level, player) -> {
+            check(level.getBlockState(at(16, 31, 16)).isAir(), "the last position was not swapped");
+            // What a Survival shifter has to work out before it starts, on its largest region
+            player.setGameMode(GameType.SURVIVAL);
+            shifter(level).setPlacer(player);
+            shifter(level).apply(new EraRegion(8, 16, 0), false);
+            for (BlockPos p : BlockPos.betweenClosed(at(-8, 0, -8), at(8, 15, 8))) {
+                if (!level.getBlockState(p).hasBlockEntity()) put(level, p, Blocks.STONE.defaultBlockState());
+            }
+            shifter(level).save(player);
+            for (BlockPos p : BlockPos.betweenClosed(at(-8, 0, -8), at(8, 15, 8))) {
+                if (!level.getBlockState(p).hasBlockEntity()) put(level, p, Blocks.DIRT.defaultBlockState());
+            }
+            long started = System.nanoTime();
+            shifter(level).shift(level);
+            double millis = (System.nanoTime() - started) / 1.0e6;
+            ChronoFieldMod.LOGGER.info("[V18Test] Planning the largest Survival shift: {} ms", millis);
+            check(!shifter(level).sweeping() && millis < 50.0, "planning stalled or started unpaid: " + millis + " ms");
+            player.setGameMode(GameType.CREATIVE);
+            level.removeBlock(ERA, false);
+            player.getAbilities().flying = false;
+            player.onUpdateAbilities();
+        });
+    }
+
+    private void measureSweep(String name, int screenshotAt) {
+        double worst = 0.0;
+        double sum = 0.0;
+        int ticks = 0;
+        while (sweeping() && ticks < 400) {
+            context.waitTicks(1);
+            double millis = sp.getServer().computeOnServer(server ->
+                    server.getTickTimesNanos()[Math.floorMod(server.getTickCount() - 1, 100)] / 1.0e6);
+            worst = Math.max(worst, millis);
+            sum += millis;
+            if (++ticks == screenshotAt) context.takeScreenshot("v18_era_sweep");
+        }
+        ChronoFieldMod.LOGGER.info("[V18Test] Largest sweep, {}: {} ticks, worst server tick {} ms, average {} ms",
+                name, ticks, worst, sum / ticks);
+        check(!sweeping(), "the largest sweep never ended");
+    }
+
+    /** A hollow square tower around the shifter. */
+    private static void buildTower(ServerLevel level, BlockState wall, int half, int height) {
+        for (BlockPos p : BlockPos.betweenClosed(at(-16, 0, -16), at(16, 31, 16))) {
+            if (level.getBlockState(p).hasBlockEntity()) continue;
+            boolean onWall = Math.max(Math.abs(p.getX() - ERA.getX()), Math.abs(p.getZ() - ERA.getZ())) == half;
+            put(level, p, onWall && p.getY() < ERA.getY() + height ? wall : Blocks.AIR.defaultBlockState());
+        }
     }
 }
