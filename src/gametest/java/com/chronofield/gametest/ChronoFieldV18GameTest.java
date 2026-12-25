@@ -1,6 +1,24 @@
 package com.chronofield.gametest;
 
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import com.chronofield.ChronoFieldMod;
+import com.chronofield.core.GateRecording;
+import com.chronofield.network.UpdateGatePayload;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ServerboundPickItemFromBlockPacket;
+import net.minecraft.server.permissions.Permissions;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.entity.animal.equine.Horse;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.level.storage.TagValueInput;
+import java.util.Properties;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoGateBlock;
 import com.chronofield.block.ChronoGateBlockEntity;
@@ -84,6 +102,8 @@ import java.util.function.BiFunction;
 public class ChronoFieldV18GameTest implements FabricClientGameTest {
     private ClientGameTestContext context;
     private TestSingleplayerContext sp;
+    /** The server under test: the singleplayer one, or a dedicated one. */
+    private TestServerContext host;
     private final List<String> failures = new ArrayList<>();
     private String phaseField;
 
@@ -97,10 +117,12 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         boolean sync = all || filter.contains("sync");
         boolean gate = all || filter.contains("gate");
         boolean era = all || filter.contains("era");
-        if (!offset && !phase && !pearl && !sync && !gate && !era) return;
+        boolean mp = all || filter.contains("mp");
+        boolean features = offset || phase || pearl || sync || gate || era;
+        if (!features && !mp) return;
         this.context = context;
-        try (TestSingleplayerContext world = context.worldBuilder().create()) {
-            this.sp = world;
+        if (features) try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            use(world);
             context.waitTicks(30);
             if (offset) testAnchorFieldOffset();
             if (phase) testPhaseBlock();
@@ -109,6 +131,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             if (gate) testChronoGate();
             if (era) testEraShifter();
         }
+        if (mp) testMultiplayer();
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV18GameTest FAILED:\n - " + String.join("\n - ", failures));
         }
@@ -116,14 +139,14 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
     }
 
     private void server(BiConsumer<ServerLevel, ServerPlayer> action) {
-        sp.getServer().runOnServer(server -> {
+        host.runOnServer(server -> {
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
             action.accept(player.level(), player);
         });
     }
 
     private <T> T compute(BiFunction<ServerLevel, ServerPlayer, T> action) {
-        return sp.getServer().computeOnServer(server -> {
+        return host.computeOnServer(server -> {
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
             return action.apply(player.level(), player);
         });
@@ -1621,7 +1644,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         context.waitTicks(5);
         shift();
         finishSweep();
-        server((level, player) -> ChronoFieldManager.get(level).getField("v18_era_rewind").setMode(TimeMode.REWIND));
+        server((level, player) -> ChronoFieldManager.get(level).getField("v18_era_rewind").startRewind(100, -2.0));
         context.waitTicks(30);
         server((level, player) -> ChronoFieldManager.get(level).removeField("v18_era_rewind"));
         checkBuilt(buildingA(), "a Rewind after a shift");
@@ -1725,5 +1748,465 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             boolean onWall = Math.max(Math.abs(p.getX() - ERA.getX()), Math.abs(p.getZ() - ERA.getZ())) == half;
             put(level, p, onWall && p.getY() < ERA.getY() + height ? wall : Blocks.AIR.defaultBlockState());
         }
+    }
+
+    // ---- Multiplayer and the bugfix pass ----
+
+    private void testMultiplayer() {
+        TestSingleplayerContext world = context.worldBuilder().create();
+        try {
+            use(world);
+            context.waitTicks(30);
+            testLedgerNeighbours(false);
+            testLedgerNeighbours(true);
+            testPickedCopies();
+            testStaleFinish();
+            testRestartMidSweep(world);
+        } finally {
+            sp.close();
+        }
+        testDedicatedServer();
+    }
+
+    private void use(TestSingleplayerContext world) {
+        sp = world;
+        host = world.getServer();
+    }
+
+    private static final BlockPos MP_BASE = new BlockPos(3000, 80, 3000);
+
+    private static void floor(ServerLevel level, BlockPos center, int reach) {
+        for (BlockPos p : BlockPos.betweenClosed(center.offset(-reach, -1, -reach), center.offset(reach, 4, reach))) {
+            level.setBlock(p, p.getY() == center.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                    : Blocks.AIR.defaultBlockState(), 2);
+        }
+    }
+
+    private void standOnMpBase() {
+        server((level, player) -> player.teleportTo(level, MP_BASE.getX() + 0.5, MP_BASE.getY(), MP_BASE.getZ() + 0.5,
+                Set.of(), 0.0f, 30.0f, true));
+        context.waitTicks(20);
+        server((level, player) -> floor(level, MP_BASE, 8));
+        standAgain();
+    }
+
+    private void standAgain() {
+        server((level, player) -> player.teleportTo(level, MP_BASE.getX() + 0.5, MP_BASE.getY(), MP_BASE.getZ() + 0.5,
+                Set.of(), 0.0f, 30.0f, true));
+        context.waitTicks(5);
+    }
+
+    private static int diamondsIn(Container container) {
+        int count = 0;
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            if (container.getItem(i).is(Items.DIAMOND)) count += container.getItem(i).getCount();
+        }
+        return count;
+    }
+
+    /** What was taken from one container must not also be taken out of the one next to it by a Rewind. */
+    /**
+     * Ten diamonds are taken from one of two barrels. Without {@code moved} the neighbour has its own ten and
+     * must keep them; with it, the ten taken came from the neighbour and must not be there again.
+     */
+    private void testLedgerNeighbours(boolean moved) {
+        BlockPos taken = MP_BASE.offset(1, 0, 2);
+        BlockPos other = MP_BASE.offset(-1, 0, 2);
+        server((level, player) -> player.setGameMode(GameType.SURVIVAL));
+        standOnMpBase();
+        server((level, player) -> {
+            player.getInventory().clearContent();
+            for (BlockPos pos : new BlockPos[] {taken, other}) {
+                level.setBlockAndUpdate(pos, Blocks.BARREL.defaultBlockState());
+                if (!moved || pos.equals(other)) {
+                    ((Container) level.getBlockEntity(pos)).setItem(0, new ItemStack(Items.DIAMOND, 10));
+                }
+            }
+            ChronoFieldManager.get(level).createBoxField("v18_mp_ledger", new AABB(MP_BASE).inflate(6),
+                    TimeMode.DILATION, 1.0, true);
+        });
+        context.waitTicks(5);
+        // Opening a barrel changes its state, so the Rewind has both to restore; the neighbour to before the taking
+        for (BlockPos pos : new BlockPos[] {other, taken}) {
+            server((level, player) -> {
+                player.openMenu((MenuProvider) level.getBlockEntity(pos));
+                if (pos.equals(taken)) player.containerMenu.clicked(0, 0, ContainerInput.QUICK_MOVE, player);
+            });
+            context.waitTicks(3);
+            server((level, player) -> player.closeContainer());
+            context.waitTicks(10);
+            // The way droppers and crafters do it, after the neighbour was recorded with the diamonds in it
+            if (moved && pos.equals(other)) {
+                server((level, player) -> {
+                    Container from = (Container) level.getBlockEntity(other);
+                    HopperBlockEntity.addItem(from, (Container) level.getBlockEntity(taken), from.removeItem(0, 10), null);
+                });
+                context.waitTicks(3);
+            }
+        }
+        // Added behind the field's back: it disappears only if the Rewind restored that barrel
+        server((level, player) -> {
+            for (BlockPos pos : new BlockPos[] {taken, other}) {
+                ((Container) level.getBlockEntity(pos)).setItem(5, new ItemStack(Items.DIRT));
+            }
+            ChronoFieldManager.get(level).getField("v18_mp_ledger").startRewind(100, -1.0);
+        });
+        context.waitTicks(60);
+        server((level, player) -> {
+            ChronoFieldManager.get(level).removeField("v18_mp_ledger");
+            int left = diamondsIn((Container) level.getBlockEntity(other));
+            int source = diamondsIn((Container) level.getBlockEntity(taken));
+            int held = diamondsIn(player.getInventory());
+            for (BlockPos pos : new BlockPos[] {taken, other}) {
+                check((moved && pos.equals(other)) || ((Container) level.getBlockEntity(pos)).getItem(5).isEmpty(),
+                        "the Rewind did not restore " + pos);
+            }
+            check(left == (moved ? 0 : 10) && source == 0 && held == 10, (moved ? "moved first: " : "") + "a Rewind after taking from one barrel: it has " + source
+                    + ", its neighbour " + left + ", the player " + held);
+            level.setBlockAndUpdate(taken, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(other, Blocks.AIR.defaultBlockState());
+        });
+    }
+
+    /** The data on the item a Creative player gets with Ctrl + pick block. */
+    private CompoundTag pickedData(BlockPos pos) {
+        return compute((level, player) -> {
+            player.getInventory().clearContent();
+            player.connection.handlePickItemFromBlock(new ServerboundPickItemFromBlockPacket(pos, true));
+            var data = player.getMainHandItem().get(DataComponents.BLOCK_ENTITY_DATA);
+            return data == null ? new CompoundTag() : data.copyTagWithoutId();
+        });
+    }
+
+    private void testPickedCopies() {
+        BlockPos shifterPos = MP_BASE.offset(2, 0, 0);
+        BlockPos gatePos = MP_BASE.offset(-2, 0, 0);
+        server((level, player) -> player.setGameMode(GameType.CREATIVE));
+        standAgain();
+        server((level, player) -> {
+            level.setBlockAndUpdate(shifterPos, ModRegistry.ERA_SHIFTER_BLOCK.defaultBlockState());
+            EraShifterBlockEntity shifter = (EraShifterBlockEntity) level.getBlockEntity(shifterPos);
+            shifter.setPlacer(player);
+            shifter.apply(new EraRegion(2, 2, 2), true);
+            shifter.save(player);
+            shifter.credit().add(Items.STONE, 5);
+            shifter.startSweep();
+            level.setBlockAndUpdate(gatePos, ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(gatePos.north(3), ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState());
+            ChronoGateBlockEntity.pair(gateAt(level, gatePos), gateAt(level, gatePos.north(3)));
+            GateRecording run = new GateRecording("v18");
+            run.add(0, new GateRecording.Pose(0, 0, 0, 0, 0, 0, ""));
+            run.add(20, new GateRecording.Pose(1, 0, 0, 0, 0, 0, ""));
+            gateAt(level, gatePos).store(run);
+        });
+        CompoundTag era = pickedData(shifterPos);
+        check(era.contains("Radius") && !era.contains("Credit") && !era.contains("Era") && !era.contains("Palette")
+                && !era.contains("Cursor"), "a picked Era Shifter carries " + era.keySet());
+        CompoundTag gate = pickedData(gatePos);
+        check(gate.contains("Width") && !gate.contains("Last") && !gate.contains("Best") && !gate.contains("Partner"),
+                "a picked gate carries " + gate.keySet());
+        server((level, player) -> {
+            ((EraShifterBlockEntity) level.getBlockEntity(shifterPos)).credit().clear();
+            level.setBlockAndUpdate(shifterPos, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(gatePos, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(gatePos.north(3), Blocks.AIR.defaultBlockState());
+            player.getInventory().clearContent();
+        });
+    }
+
+    /** A finish that was unloaded while its start paired anew wakes up still pointing at it. */
+    private void testStaleFinish() {
+        BlockPos start = MP_BASE.offset(3, 0, -3);
+        BlockPos oldFinish = MP_BASE.offset(3, 0, 3);
+        BlockPos newFinish = MP_BASE.offset(-3, 0, 3);
+        server((level, player) -> {
+            for (BlockPos pos : new BlockPos[] {start, oldFinish, newFinish}) {
+                level.setBlockAndUpdate(pos, ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState());
+            }
+            ChronoGateBlockEntity.pair(gateAt(level, start), gateAt(level, oldFinish));
+            CompoundTag stale = gateAt(level, oldFinish).saveWithFullMetadata(level.registryAccess());
+            ChronoGateBlockEntity.pair(gateAt(level, start), gateAt(level, newFinish));
+            gateAt(level, oldFinish).loadWithComponents(
+                    TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), stale));
+            ChronoGates.startRun(level, gateAt(level, start), player);
+        });
+        context.waitTicks(25);
+        server((level, player) -> {
+            check(gateAt(level, oldFinish).partner() == null, "the stale finish kept its partner");
+            check(ChronoGates.hasRuns(level, start), "a stale finish aborted the run of the new track");
+            for (BlockPos pos : new BlockPos[] {start, oldFinish, newFinish}) {
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            }
+        });
+    }
+
+    /** Server stop in the middle of a paid sweep, then a new server in the same JVM. */
+    private void testRestartMidSweep(TestSingleplayerContext world) {
+        server((level, player) -> player.teleportTo(level, ERA.getX() + 0.5, ERA.getY() + 1, ERA.getZ() + 5.5,
+                Set.of(), 180.0f, 10.0f, true));
+        context.waitTicks(30);
+        Map<Item, Integer> total = survivalEra();
+        host.runCommand("tick freeze");
+        context.waitTicks(3);
+        shift();
+        host.runCommand("tick step 2");
+        context.waitTicks(8);
+        check(sweeping() && compute((level, player) -> shifter(level).cursor()) > 0, "the sweep is not half done");
+        world.close();
+        use(world.getWorldSave().open());
+        context.waitTicks(40);
+        finishSweep();
+        checkBuilt(buildingA(), "after a restart mid-sweep");
+        check(materials().equals(total), "a restart mid-sweep changed the materials: " + total + " -> " + materials());
+    }
+
+    private static final BlockPos SERVER_BASE = new BlockPos(300, -60, 300);
+
+    /** Every feature once on a dedicated server, then leaving in the middle of all of them and coming back. */
+    private void testDedicatedServer() {
+        Properties properties = new Properties();
+        properties.setProperty("level-type", "minecraft:flat");
+        properties.setProperty("gamemode", "survival");
+        properties.setProperty("spawn-protection", "8");
+        properties.setProperty("pause-when-empty-seconds", "0");
+        BlockPos anchor = SERVER_BASE.offset(0, 0, 20);
+        BlockPos phase = SERVER_BASE.offset(2, 0, 0);
+        BlockPos start = SERVER_BASE.offset(0, 0, -8);
+        BlockPos finish = start.offset(8, 0, 0);
+        BlockPos foreign = SERVER_BASE.offset(-3, 0, 0);
+        BlockPos era = SERVER_BASE.offset(14, 0, 0);
+        UUID[] husk = new UUID[1];
+        Vec3[] leftAt = new Vec3[1];
+        try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(properties)) {
+            host = dedicated;
+            try (TestDedicatedServerConnection connection = dedicated.connect()) {
+                connection.waitForChunksDownload();
+                standAt(SERVER_BASE, 0.0f, 30.0f);
+                context.waitTicks(30);
+                server((level, player) -> {
+                    check(level.getServer().isDedicatedServer() && !player.permissions()
+                            .hasPermission(Permissions.COMMANDS_GAMEMASTER), "not a plain player on a dedicated server");
+                    floor(level, SERVER_BASE, 22);
+                    player.getInventory().clearContent();
+                    level.setBlockAndUpdate(anchor, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState());
+                    level.setBlockAndUpdate(phase, ModRegistry.PHASE_BLOCK.defaultBlockState());
+                    BlockState gate = ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState()
+                            .setValue(ChronoGateBlock.FACING, Direction.EAST);
+                    for (BlockPos pos : new BlockPos[] {start, finish, foreign, foreign.north(2)}) {
+                        level.setBlockAndUpdate(pos, gate);
+                    }
+                    ChronoGateBlockEntity.pair(gateAt(level, start), gateAt(level, finish));
+                    ChronoGateBlockEntity.pair(gateAt(level, foreign), gateAt(level, foreign.north(2)));
+                    gateAt(level, start).setOwner(player.getUUID());
+                    gateAt(level, foreign).setOwner(UUID.randomUUID());
+                });
+                standAt(SERVER_BASE, 0.0f, 30.0f);
+                context.waitTicks(10);
+                server((level, player) -> configure(level, player, anchor, TimeMode.DILATION, FieldShape.SPHERE, 8.0,
+                        new Vec3i(0, 6, 0)));
+                context.waitTicks(10);
+                expectClientField(anchor, "on a dedicated server");
+
+                // Settings packets: someone else's gate, a gate out of reach, then an own one
+                GateSettings wide = new GateSettings(true, false, false, true, true, 7);
+                context.runOnClient(mc -> ClientPlayNetworking.send(new UpdateGatePayload(foreign, wide, false)));
+                context.runOnClient(mc -> ClientPlayNetworking.send(new UpdateGatePayload(start.offset(40, 0, 0), wide, false)));
+                context.waitTicks(10);
+                server((level, player) -> check(gateAt(level, foreign).settings().width() == 3,
+                        "a player changed someone else's gate"));
+                standAt(start.offset(0, 0, 2), 180.0f, 30.0f);
+                context.runOnClient(mc -> ClientPlayNetworking.send(new UpdateGatePayload(start, wide, false)));
+                context.waitTicks(10);
+                server((level, player) -> check(gateAt(level, start).settings().width() == 7, "an own gate's width did not change"));
+
+                cycleFromClient(phase);
+                server((level, player) -> check(level.getBlockState(phase).getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW,
+                        "the phase block did not cycle"));
+                context.runOnClient(mc -> check(mc.level.getBlockState(phase).getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW,
+                        "the client does not see the phase block's setting"));
+                testSpawnProtection();
+
+                // A finished run, so that there is a ghost
+                runTrack(start);
+                server((level, player) -> check(gateAt(level, start).last() != null, "no run was recorded on the server"));
+                expectClientGhost("after a run");
+
+                // Return Pearl: the return takes a rider off their horse
+                standAt(SERVER_BASE, 180.0f, 40.0f);
+                throwFromClient();
+                Vec3 origin = Vec3.atBottomCenterOf(SERVER_BASE);
+                server((level, player) -> {
+                    check(player.position().distanceTo(origin) > 0.8, "the pearl did not teleport: " + player.position());
+                    Horse horse = EntityTypes.HORSE.create(level, EntitySpawnReason.COMMAND);
+                    horse.setNoAi(true);
+                    horse.snapTo(player.getX(), player.getY(), player.getZ());
+                    level.addFreshEntity(horse);
+                    player.startRiding(horse, true, true);
+                    check(player.isPassenger(), "could not mount the horse");
+                });
+                context.waitTicks(90);
+                server((level, player) -> check(!player.isPassenger() && player.position().distanceTo(origin) < 0.1,
+                        "a rider was not returned: " + player.position() + " riding " + player.isPassenger()));
+                context.runOnClient(mc -> check(!mc.player.isPassenger() && mc.player.position().distanceTo(origin) < 0.5,
+                        "the client disagrees about the return: " + mc.player.position()));
+                server((level, player) -> level.getEntitiesOfClass(Horse.class, new AABB(SERVER_BASE).inflate(16))
+                        .forEach(Entity::discard));
+
+                // Now everything at once, and leave
+                server((level, player) -> {
+                    ItemStack pearl = new ItemStack(ModRegistry.RETURN_PEARL_ITEM);
+                    player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(pearl));
+                    player.setGameMode(GameType.CREATIVE);
+                    level.setBlockAndUpdate(era, ModRegistry.ERA_SHIFTER_BLOCK.defaultBlockState());
+                    EraShifterBlockEntity shifter = (EraShifterBlockEntity) level.getBlockEntity(era);
+                    shifter.setPlacer(player);
+                    player.setGameMode(GameType.SURVIVAL);
+                    shifter.apply(new EraRegion(3, 12, 0), true);
+                    level.setBlockAndUpdate(era.east(), Blocks.STONE.defaultBlockState());
+                    shifter.save(player);
+                    level.setBlockAndUpdate(era.east(), Blocks.OAK_PLANKS.defaultBlockState());
+                    Husk mob = EntityTypes.HUSK.create(level, EntitySpawnReason.COMMAND);
+                    mob.setNoAi(true);
+                    mob.setPersistenceRequired();
+                    mob.snapTo(SERVER_BASE.getX() + 0.5, SERVER_BASE.getY(), SERVER_BASE.getZ() + 6.5);
+                    level.addFreshEntity(mob);
+                    husk[0] = mob.getUUID();
+                });
+                standAt(SERVER_BASE, 180.0f, 40.0f);
+                throwFromClient();
+                server((level, player) -> player.teleportTo(level, start.getX() - 1.5, start.getY(), start.getZ() + 0.5,
+                        Set.of(), -90.0f, 0.0f, true));
+                context.waitTicks(2);
+                walk(start, -1.5, 2.5);
+                UUID self = compute((level, player) -> player.getUUID());
+                shootInto(husk[0], ModRegistry.SYNC_ARROW_ITEM, false);
+                shootInto(self, ModRegistry.SYNC_ARROW_ITEM, false);
+                freeze(husk[0], 600);
+                context.waitTicks(5);
+                check(clientTimeScale() == 0.0, "a player linked to a frozen mob runs on their client at " + clientTimeScale());
+                server((level, player) -> {
+                    check(ChronoGates.hasRuns(level, start), "no run to leave in the middle of");
+                    check(ChronoFieldManager.get(level).getLinkedTime(player.getUUID()) != null, "no link to leave");
+                    leftAt[0] = player.position();
+                });
+                host.runCommand("tick freeze");
+                context.waitTicks(3);
+                server((level, player) -> ((EraShifterBlockEntity) level.getBlockEntity(era)).shift(level));
+                host.runCommand("tick step 2");
+                context.waitTicks(6);
+                server((level, player) -> check(((EraShifterBlockEntity) level.getBlockEntity(era)).sweeping(),
+                        "no sweep to leave in the middle of"));
+            }
+            host.runCommand("tick unfreeze");
+            context.waitTicks(30);
+            host.runOnServer(server -> {
+                ServerLevel level = server.overworld();
+                check(server.getPlayerList().getPlayers().isEmpty(), "the player did not leave");
+                check(!ChronoGates.hasRuns(level, start), "the run outlived its runner");
+                check(ChronoFieldManager.get(level).isEntityInLocalStasis(husk[0]), "the mob lost its own freeze");
+                check(ChronoFieldManager.get(level).getLinkedTime(husk[0]) == null, "the mob kept borrowed time");
+                check(level.getEntitiesOfClass(ReturnPearlEntity.class, new AABB(SERVER_BASE).inflate(32)).isEmpty(),
+                        "a pearl stayed behind");
+            });
+            try (TestDedicatedServerConnection connection = dedicated.connect()) {
+                connection.waitForChunksDownload();
+                context.waitTicks(100);
+                server((level, player) -> {
+                    check(player.position().distanceTo(leftAt[0]) < 0.6,
+                            "rejoining moved the player: " + leftAt[0] + " -> " + player.position());
+                    check(ChronoFieldManager.get(level).getLinkedTime(player.getUUID()) == null, "the link came back");
+                    check(!((EraShifterBlockEntity) level.getBlockEntity(era)).sweeping(), "the sweep stalled");
+                    check(level.getBlockState(era.east()).is(Blocks.STONE), "the sweep did not finish");
+                });
+                check(clientTimeScale() == 1.0, "the rejoined client still runs at " + clientTimeScale());
+                expectClientField(anchor, "for a player joining late");
+                context.runOnClient(mc -> {
+                    check(mc.level.getBlockState(phase).getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW,
+                            "a late joiner does not see the phase block's setting");
+                    check(mc.level.getBlockState(era.east()).is(Blocks.STONE), "a late joiner does not see the shifted era");
+                });
+                expectClientGhost("for a player joining late");
+            }
+        }
+    }
+
+    private void standAt(BlockPos pos, float yRot, float xRot) {
+        server((level, player) -> player.teleportTo(level, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5,
+                Set.of(), yRot, xRot, true));
+        context.waitTicks(10);
+    }
+
+    private void walk(BlockPos gate, double fromX, double toX) {
+        for (double x = fromX + 1.0; x <= toX; x += 1.0) {
+            double at = x;
+            server((level, player) -> player.teleportTo(level, gate.getX() + at, gate.getY(), gate.getZ() + 0.5,
+                    Set.of(), -90.0f, 0.0f, true));
+            context.waitTicks(2);
+        }
+    }
+
+    private void runTrack(BlockPos start) {
+        server((level, player) -> player.teleportTo(level, start.getX() - 1.5, start.getY(), start.getZ() + 0.5,
+                Set.of(), -90.0f, 0.0f, true));
+        context.waitTicks(5);
+        walk(start, -1.5, 10.5);
+    }
+
+    private void expectClientField(BlockPos anchor, String when) {
+        Vec3 center = host.computeOnServer(server -> fieldAt(server.overworld(), anchor).getCenter());
+        String id = ChronoAnchorBlockEntity.defaultFieldId(anchor);
+        context.runOnClient(mc -> {
+            var field = ClientFieldCache.getField(id);
+            check(field != null && field.center.distanceTo(center) < 0.01,
+                    "the offset field is wrong on the client " + when);
+        });
+    }
+
+    private void expectClientGhost(String when) {
+        for (int i = 0; i < 100; i++) {
+            boolean seen = context.computeOnClient(mc -> {
+                for (Entity entity : mc.level.entitiesForRendering()) {
+                    if (entity instanceof EchoPhantomEntity ghost && ghost.isGateGhost()) return true;
+                }
+                return false;
+            });
+            if (seen) return;
+            context.waitTicks(1);
+        }
+        check(false, "the client sees no gate ghost " + when);
+    }
+
+    private void cycleFromClient(BlockPos pos) {
+        standAt(pos.offset(0, 0, -2), 0.0f, 30.0f);
+        context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hitOn(pos, Direction.NORTH)));
+        context.waitTicks(10);
+    }
+
+    /** Spawn protection only exists on a dedicated server with at least one operator. */
+    private void testSpawnProtection() {
+        NameAndId operator = new NameAndId(UUID.randomUUID(), "v18operator");
+        BlockPos spawn = compute((level, player) -> level.getRespawnData().pos());
+        standAt(spawn.offset(0, 0, -2), 0.0f, 30.0f);
+        context.waitTicks(20);
+        server((level, player) -> {
+            floor(level, spawn, 3);
+            level.setBlockAndUpdate(spawn, ModRegistry.PHASE_BLOCK.defaultBlockState());
+            level.getServer().getPlayerList().op(operator);
+            check(!level.mayInteract(player, spawn), "the test spot is not spawn protected");
+        });
+        cycleFromClient(spawn);
+        server((level, player) -> {
+            check(level.getBlockState(spawn).getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.STASIS,
+                    "a phase block was cycled inside spawn protection");
+            level.getServer().getPlayerList().deop(operator);
+        });
+    }
+
+    private void throwFromClient() {
+        server((level, player) -> player.setItemInHand(InteractionHand.MAIN_HAND,
+                new ItemStack(ModRegistry.RETURN_PEARL_ITEM)));
+        context.waitTicks(5);
+        context.runOnClient(mc -> mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND));
+        context.waitTicks(20);
     }
 }

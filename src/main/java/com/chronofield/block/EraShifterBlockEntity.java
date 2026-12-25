@@ -187,6 +187,18 @@ public class EraShifterBlockEntity extends BlockEntity {
         return ClientboundBlockEntityDataPacket.create(this);
     }
 
+    /**
+     * Stripped from the item Ctrl + pick block makes: a copied credit would be materials from nothing, and a full
+     * era is too heavy for an inventory.
+     */
+    @Override
+    public void removeComponentsFromTag(ValueOutput output) {
+        output.discard("Palette");
+        output.discard("Era");
+        output.discard("Cursor");
+        output.discard("Credit");
+    }
+
     @Override
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);

@@ -159,9 +159,12 @@ public class ChronoGateBlockEntity extends BlockEntity {
     }
 
     private void dropRuns() {
-        if (level instanceof ServerLevel serverLevel && partner != null) {
-            ChronoGates.dropTrack(serverLevel, role() == ChronoGateBlock.Role.FINISH ? partner : worldPosition);
-        }
+        if (!(level instanceof ServerLevel serverLevel) || partner == null) return;
+        boolean finish = role() == ChronoGateBlock.Role.FINISH;
+        // A finish left behind in an unloaded chunk must not stop the track its old start has since formed
+        if (finish && level.isLoaded(partner) && level.getBlockEntity(partner) instanceof ChronoGateBlockEntity start
+                && !worldPosition.equals(start.partner)) return;
+        ChronoGates.dropTrack(serverLevel, finish ? partner : worldPosition);
     }
 
     private void unpair() {
@@ -260,6 +263,14 @@ public class ChronoGateBlockEntity extends BlockEntity {
                 && Math.abs(player.getZ() - worldPosition.getZ() - 0.5) <= WATCH_RANGE
                 && Math.abs(player.getY() - worldPosition.getY()) <= WATCH_RANGE
                 && ChronoGates.isEligible(player);
+    }
+
+    /** A copy made with Ctrl + pick block takes the settings, not the track: recordings are too heavy for items. */
+    @Override
+    public void removeComponentsFromTag(ValueOutput output) {
+        output.discard("Partner");
+        output.discard("Last");
+        output.discard("Best");
     }
 
     @Override

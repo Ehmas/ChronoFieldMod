@@ -20,6 +20,7 @@ import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -44,6 +45,8 @@ public final class CausalityLedger {
         private final long recordedGameTime;
         private boolean reclaimedFromPlayer;
         private int reclaimedCount;
+        /** What each restored container gave back of this entry, by position. */
+        private final Map<BlockPos, Integer> paid = new HashMap<>(2);
 
         LedgerEntry(UUID holderPlayerId, ItemStack template, int count, BlockPos sourcePos, long recordedGameTime) {
             this.holderPlayerId = holderPlayerId;
@@ -178,14 +181,11 @@ public final class CausalityLedger {
                     entry.reclaimedCount = reclaimed;
                     entry.reclaimedFromPlayer = true;
                 }
-                int missing = entry.count() - entry.reclaimedCount;
-                if (missing > 0) {
-                    // Couldn't reclaim all from player (e.g., player offline or item spent): strip remainder from container
-                    removeMatchingFromContainer(container, entry.template(), missing);
-                }
+                // Couldn't reclaim all from player (e.g., player offline or item spent): strip remainder from container
+                settle(level, entry, pos, container, entry.count() - entry.reclaimedCount);
             } else {
                 // SOFT causality: leave the player's item intact, remove it from the rewound container slot
-                removeMatchingFromContainer(container, entry.template(), entry.count());
+                settle(level, entry, pos, container, entry.count());
             }
         }
 
@@ -194,6 +194,30 @@ public final class CausalityLedger {
         // of that container so breaking + stashing + rewinding cannot dupe.
         if (effectivelyBroken && !pickups.isEmpty()) {
             stripPickedUpFromContainer(container, pos, restoredTick, false);
+        }
+    }
+
+    /**
+     * Strips what is still owed for {@code entry} from a container just restored. Containers nearby share the
+     * debt, as the item may have been in one of them before a hopper brought it to where it was taken; but
+     * whatever one of them has paid, the others keep.
+     */
+    private static void settle(ServerLevel level, LedgerEntry entry, BlockPos pos, Container container, int owed) {
+        // Its contents were just replaced, so an earlier payment is undone
+        entry.paid.put(pos.immutable(), 0);
+        for (int payment : entry.paid.values()) owed -= payment;
+        if (owed <= 0) return;
+        int stripped = removeMatchingFromContainer(container, entry.template(), owed);
+        entry.paid.put(pos.immutable(), stripped);
+        owed -= stripped;
+        // Restored further back this one no longer has the item: the ones let off before may have it now
+        for (Map.Entry<BlockPos, Integer> other : entry.paid.entrySet()) {
+            if (owed <= 0) return;
+            if (other.getKey().equals(pos) || !level.isLoaded(other.getKey())
+                    || !(level.getBlockEntity(other.getKey()) instanceof Container restored)) continue;
+            stripped = removeMatchingFromContainer(restored, entry.template(), owed);
+            other.setValue(other.getValue() + stripped);
+            owed -= stripped;
         }
     }
 

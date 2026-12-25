@@ -4,8 +4,8 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -38,11 +38,14 @@ public class PhaseBlockEntity extends BlockEntity {
 
     private static boolean isOccupied(ServerLevel level, BlockPos pos) {
         AABB cube = new AABB(pos);
-        return !level.getEntitiesOfClass(LivingEntity.class, cube.inflate(2.0), entity -> {
+        return !level.getEntitiesOfClass(LivingEntity.class, cube.inflate(5.0), entity -> {
             if (entity.isSpectator() || !entity.isAlive()) return false;
             AABB body = entity.getBoundingBox();
-            // A player's client is ahead of the server: closing just in front of them would rubber-band them
-            if (entity instanceof Player player) body = body.expandTowards(player.getKnownMovement().scale(2.0));
+            // A player's client is ahead of the server by its ping: closing just in front of them would rubber-band them
+            if (entity instanceof ServerPlayer player) {
+                double ticksAhead = 2.0 + Math.min(10.0, player.connection.latency() / 50.0);
+                body = body.expandTowards(player.getKnownMovement().scale(ticksAhead));
+            }
             return body.intersects(cube);
         }).isEmpty();
     }

@@ -66,6 +66,8 @@ public class ChronoFieldClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             if (client.level == null) {
                 ClientFieldCache.clear();
+                // Otherwise only pruned while a world is drawn, which would keep the left one in memory
+                ChronoFieldWorldRenderer.ERA_SHIFTERS.clear();
             } else if (!client.isPaused()) {
                 ClientFieldCache.onClientTick(client.level);
             }

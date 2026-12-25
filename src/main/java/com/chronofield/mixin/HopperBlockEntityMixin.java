@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.Hopper;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -89,6 +90,24 @@ public abstract class HopperBlockEntityMixin {
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
         if (manager == null || !manager.hasRecordingFields()) return;
         TemporalTickScheduler.forEachContainerPos(source, manager::forgetHistoryAt);
+    }
+
+    /** Droppers and crafters move items through this as well: no Rewind may bring back what has moved on. */
+    @Inject(
+            method = "addItem(Lnet/minecraft/world/Container;Lnet/minecraft/world/Container;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/core/Direction;)Lnet/minecraft/world/item/ItemStack;",
+            at = @At("RETURN")
+    )
+    private static void chronofield$afterAddItem(
+            @Nullable Container from, Container into, ItemStack stack, @Nullable Direction direction,
+            CallbackInfoReturnable<ItemStack> cir
+    ) {
+        if (from == null || !cir.getReturnValue().isEmpty()) return;
+        ServerLevel level = TemporalTickScheduler.resolveContainerLevel(from);
+        if (level == null) return;
+        ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+        if (manager == null || !manager.hasRecordingFields()) return;
+        TemporalTickScheduler.forEachContainerPos(from, manager::forgetHistoryAt);
+        TemporalTickScheduler.forEachContainerPos(into, manager::forgetHistoryAt);
     }
 
     @Inject(method = "ejectItems", at = @At("HEAD"), cancellable = true)
