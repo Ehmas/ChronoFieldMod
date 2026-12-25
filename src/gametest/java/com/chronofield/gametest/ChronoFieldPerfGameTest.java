@@ -1,5 +1,14 @@
 package com.chronofield.gametest;
 
+import com.chronofield.block.ChronoGateBlockEntity;
+import com.chronofield.block.EraShifterBlockEntity;
+import com.chronofield.core.ChronoField;
+import com.chronofield.core.EraRegion;
+import com.chronofield.core.GateRecording;
+import com.chronofield.feature.ChronoGates;
+import com.chronofield.feature.SyncLinks;
+import com.chronofield.loop.EchoPhantomEntity;
+import net.minecraft.world.entity.LivingEntity;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoRecorderBlock;
 import com.chronofield.core.ChronoFieldManager;
@@ -375,6 +384,8 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
                 ProjectileHistory.onProjectileLoaded(level, arrow);
             }
         });
+        // The teleport and the building work are not part of the load
+        context.waitTicks(20);
         double[] v16Times = tickTimes();
         int trackedArrows = compute((level, player) -> ProjectileHistory.trackedCount(level));
         server((level, player) -> {
@@ -452,5 +463,81 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         report.add(String.format("v1.7 load (16b expanding bell, 4 pulse fields, 4 echo vial clones, foresight lens, 24 FF mobs): %.2f ms/tick mean, %.2f ms worst",
                 v17Times[0], v17Times[1]));
         check(v17Times[0] < 8.0, String.format("v1.7 load too slow (target < 8 ms/tick): %.2f ms/tick", v17Times[0]));
+
+        // v1.8 features: 400 Phase Blocks switching every 20 ticks, 16 Sync Arrow pairs, 8 gate tracks with
+        // 10-minute recordings on replay, and the largest Era Shifter sweeping through 17,000 blocks
+        BlockPos v18At = c.offset(0, 0, -600);
+        EraRegion region = new EraRegion(16, 32, 0);
+        BlockPos shifterAt = v18At.offset(0, 0, 40);
+        List<LivingEntity> linked = new ArrayList<>();
+        server((level, player) -> player.teleportTo(v18At.getX() + 0.5, v18At.getY() + 20, v18At.getZ() + 10.5));
+        context.waitTicks(40);
+        server((level, player) -> {
+            for (BlockPos pos : BlockPos.betweenClosed(v18At.offset(-16, -1, -16), v18At.offset(16, -1, 16))) {
+                level.setBlock(pos, Blocks.STONE.defaultBlockState(), 2);
+            }
+            ChronoFieldManager mgr = ChronoFieldManager.get(level);
+            ChronoField pulse = mgr.createSphereField("perf_phase", Vec3.atCenterOf(v18At.offset(0, 5, -8)), 16.0,
+                    TimeMode.PULSE, 0.0, true);
+            pulse.setPulseScaleA(1.0);
+            pulse.setPulseScaleB(0.5);
+            pulse.setPulseIntervalTicks(20);
+            mgr.markDirtyAndSync(pulse);
+            for (int i = 0; i < 400; i++) {
+                level.setBlock(v18At.offset(i % 20 - 10, i / 20, -8), ModRegistry.PHASE_BLOCK.defaultBlockState(), 2);
+            }
+            for (int i = 0; i < 32; i++) {
+                Mob mob = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+                mob.snapTo(v18At.getX() + (i % 8) * 2 - 8, v18At.getY(), v18At.getZ() + (i / 8) * 2, 0, 0);
+                mob.setNoAi(true);
+                level.addFreshEntity(mob);
+                linked.add(mob);
+            }
+            for (int i = 0; i < 8; i++) {
+                BlockPos start = v18At.offset(i * 2 - 8, 0, 12);
+                BlockPos finish = start.south(2);
+                level.setBlock(start, ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState(), 2);
+                level.setBlock(finish, ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState(), 2);
+                ChronoGateBlockEntity gate = (ChronoGateBlockEntity) level.getBlockEntity(start);
+                ChronoGateBlockEntity.pair(gate, (ChronoGateBlockEntity) level.getBlockEntity(finish));
+                GateRecording run = new GateRecording("perf");
+                for (int tick = 0; tick <= GateRecording.MAX_TICKS; tick += GateRecording.FRAME_TICKS) {
+                    run.add(tick, new GateRecording.Pose((float) Math.sin(tick * 0.05), 0, (float) Math.cos(tick * 0.05), tick, 0, 0, ""));
+                }
+                gate.store(run);
+                ChronoGates.toggleReplay(level, gate);
+            }
+            level.setBlock(shifterAt, ModRegistry.ERA_SHIFTER_BLOCK.defaultBlockState(), 2);
+            EraShifterBlockEntity shifter = (EraShifterBlockEntity) level.getBlockEntity(shifterAt);
+            shifter.setPlacer(player);
+            shifter.apply(region, true);
+            shifter.save(player);
+            for (int i = 0; i < region.volume(); i += 2) {
+                BlockPos pos = region.position(shifterAt, i, new BlockPos.MutableBlockPos());
+                if (!pos.equals(shifterAt)) level.setBlock(pos, Blocks.STONE.defaultBlockState(), 2);
+            }
+        });
+        context.waitTicks(20);
+        server((level, player) -> {
+            for (int i = 0; i < 32; i += 2) ChronoFieldManager.get(level).applyEntityDilation(linked.get(i), 0.5, 400);
+            linked.forEach(mob -> SyncLinks.hit(level, player, mob));
+            ((EraShifterBlockEntity) level.getBlockEntity(shifterAt)).shift(level);
+        });
+        context.waitTick();
+        boolean sweeping = compute((level, player) -> ((EraShifterBlockEntity) level.getBlockEntity(shifterAt)).sweeping());
+        double[] v18Times = tickTimes();
+        int ghosts = compute((level, player) -> level.getEntitiesOfClass(EchoPhantomEntity.class, new AABB(v18At).inflate(40)).size());
+        int links = compute((level, player) -> (int) linked.stream().filter(mob -> ChronoFieldManager.get(level).getLinkedTime(mob.getUUID()) != null).count());
+        check(sweeping, "the Era Shifter did not start");
+        check(ghosts == 8, "expected 8 gate ghosts, found " + ghosts);
+        check(links >= 16, "expected 16 mobs on borrowed time, found " + links);
+        server((level, player) -> {
+            ChronoFieldManager.get(level).removeField("perf_phase");
+            for (int i = 0; i < 8; i++) level.removeBlock(v18At.offset(i * 2 - 8, 0, 12), false);
+            linked.forEach(Entity::discard);
+        });
+        report.add(String.format("v1.8 load (400 phase blocks switching, 16 synced pairs, 8 gate replays, largest era sweep): %.2f ms/tick mean, %.2f ms worst",
+                v18Times[0], v18Times[1]));
+        check(v18Times[0] < 8.0, String.format("v1.8 load too slow (target < 8 ms/tick): %.2f ms/tick", v18Times[0]));
     }
 }
