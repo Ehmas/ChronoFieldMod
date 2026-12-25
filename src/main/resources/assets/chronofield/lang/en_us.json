@@ -346,6 +346,7 @@
   "block.chronofield.era_shifter": "Era Shifter",
   "screen.chronofield.era_shifter": "Era Shifter",
   "message.chronofield.era_saved": "Era saved.",
+  "message.chronofield.era_disabled": "The Era Shifter is turned off on this server.",
   "message.chronofield.era_none": "No era saved yet.",
   "message.chronofield.era_unloaded": "Part of the region is not loaded.",
   "message.chronofield.era_protected": "Part of the region is protected.",

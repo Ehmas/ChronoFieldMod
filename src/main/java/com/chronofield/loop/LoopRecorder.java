@@ -166,11 +166,16 @@ public final class LoopRecorder {
     /** Switching modes discards the recording: the two kinds of loop are not interchangeable. */
     public void setWorkerMode(boolean workerMode, @Nullable ServerLevel level) {
         if (this.workerMode == workerMode) return;
+        forget(level);
+        this.workerMode = workerMode;
+    }
+
+    /** Stops and discards the recording. */
+    public void forget(@Nullable ServerLevel level) {
         stop(level);
         this.recordedLayers.clear();
         this.initialBlockStates.clear();
         this.initialBlockEntityNbt.clear();
-        this.workerMode = workerMode;
         this.unsaved = true;
     }
 

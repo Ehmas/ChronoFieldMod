@@ -115,8 +115,12 @@ public final class EraShifting {
 
     /** Begins a sweep unless the shifter has nothing to swap, is busy, or cannot pay for it. */
     public static void start(ServerLevel level, EraShifterBlockEntity shifter) {
-        if (!ChronoFieldConfig.get().enableEraShifter || shifter.sweeping()) return;
+        if (shifter.sweeping()) return;
         BlockPos center = shifter.getBlockPos();
+        if (!ChronoFieldConfig.get().enableEraShifter) {
+            tell(level, center, Component.translatable("message.chronofield.era_disabled"));
+            return;
+        }
         EraRegion region = shifter.region();
         if (shifter.era() == null) {
             tell(level, center, Component.translatable("message.chronofield.era_none"));

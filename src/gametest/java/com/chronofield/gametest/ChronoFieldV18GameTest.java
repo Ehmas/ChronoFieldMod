@@ -3,6 +3,7 @@ package com.chronofield.gametest;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.core.GateRecording;
+import com.chronofield.loop.LoopRecorder;
 import com.chronofield.network.UpdateGatePayload;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
@@ -125,6 +126,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             use(world);
             context.waitTicks(30);
             if (offset) testAnchorFieldOffset();
+            if (offset) testMovedLoop();
             if (phase) testPhaseBlock();
             if (pearl) testReturnPearl();
             if (sync) testSyncArrow();
@@ -206,6 +208,48 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         context.getInput().holdKeyFor(options -> options.keyUse, 2);
         context.waitForScreen(ChronoAnchorScreen.class);
         context.waitTicks(3);
+    }
+
+    /** A loop left playing by a field moved off it would hand out its blocks again every round. */
+    private void testMovedLoop() {
+        BlockPos anchorPos = new BlockPos(1700, 80, 1600);
+        BlockPos ore = anchorPos.offset(6, 0, 0);
+        server((level, player) -> player.teleportTo(level, anchorPos.getX() + 3.5, anchorPos.getY(),
+                anchorPos.getZ() + 0.5, Set.of(), 0.0f, 0.0f, true));
+        context.waitTicks(20);
+        server((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(anchorPos.offset(-9, -1, -9), anchorPos.offset(9, -1, 9))) {
+                level.setBlock(p, Blocks.STONE.defaultBlockState(), 2);
+            }
+            player.teleportTo(level, anchorPos.getX() + 3.5, anchorPos.getY(), anchorPos.getZ() + 0.5,
+                    Set.of(), 0.0f, 0.0f, true);
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            anchorAt(level, anchorPos).initializeField(level, player);
+            level.setBlock(ore, Blocks.EMERALD_BLOCK.defaultBlockState(), 3);
+            configure(level, player, anchorPos, TimeMode.LOOP, FieldShape.SPHERE, 8.0, Vec3i.ZERO);
+            ChronoField field = fieldAt(level, anchorPos);
+            field.getLoopRecorder().startRecording(level, field, 40);
+        });
+        context.waitTicks(10);
+        server((level, player) -> level.setBlock(ore, Blocks.AIR.defaultBlockState(), 3));
+        context.waitTicks(33);
+        server((level, player) -> {
+            check(fieldAt(level, anchorPos).getLoopRecorder().getState() == LoopRecorder.State.PLAYING
+                    && level.getBlockState(ore).is(Blocks.EMERALD_BLOCK), "the loop did not bring the block back");
+            configure(level, player, anchorPos, TimeMode.LOOP, FieldShape.SPHERE, 8.0, Vec3i.ZERO);
+            check(fieldAt(level, anchorPos).getLoopRecorder().getState() == LoopRecorder.State.PLAYING,
+                    "applying the same settings stopped the loop");
+            configure(level, player, anchorPos, TimeMode.LOOP, FieldShape.SPHERE, 8.0, new Vec3i(-6, 0, 0));
+            LoopRecorder loop = fieldAt(level, anchorPos).getLoopRecorder();
+            check(loop.getState() == LoopRecorder.State.IDLE && loop.getRecordedLayerCount() == 0,
+                    "moving the field kept its loop: " + loop.getState());
+            check(level.getBlockState(ore).isAir(), "moving the field left the loop's block in the world");
+        });
+        for (int i = 0; i < 50; i++) {
+            context.waitTick();
+            server((level, player) -> check(level.getBlockState(ore).isAir(), "the old loop still restores blocks"));
+        }
+        server((level, player) -> level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3));
     }
 
     private void testAnchorFieldOffset() {

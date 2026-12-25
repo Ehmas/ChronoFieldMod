@@ -249,10 +249,23 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
             return false;
         }
 
+        beforeBoundsChange(player.level(), field, FieldShape.BOX, bounds);
         field.setBoxBounds(bounds);
         ChronoFieldManager.get(level).reindexField(field);
         setChanged();
         return true;
+    }
+
+    /**
+     * A recording belongs to the place it was made in: played or rewound from a field that has moved off it,
+     * it would keep restoring blocks nothing there protects from being taken for good.
+     */
+    private static void beforeBoundsChange(ServerLevel level, ChronoField field, FieldShape shape, AABB next) {
+        AABB now = field.getBoundingBox();
+        if (field.getShape() == shape && now.getMinPosition().distanceToSqr(next.getMinPosition()) < 1.0e-6
+                && now.getMaxPosition().distanceToSqr(next.getMaxPosition()) < 1.0e-6) return;
+        field.getLoopRecorder().forget(level);
+        field.getCausalityRecorder().forget(level);
     }
 
     public void openScreenFor(ServerPlayer player) {
@@ -350,20 +363,27 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         Vec3i offset = payload.offset();
         if (payload.shape() == FieldShape.SPHERE) {
             Vec3i o = ChronoField.clampAnchorOffset(FieldShape.SPHERE, offset, clampedRadius, clampedRadius, clampedRadius);
-            field.setSphereBounds(Vec3.atCenterOf(worldPosition.offset(o)), clampedRadius);
+            Vec3 center = Vec3.atCenterOf(worldPosition.offset(o));
+            double size = clampedRadius * 2.0;
+            beforeBoundsChange(level, field, FieldShape.SPHERE, AABB.ofSize(center, size, size, size));
+            field.setSphereBounds(center, clampedRadius);
         } else if (field.getShape() != FieldShape.BOX
                 || (Math.abs(field.getRadius() - requestedRadius) > 0.01 && Math.abs(field.getRadius() - clampedRadius) > 0.01)
                 || field.getRadius() > maxRadius + 0.01) {
             Vec3i o = ChronoField.clampAnchorOffset(FieldShape.BOX, offset, clampedRadius, clampedRadius, clampedRadius);
             double size = clampedRadius * 2.0;
-            field.setBoxBounds(AABB.ofSize(Vec3.atCenterOf(worldPosition.offset(o)), size, size, size));
+            AABB box = AABB.ofSize(Vec3.atCenterOf(worldPosition.offset(o)), size, size, size);
+            beforeBoundsChange(level, field, FieldShape.BOX, box);
+            field.setBoxBounds(box);
         } else if (!offset.equals(field.getAnchorOffset())) {
             // A Phase Caliper box keeps its exact shape: it is only translated by whole blocks
             AABB box = field.getBoundingBox();
             Vec3i o = ChronoField.clampAnchorOffset(FieldShape.BOX, offset,
                     box.getXsize() * 0.5, box.getYsize() * 0.5, box.getZsize() * 0.5);
             Vec3i move = o.subtract(field.getAnchorOffset());
-            field.setBoxBounds(box.move(move.getX(), move.getY(), move.getZ()));
+            AABB moved = box.move(move.getX(), move.getY(), move.getZ());
+            beforeBoundsChange(level, field, FieldShape.BOX, moved);
+            field.setBoxBounds(moved);
         }
 
         // Anchor GUI can never assign the special ANOMALY mode (Temporal Rift only)

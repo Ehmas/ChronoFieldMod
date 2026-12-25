@@ -346,6 +346,7 @@
   "block.chronofield.era_shifter": "Çağ Değiştirici",
   "screen.chronofield.era_shifter": "Çağ Değiştirici",
   "message.chronofield.era_saved": "Çağ kaydedildi.",
+  "message.chronofield.era_disabled": "Çağ Değiştirici bu sunucuda kapalı.",
   "message.chronofield.era_none": "Henüz kayıtlı bir çağ yok.",
   "message.chronofield.era_unloaded": "Alanın bir kısmı yüklü değil.",
   "message.chronofield.era_protected": "Alanın bir kısmı korumalı.",
