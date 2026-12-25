@@ -2,6 +2,7 @@ package com.chronofield.feature;
 
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.item.PhaseCaliperItem;
 import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.mixin.ProjectileAccessor;
@@ -116,6 +117,7 @@ public final class HeldProjectiles {
         }
         if (projectile instanceof net.minecraft.world.entity.projectile.FishingHook
                 || projectile instanceof net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl
+                || projectile instanceof ReturnPearlEntity
                 || projectile instanceof net.minecraft.world.entity.projectile.arrow.ThrownTrident) {
             return false;
         }

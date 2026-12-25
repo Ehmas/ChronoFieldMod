@@ -2,6 +2,7 @@ package com.chronofield.feature;
 
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
+import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.mixin.ProjectileAccessor;
 import com.chronofield.registry.ModEnchantments;
@@ -136,7 +137,8 @@ public final class ProjectileHistory {
 
     public static void onProjectileLoaded(ServerLevel level, Projectile projectile) {
         if (projectile.isRemoved() || projectile.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return;
-        if (projectile instanceof FishingHook || projectile instanceof ThrownEnderpearl) return;
+        if (projectile instanceof FishingHook || projectile instanceof ThrownEnderpearl
+                || projectile instanceof ReturnPearlEntity) return;
         Map<UUID, Trail> trails = BY_LEVEL.computeIfAbsent(level, k -> new HashMap<>());
         UUID id = projectile.getUUID();
         if (trails.containsKey(id)) return;

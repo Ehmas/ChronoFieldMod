@@ -45,6 +45,7 @@ public class ChronoFieldClient implements ClientModInitializer {
         ModelLayerRegistry.registerModelLayer(ChronophageModel.LAYER, ChronophageModel::createBodyLayer);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.ECHO_PHANTOM_ENTITY, EchoPhantomRenderer::new);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.CHRONO_ORB_ENTITY, ThrownItemRenderer::new);
+        EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.RETURN_PEARL_ENTITY, ThrownItemRenderer::new);
         EntityRenderers.register(BuiltInClientRegistries.ENTITY_RENDERER, ModRegistry.CHRONOPHAGE_ENTITY, ChronophageRenderer::new);
 
         // 2. Register HUD overlay & Phase Caliper telemetry HUD

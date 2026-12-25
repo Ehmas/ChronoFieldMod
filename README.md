@@ -262,6 +262,21 @@ Tarif (8 adet): köşelerde 4 Ametist Parçası, kenarlarda 4 Cam, ortada İnci 
 
 ---
 
+## Dönüş İncisi (`Return Pearl`)
+
+Fırlattığın yere ışınlar, **4 saniye** sonra seni attığın noktaya (bakış yönünle birlikte) geri çeker. Eşya harcanmaz: 64 dayanıklılığı vardır (her atış 1), İnci (Ender Pearl) ile onarılır.
+
+- **Sağ Tık:** fırlatır. İnci uçarken ya da sen uzaktayken sağ tık yalnızca kalan süreyi gösterir.
+- **Eğil + Sağ Tık:** uzaktaysan dönüşü iptal eder ve olduğun yerde kalırsın (bekleme **iki katı**); inci hâlâ uçuyorsa onu yok eder.
+- Bekleme süresi (10 sn) tur bitince başlar. İnciyi bıraksan, sandığa koysan ya da kırılsa bile dönüş gerçekleşir.
+- Stasis'te donmuşken ya da Cep Saati ile geri sarılırken geri sayım durur.
+- Dönüş noktası kapanmışsa 3 blok yukarısı ve çevresi denenir; hiç yer yoksa olduğun yerde kalırsın.
+- Ölüm, boyut değiştirme ya da izleyici moduna geçiş turu ışınlamadan bitirir. İnci portallardan geçmez.
+
+Tarif: ortada İnci, üstünde Saat, dört köşede Ametist Parçası.
+
+---
+
 ## Anchor Hedef Filtresi
 
 Her Zaman Çapası varsayılan olarak **`All`** modundadır (tüm mobları ve blokları etkiler).
@@ -438,6 +453,7 @@ Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 | `caliperEntityStasisTicks` | `100` (5 sn) | Faz Kumpası tekil varlık dondurma süresi |
 | `hourglassCooldownTicks` / `hourglassDurationTicks` | `900` / `120` | Kum Saati bekleme süresi ve balon süresi |
 | `hourglassRadius` / `hourglassTimeScale` | `6.0` / `0.25` | Kum Saati balonunun yarıçapı ve hızı |
+| `returnPearlDelayTicks` / `returnPearlCooldownTicks` | `80` / `200` | Dönüş İncisi dönüş süresi ve bekleme süresi (iptalde iki katı) |
 | `chronoArrowStasisTicks` | `60` | Kronoklu Ok'un vurduğu canlıyı dondurma süresi |
 
 ---

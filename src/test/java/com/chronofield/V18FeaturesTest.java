@@ -4,10 +4,16 @@ import com.chronofield.block.PhaseBlock.Phase;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.ReturnPearls;
 import net.minecraft.core.Vec3i;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 public class V18FeaturesTest {
 
@@ -17,6 +23,23 @@ public class V18FeaturesTest {
 
     private static Vec3i box(double halfX, double halfY, double halfZ, int x, int y, int z) {
         return ChronoField.clampAnchorOffset(FieldShape.BOX, new Vec3i(x, y, z), halfX, halfY, halfZ);
+    }
+
+    @Test
+    void returnSearchesUpwardsBeforeSideways() {
+        Vec3 origin = new Vec3(0.5, 64.0, 0.5);
+        List<Vec3> tried = new ArrayList<>();
+        assertNull(ReturnPearls.returnSpot(origin, spot -> {
+            tried.add(spot);
+            return false;
+        }));
+        assertEquals(12, tried.size());
+        assertEquals(origin, tried.get(0));
+        assertEquals(origin.add(0, 3, 0), tried.get(3));
+        assertEquals(8, tried.subList(4, 12).stream()
+                .filter(s -> s.y == origin.y && !s.equals(origin) && Math.abs(s.x - origin.x) <= 1 && Math.abs(s.z - origin.z) <= 1)
+                .distinct().count());
+        assertEquals(origin.add(0, 1, 0), ReturnPearls.returnSpot(origin, spot -> spot.y > origin.y));
     }
 
     @Test

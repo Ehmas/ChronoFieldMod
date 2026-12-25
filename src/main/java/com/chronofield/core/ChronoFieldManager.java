@@ -186,6 +186,10 @@ public final class ChronoFieldManager {
         return existing;
     }
 
+    public boolean isStasisFrozen(UUID playerId) {
+        return stasisFrozenPlayers.containsKey(playerId);
+    }
+
     public void releaseStasisPlayer(UUID playerId) {
         stasisFrozenPlayers.remove(playerId);
     }

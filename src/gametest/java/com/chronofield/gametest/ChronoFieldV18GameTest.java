@@ -3,6 +3,8 @@ package com.chronofield.gametest;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.PhaseBlock;
+import com.chronofield.config.ChronoFieldConfig;
+import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.client.screen.ChronoAnchorScreen;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
@@ -18,11 +20,15 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.BlockHitResult;
@@ -57,13 +63,15 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         boolean all = filter.isEmpty() || filter.contains("v18") || "v18".contains(filter);
         boolean offset = all || filter.contains("offset");
         boolean phase = all || filter.contains("phase");
-        if (!offset && !phase) return;
+        boolean pearl = all || filter.contains("return");
+        if (!offset && !phase && !pearl) return;
         this.context = context;
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
             context.waitTicks(30);
             if (offset) testAnchorFieldOffset();
             if (phase) testPhaseBlock();
+            if (pearl) testReturnPearl();
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV18GameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -452,5 +460,223 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         });
         context.waitTicks(40);
         context.takeScreenshot("v18_phase_block");
+    }
+
+    // ---- F3: Return Pearl ----
+
+    private static final BlockPos PEARL_BASE = new BlockPos(2400, 80, 2400);
+    private static final Vec3 PEARL_START = Vec3.atBottomCenterOf(PEARL_BASE);
+
+    /** A fresh pearl in hand, no cooldown, standing on the start spot looking along the platform. */
+    private void readyPearl(float pitch) {
+        server((level, player) -> {
+            player.getInventory().clearContent();
+            player.setHealth(player.getMaxHealth());
+            ItemStack stack = new ItemStack(ModRegistry.RETURN_PEARL_ITEM);
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(stack));
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+            player.teleportTo(level, PEARL_START.x, PEARL_START.y, PEARL_START.z, Set.of(), 0.0f, pitch, true);
+        });
+        context.waitTicks(10);
+    }
+
+    private void usePearl(InteractionHand hand, boolean sneak) {
+        server((level, player) -> {
+            player.setShiftKeyDown(sneak);
+            player.gameMode.useItem(player, level, player.getItemInHand(hand), hand);
+            player.setShiftKeyDown(false);
+        });
+    }
+
+    private Vec3 position() {
+        return compute((level, player) -> player.position());
+    }
+
+    private int pearlsInFlight() {
+        return compute((level, player) -> level.getEntitiesOfClass(ReturnPearlEntity.class,
+                new AABB(PEARL_BASE).inflate(64)).size());
+    }
+
+    private boolean pearlOnCooldown() {
+        return compute((level, player) -> player.getCooldowns().isOnCooldown(new ItemStack(ModRegistry.RETURN_PEARL_ITEM)));
+    }
+
+    /** Throws from the start spot and waits for the landing. */
+    private void throwAway() {
+        readyPearl(10.0f);
+        usePearl(InteractionHand.MAIN_HAND, false);
+        context.waitTicks(20);
+        check(position().distanceTo(PEARL_START) > 3.0, "the throw did not teleport: " + position());
+    }
+
+    private void checkBack(String what) {
+        check(position().distanceTo(PEARL_START) < 0.1, what + ": not back at the start: " + position());
+    }
+
+    private void testReturnPearl() {
+        int cooldown = ChronoFieldConfig.get().returnPearlCooldownTicks;
+        ChronoFieldConfig.get().returnPearlCooldownTicks = 40;
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            player.teleportTo(level, PEARL_START.x, PEARL_START.y + 1, PEARL_START.z, Set.of(), 0.0f, 10.0f, true);
+        });
+        context.waitTicks(20);
+        server((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(PEARL_BASE.offset(-6, -1, -6), PEARL_BASE.offset(6, 8, 30))) {
+                level.setBlock(p, p.getY() == PEARL_BASE.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), 2);
+            }
+        });
+
+        // Throw, teleport, and back after the delay
+        throwAway();
+        server((level, player) -> {
+            check(player.getMainHandItem().getDamageValue() == 1,
+                    "one throw cost " + player.getMainHandItem().getDamageValue() + " durability");
+            check(player.getHealth() < player.getMaxHealth(), "landing did no damage");
+        });
+        check(!pearlOnCooldown(), "the cooldown started before the run ended");
+        context.waitTicks(40);
+        check(position().distanceTo(PEARL_START) > 3.0, "back too early");
+        context.waitTicks(40);
+        checkBack("after the delay");
+        check(pearlOnCooldown(), "no cooldown after the return");
+        context.waitTicks(45);
+        check(!pearlOnCooldown(), "the normal cooldown is too long");
+
+        // Sneak-use with nothing running
+        readyPearl(10.0f);
+        usePearl(InteractionHand.MAIN_HAND, true);
+        context.waitTicks(3);
+        check(pearlsInFlight() == 0 && position().distanceTo(PEARL_START) < 0.1, "sneak-use threw a pearl");
+        server((level, player) -> check(player.getMainHandItem().getDamageValue() == 0, "sneak-use cost durability"));
+
+        // While away: use throws nothing, sneak-use with the offhand pearl cancels
+        throwAway();
+        Vec3 away = position();
+        server((level, player) -> player.setItemInHand(InteractionHand.OFF_HAND,
+                new ItemStack(ModRegistry.RETURN_PEARL_ITEM)));
+        usePearl(InteractionHand.MAIN_HAND, false);
+        usePearl(InteractionHand.OFF_HAND, false);
+        context.waitTicks(2);
+        check(pearlsInFlight() == 0, "a second pearl was thrown while away");
+        usePearl(InteractionHand.OFF_HAND, true);
+        context.waitTicks(60);
+        check(pearlOnCooldown(), "the cancel cooldown is not double");
+        context.waitTicks(30);
+        check(!pearlOnCooldown(), "the cancel cooldown is more than double");
+        check(position().distanceTo(away) < 0.1, "the cancelled return still happened: " + position());
+
+        // The item can be gone
+        throwAway();
+        server((level, player) -> player.getInventory().clearContent());
+        context.waitTicks(80);
+        checkBack("without the item");
+
+        // Frozen in Stasis, the countdown waits
+        throwAway();
+        String[] stasis = new String[1];
+        server((level, player) -> stasis[0] = ChronoFieldManager.get(level).createTemporarySphereField(
+                "v18_pearl_", player.position(), 3.0, TimeMode.STASIS, 0.0, 1200, null).getId());
+        context.waitTicks(100);
+        check(position().distanceTo(PEARL_START) > 3.0, "returned while frozen in Stasis");
+        server((level, player) -> ChronoFieldManager.get(level).removeField(stasis[0]));
+        context.waitTicks(90);
+        checkBack("after the Stasis ended");
+
+        // A blocked return point: the first free spot above
+        throwAway();
+        server((level, player) -> {
+            level.setBlock(PEARL_BASE, Blocks.STONE.defaultBlockState(), 2);
+            level.setBlock(PEARL_BASE.above(), Blocks.STONE.defaultBlockState(), 2);
+        });
+        context.waitTicks(90);
+        check(position().distanceTo(PEARL_START.add(0, 2, 0)) < 0.1, "blocked return went to " + position());
+
+        // A 1.5 block high space still counts as fitting
+        server((level, player) -> {
+            level.setBlock(PEARL_BASE, Blocks.AIR.defaultBlockState(), 2);
+            level.setBlock(PEARL_BASE.above(), Blocks.AIR.defaultBlockState(), 2);
+        });
+        throwAway();
+        server((level, player) -> {
+            level.setBlock(PEARL_BASE.above(), Blocks.STONE_SLAB.defaultBlockState()
+                    .setValue(SlabBlock.TYPE, SlabType.TOP), 2);
+        });
+        context.waitTicks(90);
+        checkBack("under a top slab");
+        server((level, player) -> level.setBlock(PEARL_BASE.above(), Blocks.AIR.defaultBlockState(), 2));
+
+        // Sneak-use mid-flight, and a pearl that vanishes mid-flight
+        for (boolean cancel : new boolean[]{true, false}) {
+            readyPearl(-80.0f);
+            usePearl(InteractionHand.MAIN_HAND, false);
+            context.waitTicks(3);
+            check(pearlsInFlight() == 1, "no pearl in flight");
+            if (cancel) {
+                usePearl(InteractionHand.MAIN_HAND, true);
+            } else {
+                server((level, player) -> level.getEntitiesOfClass(ReturnPearlEntity.class,
+                        new AABB(PEARL_BASE).inflate(64)).forEach(Entity::discard));
+            }
+            context.waitTicks(3);
+            check(pearlsInFlight() == 0, "the pearl is still flying (cancel=" + cancel + ")");
+            check(pearlOnCooldown(), "the run did not end (cancel=" + cancel + ")");
+            context.waitTicks(45);
+            check(!pearlOnCooldown(), "wrong cooldown (cancel=" + cancel + ")");
+            usePearl(InteractionHand.MAIN_HAND, false);
+            context.waitTicks(2);
+            check(pearlsInFlight() == 1, "the run got stuck (cancel=" + cancel + ")");
+            usePearl(InteractionHand.MAIN_HAND, true);
+            check(position().distanceTo(PEARL_START) < 0.1, "a pearl that never landed moved the player");
+        }
+
+        // Riding: landing leaves the boat
+        readyPearl(10.0f);
+        UUID boat = compute((level, player) -> {
+            Entity entity = EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.COMMAND);
+            entity.snapTo(PEARL_START.x, PEARL_START.y, PEARL_START.z);
+            level.addFreshEntity(entity);
+            player.startRiding(entity, true, false);
+            return entity.getUUID();
+        });
+        context.waitTicks(5);
+        usePearl(InteractionHand.MAIN_HAND, false);
+        context.waitTicks(20);
+        server((level, player) -> {
+            check(!player.isPassenger() && player.position().distanceTo(PEARL_START) > 3.0,
+                    "landing did not leave the boat: " + player.position());
+            level.getEntity(boat).discard();
+        });
+        context.waitTicks(80);
+        check(position().distanceTo(PEARL_START) < 1.0, "no return to the spot ridden at: " + position());
+
+        // Changing dimension ends the run
+        throwAway();
+        Vec3 elsewhere = PEARL_START.add(3, 0, 3);
+        server((level, player) -> player.teleportTo(level.getServer().getLevel(Level.NETHER), 0.5, 100, 0.5,
+                Set.of(), 0.0f, 0.0f, true));
+        context.waitTicks(5);
+        server((level, player) -> player.teleportTo(level.getServer().overworld(), elsewhere.x, elsewhere.y, elsewhere.z,
+                Set.of(), 0.0f, 0.0f, true));
+        context.waitTicks(100);
+        check(position().distanceTo(elsewhere) < 0.1, "returned after a dimension change: " + position());
+
+        // Death ends the run: no teleport after respawning
+        throwAway();
+        server((level, player) -> player.kill(level));
+        context.waitTicks(3);
+        server((level, player) -> player.connection.handleClientCommand(
+                new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)));
+        context.waitTicks(20);
+        context.runOnClient(client -> {
+            if (client.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen) client.gui.setScreen(null);
+        });
+        server((level, player) -> player.teleportTo(level, elsewhere.x, elsewhere.y, elsewhere.z,
+                Set.of(), 0.0f, 0.0f, true));
+        context.waitTicks(100);
+        check(position().distanceTo(elsewhere) < 0.1, "returned after death: " + position());
+
+        ChronoFieldConfig.get().returnPearlCooldownTicks = cooldown;
     }
 }

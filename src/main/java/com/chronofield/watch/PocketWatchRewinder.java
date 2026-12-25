@@ -393,13 +393,17 @@ public final class PocketWatchRewinder {
     private static Vec3 freeSpot(ServerLevel level, ServerPlayer player, Vec3 target) {
         for (int up = 0; up <= 3; up++) {
             Vec3 candidate = target.add(0.0, up, 0.0);
-            for (Pose pose : FITTING_POSES) {
-                if (level.noCollision(player, player.getDimensions(pose).makeBoundingBox(candidate).deflate(1.0E-6))) {
-                    return candidate;
-                }
-            }
+            if (fits(level, player, candidate)) return candidate;
         }
         return target;
+    }
+
+    /** Whether the player has room at {@code pos} in any pose they can be forced into. */
+    public static boolean fits(ServerLevel level, ServerPlayer player, Vec3 pos) {
+        for (Pose pose : FITTING_POSES) {
+            if (level.noCollision(player, player.getDimensions(pose).makeBoundingBox(pos).deflate(1.0E-6))) return true;
+        }
+        return false;
     }
 
     private static void sound(ServerLevel level, Vec3 pos) {

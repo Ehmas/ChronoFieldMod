@@ -30,6 +30,7 @@ import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
 import com.chronofield.block.TemporalCapacitorBlockEntity;
 import com.chronofield.entity.ChronoOrbEntity;
+import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.entity.ChronophageEntity;
 import com.chronofield.item.ChronoOrbItem;
 import com.chronofield.item.DeathInsuranceItem;
@@ -37,6 +38,7 @@ import com.chronofield.item.PhaseCaliperItem;
 import com.chronofield.item.ParadoxMirrorItem;
 import com.chronofield.item.PocketWatchItem;
 import com.chronofield.item.RecallRodItem;
+import com.chronofield.item.ReturnPearlItem;
 import com.chronofield.item.RewindArrowItem;
 import com.chronofield.item.RiftBarometerItem;
 import com.chronofield.loop.EchoPhantomEntity;
@@ -101,6 +103,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> CHRONO_RUNE_ITEM_KEY = itemKey("chrono_rune");
     public static final ResourceKey<Item> RECALL_ROD_ITEM_KEY = itemKey("recall_rod");
     public static final ResourceKey<Item> HOURGLASS_ITEM_KEY = itemKey("hourglass");
+    public static final ResourceKey<Item> RETURN_PEARL_ITEM_KEY = itemKey("return_pearl");
     public static final ResourceKey<Item> AGING_WAND_ITEM_KEY = itemKey("aging_wand");
     public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
     public static final ResourceKey<Item> REWIND_ARROW_ITEM_KEY = itemKey("rewind_arrow");
@@ -118,6 +121,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> PARADOX_MIRROR_ITEM_KEY = itemKey("paradox_mirror");
     public static final ResourceKey<EntityType<?>> ECHO_PHANTOM_ENTITY_KEY = entityKey("echo_phantom");
     public static final ResourceKey<EntityType<?>> CHRONO_ORB_ENTITY_KEY = entityKey("chrono_orb");
+    public static final ResourceKey<EntityType<?>> RETURN_PEARL_ENTITY_KEY = entityKey("return_pearl");
     public static final ResourceKey<EntityType<?>> CHRONOPHAGE_ENTITY_KEY = entityKey("chronophage");
 
     public static Block CHRONO_ANCHOR_BLOCK;
@@ -144,6 +148,7 @@ public final class ModRegistry {
     public static Item CHRONO_RUNE_ITEM;
     public static Item RECALL_ROD_ITEM;
     public static Item HOURGLASS_ITEM;
+    public static Item RETURN_PEARL_ITEM;
     public static Item AGING_WAND_ITEM;
     public static Item CHRONO_ARROW_ITEM;
     public static Item REWIND_ARROW_ITEM;
@@ -178,6 +183,7 @@ public final class ModRegistry {
 
     public static EntityType<EchoPhantomEntity> ECHO_PHANTOM_ENTITY;
     public static EntityType<ChronoOrbEntity> CHRONO_ORB_ENTITY;
+    public static EntityType<ReturnPearlEntity> RETURN_PEARL_ENTITY;
     public static EntityType<ChronophageEntity> CHRONOPHAGE_ENTITY;
     public static StructureType<WatchtowerStructure> WATCHTOWER_STRUCTURE_TYPE;
 
@@ -335,6 +341,10 @@ public final class ModRegistry {
                         .enchantable(12)));
         HOURGLASS_ITEM = Registry.register(BuiltInRegistries.ITEM, HOURGLASS_ITEM_KEY,
                 new HourglassItem(new Item.Properties().setId(HOURGLASS_ITEM_KEY).stacksTo(1)));
+        RETURN_PEARL_ITEM = Registry.register(BuiltInRegistries.ITEM, RETURN_PEARL_ITEM_KEY,
+                new ReturnPearlItem(new Item.Properties().setId(RETURN_PEARL_ITEM_KEY)
+                        .durability(64)
+                        .repairable(net.minecraft.world.item.Items.ENDER_PEARL)));
         AGING_WAND_ITEM = Registry.register(BuiltInRegistries.ITEM, AGING_WAND_ITEM_KEY,
                 new AgingWandItem(new Item.Properties().setId(AGING_WAND_ITEM_KEY)
                         .durability(128)
@@ -519,6 +529,17 @@ public final class ModRegistry {
                         .build(CHRONO_ORB_ENTITY_KEY)
         );
 
+        RETURN_PEARL_ENTITY = Registry.register(
+                BuiltInRegistries.ENTITY_TYPE,
+                RETURN_PEARL_ENTITY_KEY,
+                EntityType.Builder.<ReturnPearlEntity>of(ReturnPearlEntity::new, MobCategory.MISC)
+                        .sized(0.25f, 0.25f)
+                        .clientTrackingRange(4)
+                        .updateInterval(10)
+                        .noSave()
+                        .build(RETURN_PEARL_ENTITY_KEY)
+        );
+
         CHRONOPHAGE_ENTITY = Registry.register(
                 BuiltInRegistries.ENTITY_TYPE,
                 CHRONOPHAGE_ENTITY_KEY,
@@ -554,6 +575,7 @@ public final class ModRegistry {
                             output.accept(DEATH_INSURANCE_ITEM);
                             output.accept(PARADOX_MIRROR_ITEM);
                             output.accept(HOURGLASS_ITEM);
+                            output.accept(RETURN_PEARL_ITEM);
                             output.accept(AGING_WAND_ITEM);
                             output.accept(CHRONO_ARROW_ITEM);
                             output.accept(REWIND_ARROW_ITEM);

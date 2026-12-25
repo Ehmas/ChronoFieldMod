@@ -28,6 +28,7 @@ import com.chronofield.feature.HeldProjectiles;
 import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.ProjectileHistory;
+import com.chronofield.feature.ReturnPearls;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.feature.TimeBuffers;
@@ -116,6 +117,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(EchoVials::tick);
         ServerTickEvents.END_SERVER_TICK.register(ForesightTracker::tick);
         ServerTickEvents.END_SERVER_TICK.register(EchoSteps::tick);
+        ServerTickEvents.END_SERVER_TICK.register(server -> ReturnPearls.tick());
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
             ParadoxEchoes.onDamaged(entity, source, baseDamage, blocked);
             ParadoxTwins.onDamaged(entity, source, baseDamage, blocked);
@@ -186,6 +188,7 @@ public class ChronoFieldMod implements ModInitializer {
             HeldProjectiles.forget(server, playerId);
             ParadoxTwins.forget(playerId);
             EchoSteps.forget(playerId);
+            ReturnPearls.stop(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
 
@@ -350,6 +353,7 @@ public class ChronoFieldMod implements ModInitializer {
             RewindMarks.forget(player);
             HeldProjectiles.forget(server, player.getUUID());
             EchoSteps.forget(player.getUUID());
+            ReturnPearls.stop(player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
@@ -369,6 +373,7 @@ public class ChronoFieldMod implements ModInitializer {
                 HeldProjectiles.forget(server, oldPlayer.getUUID());
                 ParadoxTwins.forget(oldPlayer.getUUID());
                 EchoSteps.forget(oldPlayer.getUUID());
+                ReturnPearls.stop(oldPlayer.getUUID());
             }
             ChronoFieldManager.get(newPlayer.level()).syncAllToPlayer(newPlayer);
         });
@@ -400,6 +405,7 @@ public class ChronoFieldMod implements ModInitializer {
             ForesightTracker.clearAll();
             ParadoxTwins.clearAll();
             EchoSteps.clearAll();
+            ReturnPearls.clearAll();
             ProjectileHistory.clearAll();
             ModNetworking.clearRateLimits();
         });

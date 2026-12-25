@@ -59,6 +59,10 @@ public class ChronoFieldConfig {
     public double hourglassRadius = 6.0;
     public double hourglassTimeScale = 0.25;
 
+    // Return Pearl
+    public int returnPearlDelayTicks = 80;         // 4 seconds away
+    public int returnPearlCooldownTicks = 200;     // 10 seconds, doubled when the return is cancelled
+
     // Chrono Arrow
     public int chronoArrowStasisTicks = 60;        // 3 seconds
 
@@ -137,6 +141,8 @@ public class ChronoFieldConfig {
         hourglassDurationTicks = Math.clamp(hourglassDurationTicks, 20, 1200);
         hourglassRadius = Double.isFinite(hourglassRadius) ? Math.clamp(hourglassRadius, 2.0, 16.0) : 6.0;
         hourglassTimeScale = Double.isFinite(hourglassTimeScale) ? Math.clamp(hourglassTimeScale, 0.05, 0.9) : 0.25;
+        returnPearlDelayTicks = Math.clamp(returnPearlDelayTicks, 20, 600);
+        returnPearlCooldownTicks = Math.clamp(returnPearlCooldownTicks, 0, 36000);
         chronoArrowStasisTicks = Math.clamp(chronoArrowStasisTicks, 1, 1200);
         recallRodCooldownTicks = Math.clamp(recallRodCooldownTicks, 0, 600);
         chronoRuneCooldownTicks = Math.clamp(chronoRuneCooldownTicks, 0, 1200);
