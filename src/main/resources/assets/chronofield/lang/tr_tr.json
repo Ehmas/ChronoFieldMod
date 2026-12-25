@@ -123,6 +123,8 @@
   "gui.chronofield.filter": "Filtre: %s",
   "gui.chronofield.mobs": "Canlılar (%s)",
   "gui.chronofield.general_hint": "Kaydırıcıları sürükle veya tıkla; değişiklikler Tamam ile uygulanır.",
+  "gui.chronofield.offset": "Kayma %s: %s",
+  "gui.chronofield.offset_reset": "Kaydırmayı sıfırla",
   "gui.chronofield.rewind_max": "Maks. Geçmiş: %s sn",
   "gui.chronofield.rewind_speed": "Geri Sarma Hızı: %sx",
   "gui.chronofield.auto_boom": "Patlamada Otomatik Geri Sar: %s",

@@ -232,6 +232,15 @@ Silahla vurduysan aynı silah sandıkta olmalıdır (aşınır). Oyunculara, isi
 
 ---
 
+## Anchor Alan Kaydırma
+
+Zaman alanı, çapanın üzerinde ortalanmak zorunda değildir: Anchor menüsünün **General** sekmesindeki **X / Y / Z** kaydırıcıları alanı tam blok adımlarla taşır, **`0`** düğmesi sıfırlar.
+
+- Çapa her zaman kendi alanının içinde kalır: **Sphere** için kayma uzunluğu en fazla `yarıçap − 1`, **Box** için her eksende en fazla `yarı boyut − 1` bloktur. Yarıçapı küçültmek kaymayı da daraltır.
+- Faz Kumpası ile çizdiğin özel kutular, yalnızca kayma değiştirildiğinde (şeklini koruyarak) ötelenir.
+
+---
+
 ## Anchor Hedef Filtresi
 
 Her Zaman Çapası varsayılan olarak **`All`** modundadır (tüm mobları ve blokları etkiler).

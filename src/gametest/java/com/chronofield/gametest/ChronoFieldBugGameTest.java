@@ -2081,7 +2081,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                         anchorPos, TimeMode.STASIS, FieldShape.BOX, field.getRadius(), 0.0,
                         ExemptionMode.LISTED_ONLY, 0, true, 200, 600, -1.0, false, 0, 1,
                         FieldVisibility.FULL, TargetFilterMode.ALL, List.of(),
-                        0.0, 2.0, 60, UpdateAnchorPayload.Action.APPLY_SETTINGS
+                        0.0, 2.0, 60, field.getAnchorOffset(), UpdateAnchorPayload.Action.APPLY_SETTINGS
                 );
                 anchor.handleConfigUpdate(player, update);
                 check(field.getBoundingBox().equals(originalBox),
@@ -2807,7 +2807,7 @@ public class ChronoFieldBugGameTest implements FabricClientGameTest {
                         anchorPos, TimeMode.STASIS, FieldShape.SPHERE, 10.0, 0.0,
                         ExemptionMode.LISTED_ONLY, 0, false, 60, 200, -1.0, false, 0, 2,
                         FieldVisibility.FULL, TargetFilterMode.ALL, List.of(),
-                        0.0, 2.0, 60, UpdateAnchorPayload.Action.APPLY_SETTINGS);
+                        0.0, 2.0, 60, net.minecraft.core.Vec3i.ZERO, UpdateAnchorPayload.Action.APPLY_SETTINGS);
                 anchorBe.handleConfigUpdate(player, lockedUpdate);
                 check(field.getMode() == TimeMode.DILATION && Math.abs(field.getRadius() - 3.0) < 0.01,
                         "handleConfigUpdate must be ignored while Chronophage is alive");

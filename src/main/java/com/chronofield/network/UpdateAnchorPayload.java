@@ -8,6 +8,8 @@ import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -40,6 +42,7 @@ public record UpdateAnchorPayload(
         double pulseScaleA,
         double pulseScaleB,
         int pulseIntervalTicks,
+        Vec3i offset,
         Action action
 ) implements CustomPacketPayload {
 
@@ -85,6 +88,7 @@ public record UpdateAnchorPayload(
                         buf.writeDouble(p.pulseScaleA);
                         buf.writeDouble(p.pulseScaleB);
                         buf.writeVarInt(p.pulseIntervalTicks);
+                        writeOffset(buf, p.offset);
                         buf.writeEnum(p.action);
                     },
                     buf -> {
@@ -112,6 +116,7 @@ public record UpdateAnchorPayload(
                         double pulseScaleA = buf.readDouble();
                         double pulseScaleB = buf.readDouble();
                         int pulseIntervalTicks = Math.clamp(buf.readVarInt(), 20, 400);
+                        Vec3i offset = readOffset(buf);
                         Action action = buf.readEnum(Action.class);
                         return new UpdateAnchorPayload(
                                 pos, mode, shape, radius, timeScale, exemptionMode, redstoneMode,
@@ -119,10 +124,23 @@ public record UpdateAnchorPayload(
                                 priority, loopMaxLayers, visibility, filterMode, filtered,
                                 Double.isFinite(pulseScaleA) ? Math.clamp(pulseScaleA, 0.0, 4.0) : 0.0,
                                 Double.isFinite(pulseScaleB) ? Math.clamp(pulseScaleB, 0.0, 4.0) : 2.0,
-                                pulseIntervalTicks, action
+                                pulseIntervalTicks, offset, action
                         );
                     }
             );
+
+    static void writeOffset(FriendlyByteBuf buf, Vec3i offset) {
+        buf.writeVarInt(offset.getX());
+        buf.writeVarInt(offset.getY());
+        buf.writeVarInt(offset.getZ());
+    }
+
+    static Vec3i readOffset(FriendlyByteBuf buf) {
+        return new Vec3i(
+                Math.clamp(buf.readVarInt(), -256, 256),
+                Math.clamp(buf.readVarInt(), -256, 256),
+                Math.clamp(buf.readVarInt(), -256, 256));
+    }
 
     @Override
     public Type<? extends CustomPacketPayload> type() {

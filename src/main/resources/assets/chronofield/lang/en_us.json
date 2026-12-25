@@ -123,6 +123,8 @@
   "gui.chronofield.filter": "Filter: %s",
   "gui.chronofield.mobs": "Mobs (%s)",
   "gui.chronofield.general_hint": "Drag sliders or click buttons; edits apply on Done.",
+  "gui.chronofield.offset": "Offset %s: %s",
+  "gui.chronofield.offset_reset": "Reset offset",
   "gui.chronofield.rewind_max": "Max History: %ss",
   "gui.chronofield.rewind_speed": "Rewind Speed: %sx",
   "gui.chronofield.auto_boom": "Auto-Rewind Explosion: %s",

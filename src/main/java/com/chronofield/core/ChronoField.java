@@ -6,6 +6,7 @@ import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.loop.LoopRecorder;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -205,6 +206,40 @@ public final class ChronoField {
 
     public double getRadius() {
         return radius;
+    }
+
+    /** Whole blocks from the anchor block centre to the field centre; zero for fields without an anchor. */
+    public Vec3i getAnchorOffset() {
+        if (anchorPos == null) return Vec3i.ZERO;
+        return new Vec3i(
+                (int) Math.round(center.x - anchorPos.getX() - 0.5),
+                (int) Math.round(center.y - anchorPos.getY() - 0.5),
+                (int) Math.round(center.z - anchorPos.getZ() - 0.5));
+    }
+
+    /**
+     * Limits an anchor offset so the anchor stays inside its own field. A sphere passes its radius as all three
+     * half sizes and shrinks the whole vector (truncating toward zero); a box limits each axis on its own.
+     */
+    public static Vec3i clampAnchorOffset(FieldShape shape, Vec3i offset, double halfX, double halfY, double halfZ) {
+        if (shape == FieldShape.BOX) {
+            return new Vec3i(
+                    clampAxis(offset.getX(), halfX),
+                    clampAxis(offset.getY(), halfY),
+                    clampAxis(offset.getZ(), halfZ));
+        }
+        double max = Math.max(0.0, halfX - 1.0);
+        double x = offset.getX();
+        double y = offset.getY();
+        double z = offset.getZ();
+        double length = Math.sqrt(x * x + y * y + z * z);
+        if (length <= max) return offset;
+        return new Vec3i((int) (x * max / length), (int) (y * max / length), (int) (z * max / length));
+    }
+
+    private static int clampAxis(int value, double half) {
+        int max = (int) Math.max(0.0, half - 1.0);
+        return Math.clamp(value, -max, max);
     }
 
     public void setSphereBounds(Vec3 center, double radius) {

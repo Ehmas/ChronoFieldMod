@@ -8,6 +8,7 @@ import com.chronofield.core.FieldVisibility;
 import com.chronofield.core.TargetFilterMode;
 import com.chronofield.core.TimeMode;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -51,7 +52,8 @@ public record OpenAnchorScreenPayload(
         int maxRadius,
         double pulseScaleA,
         double pulseScaleB,
-        int pulseIntervalTicks
+        int pulseIntervalTicks,
+        Vec3i offset
 ) implements CustomPacketPayload {
 
     public static final Type<OpenAnchorScreenPayload> TYPE = new Type<>(
@@ -97,6 +99,7 @@ public record OpenAnchorScreenPayload(
                         buf.writeDouble(p.pulseScaleA);
                         buf.writeDouble(p.pulseScaleB);
                         buf.writeVarInt(p.pulseIntervalTicks);
+                        UpdateAnchorPayload.writeOffset(buf, p.offset);
                     },
                     buf -> {
                         BlockPos pos = buf.readBlockPos();
@@ -143,7 +146,7 @@ public record OpenAnchorScreenPayload(
                                 filterMode, filtered, linkedFieldId, linkedFollowerCount, ghostWorkers, maxRadius,
                                 Double.isFinite(pulseScaleA) ? Math.clamp(pulseScaleA, 0.0, 4.0) : 0.0,
                                 Double.isFinite(pulseScaleB) ? Math.clamp(pulseScaleB, 0.0, 4.0) : 2.0,
-                                pulseIntervalTicks
+                                pulseIntervalTicks, UpdateAnchorPayload.readOffset(buf)
                         );
                     }
             );

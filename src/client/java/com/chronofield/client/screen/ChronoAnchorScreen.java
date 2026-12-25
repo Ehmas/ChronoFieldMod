@@ -1,6 +1,7 @@
 package com.chronofield.client.screen;
 
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.core.ChronoField;
 import com.chronofield.core.ExemptionMode;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.FieldVisibility;
@@ -14,20 +15,25 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 /**
  * Tabbed configuration screen for the Chrono Anchor block:
- * - General tab: Status, Mode, Priority, Radius & Time Scale sliders, Shape, Border, Redstone, Exemption & Mob Filter.
+ * - General tab: Status, Mode, Priority, Radius & Time Scale sliders, Shape, Border, Redstone, Exemption & Mob Filter,
+ *   field offset.
  * - Rewind tab: Per-anchor Rewind history window (15s..180s), Rewind speed, Auto-Rewind on Explosion, Trigger & Clear History.
  * - Loop tab: Loop duration, Max Echoes (1..4), Ghost Workers toggle, Record/+Overdub, Play & Stop.
  * Edits remain local drafts across tab switches until the player clicks Done (ESC / Cancel discards).
@@ -61,6 +67,7 @@ public class ChronoAnchorScreen extends Screen {
 
     private static final int PANEL_W = 340;
     private static final int PANEL_H = 228;
+    private static final int ROW_STEP = 22;
 
     private static ChronoAnchorScreen activeInstance;
 
@@ -106,6 +113,12 @@ public class ChronoAnchorScreen extends Screen {
     private double pulseScaleA;
     private double pulseScaleB;
     private int pulseIntervalTicks;
+    private final FieldShape initialShape;
+    private final double initialRadius;
+    private final Vec3i initialOffset;
+    /** What the player asked for; {@link #effectiveOffset()} is what the field gets. */
+    private Vec3i offset;
+    private final List<OffsetSlider> offsetSliders = new ArrayList<>(3);
 
     private Button rewindTriggerButton;
     private Button clearHistoryButton;
@@ -148,6 +161,10 @@ public class ChronoAnchorScreen extends Screen {
         this.pulseScaleA = data.pulseScaleA();
         this.pulseScaleB = data.pulseScaleB();
         this.pulseIntervalTicks = data.pulseIntervalTicks();
+        this.initialShape = data.shape();
+        this.initialRadius = data.radius();
+        this.initialOffset = data.offset();
+        this.offset = data.offset();
     }
 
     @Override
@@ -212,6 +229,7 @@ public class ChronoAnchorScreen extends Screen {
         this.clearHistoryButton = null;
         this.echoCountButton = null;
         this.loopRecordButton = null;
+        this.offsetSliders.clear();
 
         int cx = this.width / 2;
         int top = Math.max(4, (this.height - PANEL_H) / 2);
@@ -292,7 +310,7 @@ public class ChronoAnchorScreen extends Screen {
                     init();
                 }).bounds(colL + 226, row, contentW - 226, btnH).build());
 
-        row += 26;
+        row += ROW_STEP;
 
         // Row 2: Smooth Radius Slider + Dilation Speed Slider
         int minR = 2;
@@ -306,7 +324,7 @@ public class ChronoAnchorScreen extends Screen {
         speedSlider.active = speedEditable;
         addRenderableWidget(speedSlider);
 
-        row += 26;
+        row += ROW_STEP;
 
         // Row 3: Shape + Border Visibility + Redstone Mode
         addRenderableWidget(Button.builder(
@@ -330,7 +348,7 @@ public class ChronoAnchorScreen extends Screen {
                     init();
                 }).bounds(colL + 184, row, contentW - 184, btnH).build());
 
-        row += 26;
+        row += ROW_STEP;
 
         // Row 4: Exemption + Self Exempt + Target Filter + Mob Picker
         addRenderableWidget(Button.builder(
@@ -361,8 +379,25 @@ public class ChronoAnchorScreen extends Screen {
                 )
         ).bounds(colL + 250, row, contentW - 250, btnH).build());
 
+        row += ROW_STEP;
+
+        // Row 5: Field offset from the anchor (X, Y, Z) + reset
+        for (Direction.Axis axis : Direction.Axis.values()) {
+            OffsetSlider slider = new OffsetSlider(colL + axis.ordinal() * 100, row, 96, btnH, axis);
+            offsetSliders.add(slider);
+            addRenderableWidget(slider);
+        }
+        addRenderableWidget(Button.builder(
+                Component.literal("0"),
+                b -> {
+                    offset = Vec3i.ZERO;
+                    refreshOffsetSliders();
+                }).bounds(colL + 300, row, contentW - 300, btnH)
+                .tooltip(Tooltip.create(Component.translatable("gui.chronofield.offset_reset")))
+                .build());
+
         if (mode == TimeMode.PULSE) {
-            row += 26;
+            row += ROW_STEP;
             int thirdGap = 4;
             int thirdW = (contentW - thirdGap * 2) / 3;
             addRenderableWidget(Button.builder(
@@ -510,6 +545,65 @@ public class ChronoAnchorScreen extends Screen {
         @Override
         protected void applyValue() {
             radius = Math.round(minRadius + this.value * (maxRadius - minRadius));
+            refreshOffsetSliders();
+        }
+    }
+
+    private Vec3i effectiveOffset() {
+        boolean sameSize = radius == initialRadius && shape == initialShape;
+        // Untouched values are passed through, so a Phase Caliper box that misses its anchor stays where it is
+        if (sameSize && offset.equals(initialOffset)) return offset;
+        return clampOffset(offset);
+    }
+
+    private Vec3i clampOffset(Vec3i requested) {
+        double halfX = radius;
+        double halfY = radius;
+        double halfZ = radius;
+        ClientFieldCache.ClientField live = ClientFieldCache.getField(fieldId);
+        // A box only keeps its custom dimensions while neither its shape nor its radius is edited
+        if (shape == FieldShape.BOX && initialShape == FieldShape.BOX && radius == initialRadius && live != null) {
+            halfX = live.box.getXsize() * 0.5;
+            halfY = live.box.getYsize() * 0.5;
+            halfZ = live.box.getZsize() * 0.5;
+        }
+        return ChronoField.clampAnchorOffset(shape, requested, halfX, halfY, halfZ);
+    }
+
+    private void refreshOffsetSliders() {
+        offsetSliders.forEach(OffsetSlider::refresh);
+    }
+
+    private final class OffsetSlider extends AbstractSliderButton {
+        private final Direction.Axis axis;
+
+        OffsetSlider(int x, int y, int w, int h, Direction.Axis axis) {
+            super(x, y, w, h, Component.empty(), 0.5);
+            this.axis = axis;
+            refresh();
+        }
+
+        private int limit() {
+            return clampOffset(Vec3i.ZERO.relative(axis, 1024)).get(axis);
+        }
+
+        void refresh() {
+            int limit = limit();
+            this.value = limit == 0 ? 0.5 : Math.clamp(0.5 + effectiveOffset().get(axis) / (2.0 * limit), 0.0, 1.0);
+            updateMessage();
+        }
+
+        @Override
+        protected void updateMessage() {
+            this.setMessage(Component.translatable("gui.chronofield.offset", axis.getName().toUpperCase(Locale.ROOT), effectiveOffset().get(axis)));
+        }
+
+        @Override
+        protected void applyValue() {
+            int limit = limit();
+            int target = (int) Math.round((this.value * 2.0 - 1.0) * limit);
+            offset = offset.relative(axis, target - offset.get(axis));
+            refreshOffsetSliders();
         }
     }
 
@@ -723,13 +817,18 @@ public class ChronoAnchorScreen extends Screen {
         this.radius = radius;
     }
 
+    public void setDraftOffsetForTest(Vec3i offset) {
+        this.offset = offset;
+        refreshOffsetSliders();
+    }
+
     private void sendUpdate(UpdateAnchorPayload.Action action) {
         if (!ClientPlayNetworking.canSend(UpdateAnchorPayload.TYPE)) return;
         ClientPlayNetworking.send(new UpdateAnchorPayload(
                 anchorPos, mode, shape, radius, timeScale, exemptionMode, redstoneMode,
                 active, loopDurationTicks, maxRewindTicks, rewindSpeed, autoRewindOnExplosion,
                 priority, loopMaxLayers, visibility, filterMode, new ArrayList<>(filteredEntities),
-                pulseScaleA, pulseScaleB, pulseIntervalTicks, action
+                pulseScaleA, pulseScaleB, pulseIntervalTicks, effectiveOffset(), action
         ));
     }
 
@@ -778,7 +877,7 @@ public class ChronoAnchorScreen extends Screen {
         int infoY = top + 168;
         if (this.currentTab == Tab.GENERAL) {
             if (this.mode != TimeMode.PULSE) {
-                graphics.centeredText(this.font, Component.translatable("gui.chronofield.general_hint"), cx, infoY, 0xFF64748B);
+                graphics.centeredText(this.font, Component.translatable("gui.chronofield.general_hint"), cx, top + 176, 0xFF64748B);
             }
         } else if (this.currentTab == Tab.REWIND) {
             int barX = colL;

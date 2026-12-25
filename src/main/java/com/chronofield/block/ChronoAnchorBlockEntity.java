@@ -15,6 +15,7 @@ import com.chronofield.registry.ModRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
+import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -302,7 +303,8 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                 maxRadius,
                 field.getPulseScaleA(),
                 field.getPulseScaleB(),
-                field.getPulseIntervalTicks()
+                field.getPulseIntervalTicks(),
+                field.getAnchorOffset()
         );
         ModNetworking.sendToPlayer(player, payload);
     }
@@ -345,16 +347,23 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         if (Double.isFinite(payload.pulseScaleB())) field.setPulseScaleB(payload.pulseScaleB());
         field.setPulseIntervalTicks(payload.pulseIntervalTicks());
 
+        Vec3i offset = payload.offset();
         if (payload.shape() == FieldShape.SPHERE) {
-            field.setSphereBounds(Vec3.atCenterOf(worldPosition), clampedRadius);
+            Vec3i o = ChronoField.clampAnchorOffset(FieldShape.SPHERE, offset, clampedRadius, clampedRadius, clampedRadius);
+            field.setSphereBounds(Vec3.atCenterOf(worldPosition.offset(o)), clampedRadius);
         } else if (field.getShape() != FieldShape.BOX
                 || (Math.abs(field.getRadius() - requestedRadius) > 0.01 && Math.abs(field.getRadius() - clampedRadius) > 0.01)
                 || field.getRadius() > maxRadius + 0.01) {
-            Vec3 c = Vec3.atCenterOf(worldPosition);
-            field.setBoxBounds(new AABB(
-                    c.x - clampedRadius, c.y - clampedRadius, c.z - clampedRadius,
-                    c.x + clampedRadius, c.y + clampedRadius, c.z + clampedRadius
-            ));
+            Vec3i o = ChronoField.clampAnchorOffset(FieldShape.BOX, offset, clampedRadius, clampedRadius, clampedRadius);
+            double size = clampedRadius * 2.0;
+            field.setBoxBounds(AABB.ofSize(Vec3.atCenterOf(worldPosition.offset(o)), size, size, size));
+        } else if (!offset.equals(field.getAnchorOffset())) {
+            // A Phase Caliper box keeps its exact shape: it is only translated by whole blocks
+            AABB box = field.getBoundingBox();
+            Vec3i o = ChronoField.clampAnchorOffset(FieldShape.BOX, offset,
+                    box.getXsize() * 0.5, box.getYsize() * 0.5, box.getZsize() * 0.5);
+            Vec3i move = o.subtract(field.getAnchorOffset());
+            field.setBoxBounds(box.move(move.getX(), move.getY(), move.getZ()));
         }
 
         // Anchor GUI can never assign the special ANOMALY mode (Temporal Rift only)
