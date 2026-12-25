@@ -18,6 +18,7 @@ import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -41,7 +42,7 @@ final class MockPlayer {
     private static boolean listening;
 
     final GameProfile profile;
-    final ServerPlayer player;
+    ServerPlayer player;
     final List<CustomPacketPayload> payloads = new ArrayList<>();
     final List<Component> chat = new ArrayList<>();
     private final Connection connection = new Connection(PacketFlow.SERVERBOUND);
@@ -79,6 +80,15 @@ final class MockPlayer {
         ONLINE.remove(this);
         connection.disconnect(Component.literal("left"));
         connection.handleDisconnection();
+    }
+
+    /** The respawn button: the server answers with a new player entity. */
+    void respawn() {
+        player.connection.handleClientCommand(
+                new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        player = player.connection.player;
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        receive();
     }
 
     void send(CustomPacketPayload payload) {
