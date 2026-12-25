@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "solid=false": {
+      "model": "chronofield:block/phase_block_open"
+    },
+    "solid=true": {
+      "model": "chronofield:block/phase_block"
+    }
+  }
+}

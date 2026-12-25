@@ -241,6 +241,27 @@ Zaman alanı, çapanın üzerinde ortalanmak zorunda değildir: Anchor menüsün
 
 ---
 
+## Faz Bloğu (`Phase Block`)
+
+Yalnızca seçtiğin zaman akışında katı olan, diğer anlarda her şeyin içinden geçtiği bir blok. Varsayılan olarak **durağan zamanda** (Stasis) katıdır.
+
+| Ayar | Katı olduğu an |
+|---|---|
+| Durağan | zaman tamamen durmuşken |
+| Yavaş | `0x` ile `1x` arasında |
+| Normal | `1x`, Loop veya alan yokken |
+| Hızlı | `1x` üzerinde |
+| Geri sarım | Rewind alanında |
+
+- **Sağ Tık** (elinde blok yokken): ayarı değiştirir. **Eğil + Sağ Tık** (iki el de boş): tersine çevirir (seçilen an *dışında* katı olur). İki işlem de aynı ayardaki, yüzeyden bitişik bütün bloklara uygulanır (en çok 512).
+- Başka bir Faz Bloğuna yaslayarak koyduğun blok onun ayarını kopyalar.
+- İçinde bir canlı (izleyiciler hariç) varken katılaşmaz, boşalmasını bekler.
+- Açıkken ışık ve mermiler geçer; soluk çerçevesi görünür ve kırılabilir. Redstone iletmez.
+
+Tarif (8 adet): köşelerde 4 Ametist Parçası, kenarlarda 4 Cam, ortada İnci (Ender Pearl).
+
+---
+
 ## Anchor Hedef Filtresi
 
 Her Zaman Çapası varsayılan olarak **`All`** modundadır (tüm mobları ve blokları etkiler).

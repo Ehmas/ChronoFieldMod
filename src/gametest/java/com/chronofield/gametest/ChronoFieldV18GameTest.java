@@ -2,6 +2,7 @@ package com.chronofield.gametest;
 
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.PhaseBlock;
 import com.chronofield.client.screen.ChronoAnchorScreen;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
@@ -13,9 +14,19 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.level.pathfinder.PathComputationType;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -38,18 +49,21 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
     private ClientGameTestContext context;
     private TestSingleplayerContext sp;
     private final List<String> failures = new ArrayList<>();
+    private String phaseField;
 
     @Override
     public void runTest(ClientGameTestContext context) {
         String filter = System.getProperty("chronofield.testFilter", "").trim().toLowerCase(Locale.ROOT);
-        if (!filter.isEmpty() && !filter.contains("v18") && !"v18".contains(filter) && !filter.contains("offset")) {
-            return;
-        }
+        boolean all = filter.isEmpty() || filter.contains("v18") || "v18".contains(filter);
+        boolean offset = all || filter.contains("offset");
+        boolean phase = all || filter.contains("phase");
+        if (!offset && !phase) return;
         this.context = context;
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
             context.waitTicks(30);
-            testAnchorFieldOffset();
+            if (offset) testAnchorFieldOffset();
+            if (phase) testPhaseBlock();
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV18GameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -224,5 +238,219 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             for (Entity e : level.getEntitiesOfClass(Cow.class, new AABB(anchorPos).inflate(20))) e.discard();
         });
         context.waitTicks(5);
+    }
+
+    // ---- F2: Phase Block ----
+
+    private static BlockState phase(PhaseBlock.Phase phase, boolean inverted) {
+        return ModRegistry.PHASE_BLOCK.defaultBlockState()
+                .setValue(PhaseBlock.PHASE, phase).setValue(PhaseBlock.INVERTED, inverted);
+    }
+
+    private boolean solid(BlockPos pos) {
+        return compute((level, player) -> level.getBlockState(pos).getValue(PhaseBlock.SOLID));
+    }
+
+    /** Puts a temporary field over {@code pos}, or removes the previous one when {@code mode} is null. */
+    private void timeAt(BlockPos pos, TimeMode mode, double scale) {
+        server((level, player) -> {
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            if (phaseField != null) manager.removeField(phaseField);
+            phaseField = mode == null ? null : manager.createTemporarySphereField(
+                    "v18_phase_", Vec3.atCenterOf(pos), 4.0, mode, scale, 1200, player.getUUID()).getId();
+        });
+        context.waitTicks(6);
+    }
+
+    private UUID shootAt(BlockPos pos) {
+        return compute((level, player) -> {
+            Arrow arrow = new Arrow(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() - 2.5,
+                    new ItemStack(Items.ARROW), null);
+            arrow.setNoGravity(true);
+            arrow.shoot(0.0, 0.0, 1.0, 1.0f, 0.0f);
+            level.addFreshEntity(arrow);
+            return arrow.getUUID();
+        });
+    }
+
+    private static BlockHitResult hitOn(BlockPos pos, Direction face) {
+        return new BlockHitResult(Vec3.atCenterOf(pos).relative(face, 0.5), face, pos, false);
+    }
+
+    private void testPhaseBlock() {
+        BlockPos base = new BlockPos(2000, 80, 2000);
+        BlockPos pos = base.offset(0, 1, 0);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.getInventory().clearContent();
+            player.teleportTo(level, base.getX() + 0.5, base.getY(), base.getZ() - 5.5, Set.of(), 0.0f, 10.0f, true);
+        });
+        context.waitTicks(20);
+        server((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(base.offset(-8, -1, -8), base.offset(8, 6, 8))) {
+                level.setBlock(p, p.getY() == base.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), 2);
+            }
+            player.teleportTo(level, base.getX() + 0.5, base.getY(), base.getZ() - 5.5, Set.of(), 0.0f, 10.0f, true);
+            level.setBlock(pos, ModRegistry.PHASE_BLOCK.defaultBlockState(), 3);
+        });
+        context.waitTicks(6);
+
+        server((level, player) -> {
+            BlockState state = level.getBlockState(pos);
+            check(!state.getValue(PhaseBlock.SOLID), "a default phase block is solid with no field");
+            check(state.getCollisionShape(level, pos).isEmpty(), "an open phase block has collision");
+            check(state.isPathfindable(PathComputationType.LAND), "mobs cannot path through an open phase block");
+            check(!state.canBeReplaced(Fluids.WATER), "a bucket could overwrite an open phase block");
+        });
+        UUID through = shootAt(pos);
+        context.waitTicks(15);
+        server((level, player) -> {
+            Entity arrow = level.getEntity(through);
+            check(arrow != null && arrow.getZ() > pos.getZ() + 2,
+                    "the arrow did not fly through the open block: " + (arrow == null ? "gone" : arrow.position()));
+            if (arrow != null) arrow.discard();
+        });
+
+        timeAt(pos, TimeMode.STASIS, 0.0);
+        check(solid(pos), "a Stasis field did not make it solid");
+        server((level, player) -> {
+            BlockState state = level.getBlockState(pos);
+            check(!state.getCollisionShape(level, pos).isEmpty() && !state.isPathfindable(PathComputationType.LAND),
+                    "a solid phase block is not a full cube");
+        });
+        timeAt(pos, null, 0.0);
+        check(!solid(pos), "removing the Stasis field did not open it");
+
+        // Arrows are frozen by Stasis, so the sticking check uses a block that is solid without a field
+        server((level, player) -> level.setBlock(pos, phase(PhaseBlock.Phase.STASIS, true), 3));
+        context.waitTicks(6);
+        check(solid(pos), "inverted: not solid with no field");
+        UUID stuck = shootAt(pos);
+        context.waitTicks(15);
+        server((level, player) -> {
+            Entity arrow = level.getEntity(stuck);
+            check(arrow != null && arrow.getZ() < pos.getZ() + 0.1,
+                    "the arrow did not stick in the solid block: " + (arrow == null ? "gone" : arrow.position()));
+            if (arrow != null) arrow.discard();
+        });
+        timeAt(pos, TimeMode.STASIS, 0.0);
+        check(!solid(pos), "inverted: still solid in Stasis");
+        timeAt(pos, null, 0.0);
+
+        // Rewind needs recorded history, so it is checked with an anchor below
+        TimeMode[] modes = {TimeMode.STASIS, TimeMode.DILATION, TimeMode.DILATION, TimeMode.DILATION};
+        double[] scales = {0.0, 0.25, 1.0, 2.0};
+        PhaseBlock.Phase[] phases = {PhaseBlock.Phase.STASIS, PhaseBlock.Phase.SLOW, PhaseBlock.Phase.NORMAL,
+                PhaseBlock.Phase.FAST, PhaseBlock.Phase.REWIND};
+        for (int i = 0; i < modes.length; i++) {
+            timeAt(pos, modes[i], scales[i]);
+            for (PhaseBlock.Phase wanted : PhaseBlock.Phase.values()) {
+                server((level, player) -> level.setBlock(pos, phase(wanted, false), 3));
+                context.waitTicks(4);
+                check(solid(pos) == (wanted == phases[i]),
+                        "phase " + wanted + " in " + modes[i] + " x" + scales[i] + ": solid=" + solid(pos));
+            }
+        }
+        timeAt(pos, null, 0.0);
+
+        // Waits for a standing player
+        server((level, player) -> {
+            level.setBlock(pos, phase(PhaseBlock.Phase.STASIS, false), 3);
+            player.teleportTo(level, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, Set.of(), 0.0f, 10.0f, true);
+        });
+        context.waitTicks(10);
+        timeAt(pos, TimeMode.STASIS, 0.0);
+        context.waitTicks(10);
+        check(!solid(pos), "it solidified around a standing player");
+        server((level, player) -> player.teleportTo(level, base.getX() + 0.5, base.getY(), base.getZ() - 5.5,
+                Set.of(), 0.0f, 10.0f, true));
+        context.waitTicks(10);
+        check(solid(pos), "it did not solidify after the player left");
+        timeAt(pos, null, 0.0);
+
+        // Group settings and copying on placement
+        BlockPos wall = base.offset(-5, 0, 3);
+        BlockPos apart = wall.offset(4, 0, 0);
+        server((level, player) -> {
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+            for (int x = 0; x < 3; x++) {
+                for (int y = 0; y < 3; y++) level.setBlock(wall.offset(x, y, 0), phase(PhaseBlock.Phase.STASIS, false), 3);
+            }
+            level.setBlock(apart, phase(PhaseBlock.Phase.STASIS, false), 3);
+
+            level.getBlockState(wall).useWithoutItem(level, player, hitOn(wall, Direction.NORTH));
+            player.setShiftKeyDown(true);
+            level.getBlockState(wall).useWithoutItem(level, player, hitOn(wall, Direction.NORTH));
+            player.setShiftKeyDown(false);
+            for (int x = 0; x < 3; x++) {
+                for (int y = 0; y < 3; y++) {
+                    BlockState state = level.getBlockState(wall.offset(x, y, 0));
+                    check(state.getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW && state.getValue(PhaseBlock.INVERTED),
+                            "the wall block " + x + "," + y + " missed the group change: " + state);
+                }
+            }
+            BlockState other = level.getBlockState(apart);
+            check(other.getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.STASIS && !other.getValue(PhaseBlock.INVERTED),
+                    "a separate block changed with the group: " + other);
+
+            ItemStack stack = new ItemStack(ModRegistry.PHASE_BLOCK_ITEM, 4);
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+            player.gameMode.useItemOn(player, level, stack, InteractionHand.MAIN_HAND, hitOn(wall, Direction.NORTH));
+            BlockState placed = level.getBlockState(wall.north());
+            check(placed.is(ModRegistry.PHASE_BLOCK) && placed.getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW
+                    && placed.getValue(PhaseBlock.INVERTED), "the placed neighbour did not copy the settings: " + placed);
+            check(level.getBlockState(wall).getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW,
+                    "placing a block also cycled the clicked one");
+            player.getInventory().clearContent();
+        });
+
+        // A block placed while a field records must survive that field rewinding
+        BlockPos anchorPos = base.offset(5, 0, 3);
+        BlockPos recorded = anchorPos.offset(0, 1, 0);
+        BlockPos rewinding = anchorPos.offset(1, 1, 0);
+        server((level, player) -> {
+            level.setBlock(anchorPos, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState(), 3);
+            anchorAt(level, anchorPos).initializeField(level, player);
+            configure(level, player, anchorPos, TimeMode.DILATION, FieldShape.SPHERE, 3.0, Vec3i.ZERO);
+        });
+        context.waitTicks(10);
+        server((level, player) -> {
+            level.setBlock(recorded, phase(PhaseBlock.Phase.SLOW, false), 3);
+            level.setBlock(rewinding, phase(PhaseBlock.Phase.REWIND, false), 3);
+        });
+        context.waitTicks(100);
+        check(solid(recorded), "precondition: the SLOW block is not solid in the slow anchor field");
+        server((level, player) -> {
+            ChronoField field = fieldAt(level, anchorPos);
+            field.startRewind(field.getCausalityRecorder().recordedTickCount(), -1.0);
+        });
+        context.waitTicks(10);
+        server((level, player) -> check(fieldAt(level, anchorPos).getMode() == TimeMode.REWIND,
+                "precondition: the anchor field is not rewinding"));
+        check(solid(rewinding) && !solid(recorded), "the REWIND block is not the solid one during a rewind");
+        context.waitTicks(200);
+        server((level, player) -> {
+            check(fieldAt(level, anchorPos).getMode() == TimeMode.DILATION, "precondition: the rewind did not finish");
+            BlockState state = level.getBlockState(recorded);
+            check(state.is(ModRegistry.PHASE_BLOCK) && state.getValue(PhaseBlock.PHASE) == PhaseBlock.Phase.SLOW
+                    && state.getValue(PhaseBlock.SOLID), "the phase block did not survive the rewind: " + state);
+            check(level.getBlockState(rewinding).is(ModRegistry.PHASE_BLOCK), "the second phase block was rewound away");
+            ChronoFieldManager.get(level).removeField(fieldAt(level, anchorPos).getId());
+            level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(recorded, Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(rewinding, Blocks.AIR.defaultBlockState(), 3);
+
+            for (BlockPos p : BlockPos.betweenClosed(base.offset(-8, 0, -1), base.offset(8, 5, 6))) {
+                level.setBlock(p, p.getZ() == base.getZ() + 3 && Math.abs(p.getX() - base.getX()) <= 4
+                        && p.getY() <= base.getY() + 3 ? Blocks.QUARTZ_BLOCK.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), 2);
+            }
+            level.setBlock(base.offset(1, 1, 0), phase(PhaseBlock.Phase.STASIS, true), 3);
+            level.setBlock(base.offset(-1, 1, 0), phase(PhaseBlock.Phase.STASIS, false), 3);
+            player.teleportTo(level, base.getX() + 0.5, base.getY() + 0.5, base.getZ() - 2.8, Set.of(), 0.0f, 12.0f, true);
+        });
+        context.waitTicks(40);
+        context.takeScreenshot("v18_phase_block");
     }
 }

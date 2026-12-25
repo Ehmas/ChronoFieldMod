@@ -1,7 +1,9 @@
 package com.chronofield;
 
+import com.chronofield.block.PhaseBlock.Phase;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.FieldShape;
+import com.chronofield.core.TimeMode;
 import net.minecraft.core.Vec3i;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +17,17 @@ public class V18FeaturesTest {
 
     private static Vec3i box(double halfX, double halfY, double halfZ, int x, int y, int z) {
         return ChronoField.clampAnchorOffset(FieldShape.BOX, new Vec3i(x, y, z), halfX, halfY, halfZ);
+    }
+
+    @Test
+    void phaseFollowsTheFlowOfTime() {
+        assertEquals(Phase.STASIS, Phase.of(TimeMode.STASIS, 0.0));
+        assertEquals(Phase.STASIS, Phase.of(TimeMode.PULSE, 0.0));
+        assertEquals(Phase.SLOW, Phase.of(TimeMode.DILATION, 0.25));
+        assertEquals(Phase.NORMAL, Phase.of(TimeMode.DILATION, 1.0));
+        assertEquals(Phase.NORMAL, Phase.of(TimeMode.LOOP, 1.0));
+        assertEquals(Phase.FAST, Phase.of(TimeMode.KINETIC, 2.0));
+        assertEquals(Phase.REWIND, Phase.of(TimeMode.REWIND, -1.0));
     }
 
     @Test

@@ -6,6 +6,7 @@
     "chronofield:flux_relay",
     "chronofield:chrono_recorder",
     "chronofield:temporal_sensor",
+    "chronofield:phase_block",
     "chronofield:projectile_redirector",
     "chronofield:kinetic_buffer",
     "chronofield:chrono_rune",

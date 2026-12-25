@@ -12,6 +12,7 @@
     "chronofield:temporal_capacitor",
     "chronofield:flux_relay",
     "chronofield:temporal_sensor",
+    "chronofield:phase_block",
     "chronofield:chrono_rune",
     "chronofield:temporal_bell"
   ]
