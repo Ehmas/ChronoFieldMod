@@ -37,6 +37,30 @@ afterEvaluate {
     }
 }
 
+// Two real clients against one server (ChronoFieldTwoClientGameTest): run once with -PtwoClients=host and once,
+// from another copy of the project, with -PtwoClients=guest, both pointing at the same -PtwoClientsDir
+afterEvaluate {
+    def role = findProperty("twoClients")
+    if (role != null) {
+        tasks.matching { it.name == "runClientGameTest" }.configureEach {
+            maxHeapSize = "2g"
+            jvmArgs "-Dchronofield.twoClients=${role}", "-Dchronofield.twoClients.dir=${findProperty("twoClientsDir")}"
+            ["Scenarios", "Delays"].each { name ->
+                def value = findProperty("twoClients" + name)
+                if (value != null) jvmArgs "-Dchronofield.twoClients.${name.toLowerCase()}=${value}"
+            }
+        }
+    }
+}
+
+if (findProperty("twoClients") != null) {
+    loom.runs.configureEach {
+        if (name == "clientGameTest") {
+            programArgs "--username", findProperty("twoClients") == "host" ? "HostA" : "GuestB"
+        }
+    }
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"

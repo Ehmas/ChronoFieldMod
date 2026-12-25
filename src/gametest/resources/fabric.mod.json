@@ -15,7 +15,8 @@
       "com.chronofield.gametest.ChronoFieldV16GameTest",
       "com.chronofield.gametest.ChronoFieldV17GameTest",
       "com.chronofield.gametest.ChronoFieldV18GameTest",
-      "com.chronofield.gametest.ChronoFieldV18EdgeGameTest"
+      "com.chronofield.gametest.ChronoFieldV18EdgeGameTest",
+      "com.chronofield.gametest.ChronoFieldTwoClientGameTest"
     ]
   },
   "depends": {
