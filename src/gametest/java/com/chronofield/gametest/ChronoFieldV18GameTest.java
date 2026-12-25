@@ -1857,7 +1857,6 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         return count;
     }
 
-    /** What was taken from one container must not also be taken out of the one next to it by a Rewind. */
     /**
      * Ten diamonds are taken from one of two barrels. Without {@code moved} the neighbour has its own ten and
      * must keep them; with it, the ten taken came from the neighbour and must not be there again.
@@ -1916,8 +1915,11 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             }
             check(left == (moved ? 0 : 10) && source == 0 && held == 10, (moved ? "moved first: " : "") + "a Rewind after taking from one barrel: it has " + source
                     + ", its neighbour " + left + ", the player " + held);
-            level.setBlockAndUpdate(taken, Blocks.AIR.defaultBlockState());
-            level.setBlockAndUpdate(other, Blocks.AIR.defaultBlockState());
+            for (BlockPos pos : new BlockPos[] {taken, other}) {
+                // Emptied first: diamonds dropped here could be picked up in the next round
+                ((Container) level.getBlockEntity(pos)).clearContent();
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            }
         });
     }
 
