@@ -2,6 +2,14 @@ package com.chronofield.gametest;
 
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import com.chronofield.ChronoFieldMod;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import com.chronofield.network.UpdateEraPayload;
+import com.chronofield.network.OpenEraScreenPayload;
+import com.chronofield.network.FieldSyncPayload;
+import com.chronofield.network.EntityTimeOverridePayload;
+import com.chronofield.feature.SyncLinks;
+import com.chronofield.core.GateMath;
 import com.chronofield.core.GateRecording;
 import com.chronofield.loop.LoopRecorder;
 import com.chronofield.network.UpdateGatePayload;
@@ -1805,6 +1813,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             testLedgerNeighbours(true);
             testPickedCopies();
             testStaleFinish();
+            testTwoPlayers();
             testRestartMidSweep(world);
         } finally {
             sp.close();
@@ -2002,6 +2011,572 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         finishSweep();
         checkBuilt(buildingA(), "after a restart mid-sweep");
         check(materials().equals(total), "a restart mid-sweep changed the materials: " + total + " -> " + materials());
+    }
+
+    // ---- Two players ----
+
+    /** The second player; the first is the client's own. */
+    private MockPlayer second;
+
+    private void testTwoPlayers() {
+        UUID id = UUID.randomUUID();
+        server((level, player) -> player.setGameMode(GameType.SURVIVAL));
+        standOnMpBase();
+        server((level, player) -> {
+            floor(level, MP_BASE, 14);
+            player.getInventory().clearContent();
+            second = MockPlayer.join(level.getServer(), id);
+            second.player.setGameMode(GameType.SURVIVAL);
+        });
+        context.waitTicks(10);
+        server((level, player) -> check(level.getServer().getPlayerList().getPlayers().size() == 2
+                && level.players().contains(second.player) && second.player.tickCount > 5,
+                "the second player is not on the server"));
+        testTwoRunners(id);
+        testTwoLinked(id);
+        testTwoPearls(id);
+        testSecondInPhaseBlock();
+        testSecondSeesOffset(id);
+        testSecondAtShifter();
+        server((level, player) -> second.leave());
+        context.waitTicks(5);
+    }
+
+    private void rejoin(UUID id) {
+        server((level, player) -> second = MockPlayer.join(level.getServer(), id));
+        context.waitTicks(10);
+    }
+
+    private void leave() {
+        server((level, player) -> second.leave());
+        context.waitTicks(3);
+        server((level, player) -> check(level.getServer().getPlayerList().getPlayers().size() == 1
+                && second.player.isRemoved(), "the second player did not leave"));
+    }
+
+    private static void place(ServerPlayer player, double x, double y, double z, float yRot, float xRot) {
+        player.teleportTo(player.level(), x, y, z, Set.of(), yRot, xRot, true);
+    }
+
+    private static int gateGhosts(ServerLevel level) {
+        return level.getEntitiesOfClass(EchoPhantomEntity.class, new AABB(MP_BASE).inflate(24),
+                ghost -> ghost.isGateGhost() && !ghost.isRemoved()).size();
+    }
+
+    private int gateGhosts() {
+        return compute((level, player) -> gateGhosts(level));
+    }
+
+    private static boolean told(MockPlayer mock, String key, String firstArg) {
+        return mock.chat.stream().anyMatch(message -> message.getContents() instanceof TranslatableContents text
+                && text.getKey().equals(key) && text.getArgs()[0].equals(firstArg));
+    }
+
+    /** Both runners to the near side of the start gate, around the outside of the track. */
+    private void toStartLine(BlockPos start) {
+        for (double[] spot : new double[][] {{Double.NaN, 6.5}, {-1.5, 6.5}, {-1.5, 0.0}}) {
+            server((level, player) -> {
+                int side = 0;
+                for (ServerPlayer runner : new ServerPlayer[] {player, second.player}) {
+                    if (runner.isRemoved()) continue;
+                    double x = Double.isNaN(spot[0]) ? runner.getX() - start.getX() : spot[0];
+                    double z = spot[1] == 0.0 ? side : spot[1];
+                    place(runner, start.getX() + x, start.getY(), start.getZ() + z, -90.0f, 0.0f);
+                    side++;
+                }
+            });
+            context.waitTicks(3);
+        }
+    }
+
+    /** One step of 2 ticks; a runner at {@code x} blocks east of the start gate. */
+    private void step(BlockPos start, double first, double other) {
+        server((level, player) -> {
+            place(player, start.getX() + first, start.getY(), start.getZ(), -90.0f, 0.0f);
+            if (!second.player.isRemoved()) {
+                place(second.player, start.getX() + other, start.getY(), start.getZ() + 1.0, -90.0f, 0.0f);
+            }
+        });
+        context.waitTicks(2);
+    }
+
+    private void testTwoRunners(UUID id) {
+        BlockPos start = MP_BASE.offset(-4, 0, -6);
+        BlockPos finish = start.east(8);
+        server((level, player) -> {
+            BlockState gate = ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState()
+                    .setValue(ChronoGateBlock.FACING, Direction.EAST);
+            level.setBlockAndUpdate(start, gate);
+            level.setBlockAndUpdate(finish, gate);
+            ChronoGateBlockEntity.pair(gateAt(level, start), gateAt(level, finish));
+            gateAt(level, start).setOwner(player.getUUID());
+            // No automatic replay, so that every ghost counted is a race ghost
+            gateAt(level, start).apply(new GateSettings(true, false, true, true, true, 3), false);
+        });
+
+        // Overlapping runs, the second runner at half the speed
+        toStartLine(start);
+        server((level, player) -> second.forget());
+        for (int i = 0; i < 48; i++) {
+            step(start, Math.min(-1.5 + i / 2.0, 10.5), Math.clamp(-1.5 + (i - 4) / 4.0, -1.5, 10.5));
+        }
+        server((level, player) -> {
+            GateRecording last = gateAt(level, start).last();
+            GateRecording best = gateAt(level, start).best();
+            check(last != null && best != null, "two runners left no recording");
+            if (last == null || best == null) return;
+            check(best.runner().equals(player.getGameProfile().name()) && last.runner().equals("mp-second")
+                    && last.duration() > best.duration() + 10, "best " + best.runner() + " " + best.duration()
+                    + ", last " + last.runner() + " " + last.duration());
+            second.received(CustomPacketPayload.class);
+            check(told(second, "message.chronofield.gate_finish", GateMath.formatTime(last.duration())),
+                    "the second runner was not told their own time: " + second.chat);
+            check(!ChronoGates.hasRuns(level, start), "a run is still going after both finished");
+        });
+
+        // Racing the best: a ghost each, gone when its runner finishes
+        toStartLine(start);
+        for (int i = 0; i < 4; i++) step(start, -1.5 + i, -1.5 + i);
+        check(gateGhosts() == 2, "two runners race " + gateGhosts() + " ghosts");
+        for (int i = 4; i < 12; i++) step(start, -1.5 + i, 1.5);
+        check(gateGhosts() == 1, "after one of two racers finished: " + gateGhosts() + " ghosts");
+        for (int i = 4; i < 12; i++) step(start, 10.5, -1.5 + i);
+        check(gateGhosts() == 0, "after both racers finished: " + gateGhosts() + " ghosts");
+
+        // One leaves in the middle
+        toStartLine(start);
+        for (int i = 0; i < 4; i++) step(start, -1.5 + i, -1.5 + i);
+        leave();
+        server((level, player) -> check(ChronoGates.hasRuns(level, start) && gateGhosts(level) == 1,
+                "a runner leaving touched the other run, ghosts " + gateGhosts(level)));
+        for (int i = 4; i < 12; i++) step(start, -1.5 + i, 0.0);
+        server((level, player) -> {
+            GateRecording last = gateAt(level, start).last();
+            check(!ChronoGates.hasRuns(level, start) && last != null
+                    && last.runner().equals(player.getGameProfile().name()) && last.duration() < 30,
+                    "the run beside a leaver did not finish");
+            level.setBlockAndUpdate(start, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(finish, Blocks.AIR.defaultBlockState());
+        });
+        rejoin(id);
+    }
+
+    private static final BlockPos SECOND_SPOT = MP_BASE.offset(10, 0, 0);
+
+    private void apart() {
+        server((level, player) -> {
+            place(player, MP_BASE.getX() + 0.5, MP_BASE.getY(), MP_BASE.getZ() + 0.5, 0.0f, 30.0f);
+            place(second.player, SECOND_SPOT.getX() + 0.5, SECOND_SPOT.getY(), SECOND_SPOT.getZ() + 0.5, 0.0f, 30.0f);
+        });
+        context.waitTicks(10);
+    }
+
+    private void link() {
+        server((level, player) -> {
+            SyncLinks.hit(level, null, player);
+            SyncLinks.hit(level, null, second.player);
+        });
+        context.waitTicks(6);
+    }
+
+    private static boolean held(ServerLevel level, ServerPlayer player) {
+        return ChronoFieldManager.get(level).isStasisFrozen(player.getUUID());
+    }
+
+    private static boolean borrowing(ServerLevel level, ServerPlayer player) {
+        return ChronoFieldManager.get(level).getLinkedTime(player.getUUID()) != null;
+    }
+
+    /** A moved player who is still held is put back within a tick. */
+    private void checkFree(boolean firstFree, boolean secondFree, String when) {
+        Vec3[] to = new Vec3[2];
+        server((level, player) -> {
+            ServerPlayer[] both = {player, second.player};
+            boolean[] free = {firstFree, secondFree};
+            for (int i = 0; i < 2; i++) {
+                if (!free[i] || both[i].isRemoved()) continue;
+                to[i] = both[i].position().add(0.0, 0.0, 1.0);
+                place(both[i], to[i].x, to[i].y, to[i].z, both[i].getYRot(), both[i].getXRot());
+            }
+        });
+        context.waitTicks(5);
+        server((level, player) -> {
+            ServerPlayer[] both = {player, second.player};
+            for (int i = 0; i < 2; i++) {
+                if (to[i] == null) continue;
+                check(!held(level, both[i]) && !borrowing(level, both[i]) && both[i].position().distanceTo(to[i]) < 0.1,
+                        when + ": player " + i + " held " + held(level, both[i]) + " linked " + borrowing(level, both[i])
+                                + " at " + both[i].position() + " instead of " + to[i]);
+            }
+        });
+        if (firstFree) check(clientTimeScale() == 1.0, when + ": the client still runs at " + clientTimeScale());
+    }
+
+    private String stasisOn(Vec3 at, UUID exempt) {
+        return compute((level, player) -> ChronoFieldManager.get(level).createTemporarySphereField(
+                "v18_mp_", at.add(0.0, 1.0, 0.0), 3.0, TimeMode.STASIS, 0.0, 2000, exempt).getId());
+    }
+
+    private void removeField(String field) {
+        server((level, player) -> ChronoFieldManager.get(level).removeField(field));
+        context.waitTicks(5);
+    }
+
+    private void testTwoLinked(UUID id) {
+        Vec3 firstAt = Vec3.atBottomCenterOf(MP_BASE);
+        Vec3 secondAt = Vec3.atBottomCenterOf(SECOND_SPOT);
+
+        // The one in the field leaves
+        apart();
+        String field = stasisOn(secondAt, null);
+        link();
+        server((level, player) -> check(held(level, player) && borrowing(level, player) && held(level, second.player),
+                "a link did not hold the partner of a player in Stasis"));
+        check(clientTimeScale() == 0.0, "the held partner's client runs at " + clientTimeScale());
+        leave();
+        checkFree(true, false, "after the partner left");
+        server((level, player) -> check(!held(level, second.player) && !borrowing(level, second.player),
+                "the leaver kept frozen state"));
+        rejoin(id);
+        server((level, player) -> check(held(level, second.player) && !borrowing(level, second.player)
+                && !held(level, player), "rejoining into the field: the link came back or the field lost its hold"));
+
+        // The link runs out
+        apart();
+        link();
+        server((level, player) -> {
+            second.forget();
+            check(held(level, player), "not held after linking again");
+        });
+        context.waitTicks(SyncLinks.LINK_TICKS);
+        checkFree(true, false, "after the link ran out");
+        server((level, player) -> {
+            var sent = second.received(EntityTimeOverridePayload.class).stream()
+                    .filter(payload -> payload.linked() && payload.entityId() == player.getId()).toList();
+            check(!sent.isEmpty() && sent.getLast().remainingTicks() <= 0,
+                    "the other client was not told the link ended: " + sent);
+        });
+        removeField(field);
+        checkFree(true, true, "after the field went");
+
+        // The other way round, ended by the field
+        apart();
+        server((level, player) -> second.forget());
+        field = stasisOn(firstAt, null);
+        link();
+        server((level, player) -> {
+            check(held(level, player) && held(level, second.player) && borrowing(level, second.player),
+                    "the second player was not held through the link");
+            check(second.received(EntityTimeOverridePayload.class).stream().anyMatch(payload -> payload.linked()
+                    && payload.entityId() == second.player.getId() && payload.scale() == 0.0f),
+                    "the second player's client was not told it is held");
+        });
+        // Spectating ends the link
+        server((level, player) -> second.player.setGameMode(GameType.SPECTATOR));
+        context.waitTicks(5);
+        server((level, player) -> {
+            check(!held(level, second.player) && !borrowing(level, second.player), "a spectator stayed held");
+            var own = second.received(EntityTimeOverridePayload.class).stream()
+                    .filter(payload -> payload.linked() && payload.entityId() == second.player.getId()).toList();
+            check(own.getLast().remainingTicks() <= 0, "the second player's client was not told they are free: " + own);
+        });
+        server((level, player) -> second.player.setGameMode(GameType.CREATIVE));
+        apart();
+        // Creative is not exempt from this field, so a link holds them as the field would
+        link();
+        server((level, player) -> check(held(level, second.player), "a Creative partner was not held"));
+        removeField(field);
+        checkFree(true, true, "Creative partner, after the field went");
+        server((level, player) -> {
+            SyncLinks.clearAll();
+            second.player.setGameMode(GameType.SURVIVAL);
+        });
+
+        // A player the field leaves alone passes nothing on
+        apart();
+        field = stasisOn(firstAt, compute((level, player) -> player.getUUID()));
+        link();
+        checkFree(true, true, "one linked player exempt from the field");
+        removeField(field);
+        server((level, player) -> SyncLinks.clearAll());
+    }
+
+    private static void usePearl(ServerPlayer player) {
+        player.gameMode.useItem(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND);
+    }
+
+    private static int pearls(ServerPlayer player) {
+        int count = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.is(ModRegistry.RETURN_PEARL_ITEM)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    private static int loosePearls(ServerLevel level) {
+        AABB area = new AABB(MP_BASE).inflate(48);
+        return level.getEntitiesOfClass(ReturnPearlEntity.class, area).size() + level.getEntitiesOfClass(
+                ItemEntity.class, area, item -> item.getItem().is(ModRegistry.RETURN_PEARL_ITEM)).size();
+    }
+
+    private static final Vec3 PEARL_FIRST = Vec3.atBottomCenterOf(MP_BASE.offset(-5, 0, 0));
+    private static final Vec3 PEARL_SECOND = Vec3.atBottomCenterOf(MP_BASE.offset(5, 0, 0));
+
+    private void throwBoth(float secondPitch) {
+        server((level, player) -> {
+            second.player.setShiftKeyDown(false);
+            ServerPlayer[] both = {player, second.player};
+            Vec3[] spots = {PEARL_FIRST, PEARL_SECOND};
+            for (int i = 0; i < 2; i++) {
+                both[i].getCooldowns().removeCooldown(both[i].getCooldowns()
+                        .getCooldownGroup(new ItemStack(ModRegistry.RETURN_PEARL_ITEM)));
+                place(both[i], spots[i].x, spots[i].y, spots[i].z, 0.0f, i == 0 ? 50.0f : secondPitch);
+            }
+        });
+        context.waitTicks(10);
+        server((level, player) -> {
+            usePearl(player);
+            usePearl(second.player);
+        });
+    }
+
+    private void testTwoPearls(UUID id) {
+        server((level, player) -> {
+            floor(level, MP_BASE, 14);
+            for (ServerPlayer each : new ServerPlayer[] {player, second.player}) {
+                each.getInventory().clearContent();
+                each.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModRegistry.RETURN_PEARL_ITEM));
+            }
+        });
+        throwBoth(50.0f);
+        context.waitTicks(20);
+        Vec3[] away = new Vec3[1];
+        server((level, player) -> {
+            check(player.position().distanceTo(PEARL_FIRST) > 0.8 && second.player.position().distanceTo(PEARL_SECOND) > 0.8,
+                    "both did not teleport: " + player.position() + " " + second.player.position());
+            away[0] = second.player.position();
+            second.player.setShiftKeyDown(true);
+            usePearl(second.player);
+        });
+        context.waitTicks(80);
+        server((level, player) -> {
+            check(player.position().distanceTo(PEARL_FIRST) < 0.1, "one cancelling touched the other: " + player.position());
+            check(second.player.position().distanceTo(away[0]) < 0.6, "the cancelled player moved: " + second.player.position());
+        });
+
+        // Both away again; one leaves
+        throwBoth(50.0f);
+        context.waitTicks(20);
+        server((level, player) -> away[0] = second.player.position());
+        leave();
+        context.waitTicks(80);
+        server((level, player) -> check(player.position().distanceTo(PEARL_FIRST) < 0.1 && loosePearls(level) == 0,
+                "after the other left while away: " + player.position() + ", loose pearls " + loosePearls(level)));
+        rejoin(id);
+        context.waitTicks(20);
+        server((level, player) -> check(second.player.position().distanceTo(away[0]) < 0.6 && pearls(second.player) == 1
+                && second.player.getMainHandItem().getDamageValue() == 2, "back after leaving while away at "
+                + second.player.position() + " (left at " + away[0] + ") with " + pearls(second.player) + " pearls"));
+
+        // Leaving with the pearl still in the air
+        throwBoth(-70.0f);
+        context.waitTicks(3);
+        server((level, player) -> check(level.getEntitiesOfClass(ReturnPearlEntity.class,
+                new AABB(MP_BASE).inflate(48), pearl -> pearl.getOwner() == second.player).size() == 1,
+                "the pearl is not in the air"));
+        leave();
+        context.waitTicks(100);
+        server((level, player) -> check(loosePearls(level) == 0 && player.position().distanceTo(PEARL_FIRST) < 0.1,
+                "a leaver's pearl stayed behind or the other run broke"));
+        rejoin(id);
+        server((level, player) -> {
+            check(second.player.position().distanceTo(PEARL_SECOND) < 0.6 && pearls(second.player) == 1,
+                    "back after leaving mid-flight at " + second.player.position() + " with " + pearls(second.player) + " pearls");
+            second.player.getInventory().clearContent();
+            player.getInventory().clearContent();
+        });
+    }
+
+    private void testSecondInPhaseBlock() {
+        BlockPos pos = MP_BASE.offset(4, 0, 4);
+        server((level, player) -> place(second.player, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0.0f, 0.0f));
+        context.waitTicks(3);
+        server((level, player) -> level.setBlockAndUpdate(pos, phase(PhaseBlock.Phase.NORMAL, false)));
+        context.waitTicks(60);
+        check(!solid(pos), "a phase block closed on the second player");
+        server((level, player) -> place(second.player, pos.getX() + 3.5, pos.getY(), pos.getZ() + 0.5, 0.0f, 0.0f));
+        context.waitTicks(5);
+        check(solid(pos), "a phase block stayed open after the second player left it");
+        server((level, player) -> level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
+    }
+
+    private void testSecondSeesOffset(UUID id) {
+        BlockPos anchor = MP_BASE.offset(0, 0, 4);
+        String fieldId = ChronoAnchorBlockEntity.defaultFieldId(anchor);
+        standAgain();
+        server((level, player) -> {
+            level.setBlockAndUpdate(anchor, ModRegistry.CHRONO_ANCHOR_BLOCK.defaultBlockState());
+            place(second.player, anchor.getX() + 3.5, anchor.getY(), anchor.getZ() + 0.5, 0.0f, 0.0f);
+        });
+        context.waitTicks(10);
+        server((level, player) -> {
+            second.forget();
+            configure(level, player, anchor, TimeMode.DILATION, FieldShape.SPHERE, 8.0, new Vec3i(2, 6, 0));
+        });
+        context.waitTicks(5);
+        checkSecondField(fieldId, anchor, "when it moved");
+        leave();
+        rejoin(id);
+        checkSecondField(fieldId, anchor, "on joining");
+        server((level, player) -> level.setBlockAndUpdate(anchor, Blocks.AIR.defaultBlockState()));
+        context.waitTicks(5);
+    }
+
+    private void checkSecondField(String fieldId, BlockPos anchor, String when) {
+        server((level, player) -> {
+            var sent = second.received(FieldSyncPayload.class).stream()
+                    .filter(payload -> payload.fieldId().equals(fieldId)).toList();
+            Vec3 wanted = Vec3.atCenterOf(anchor).add(2.0, 6.0, 0.0);
+            check(!sent.isEmpty() && new Vec3(sent.getLast().cx(), sent.getLast().cy(), sent.getLast().cz())
+                    .distanceTo(wanted) < 0.01, "the second player did not get the moved field " + when + ": " + sent);
+        });
+    }
+
+    /** Puts the second player beside the shifter, on the side away from the first. */
+    private void secondByShifter() {
+        server((level, player) -> place(second.player, ERA.getX() + 5.5, ERA.getY(), ERA.getZ() + 0.5, 90.0f, 0.0f));
+        context.waitTicks(5);
+    }
+
+    private void testSecondAtShifter() {
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            place(player, ERA.getX() + 0.5, ERA.getY() + 1, ERA.getZ() + 5.5, 180.0f, 10.0f);
+        });
+        context.waitTicks(30);
+        resetEra(GameType.CREATIVE);
+        build(buildingA());
+        server((level, player) -> shifter(level).save(player));
+        build(buildingB());
+        secondByShifter();
+
+        // Settings packets and the screen belong to the owner
+        ChronoFieldConfig config = ChronoFieldConfig.get();
+        boolean ownerOnly = config.anchorOwnerOnly;
+        EraRegion other = new EraRegion(2, 2, 0);
+        try {
+            server((level, player) -> {
+                config.anchorOwnerOnly = true;
+                second.forget();
+                second.player.gameMode.useItemOn(second.player, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND,
+                        hitOn(ERA, Direction.UP));
+                for (UpdateEraPayload.Action action : UpdateEraPayload.Action.values()) {
+                    second.send(new UpdateEraPayload(ERA, action, other, false));
+                }
+            });
+            context.waitTicks(5);
+            server((level, player) -> check(second.received(OpenEraScreenPayload.class).isEmpty()
+                    && shifter(level).region().equals(ERA_REGION) && shifter(level).outline() && !shifter(level).sweeping(),
+                    "someone else opened or changed a locked shifter"));
+            checkBuilt(buildingB(), "after a stranger's packets");
+            // The era was not overwritten either: the owner's shift still brings the first build
+            shift();
+            finishSweep();
+            checkBuilt(buildingA(), "the owner's shift after a stranger's SAVE");
+            server((level, player) -> {
+                config.anchorOwnerOnly = false;
+                second.send(new UpdateEraPayload(ERA, UpdateEraPayload.Action.APPLY, other, false));
+            });
+            context.waitTicks(5);
+            server((level, player) -> check(shifter(level).region().equals(other),
+                    "the unlocked shifter did not take the second player's packet, so the locked case proves nothing"));
+        } finally {
+            config.anchorOwnerOnly = ownerOnly;
+        }
+
+        // Standing where a pillar is about to appear
+        resetEra(GameType.CREATIVE);
+        for (int y = 0; y < 3; y++) {
+            int height = y;
+            server((level, player) -> put(level, at(2, height, 1), Blocks.STONE.defaultBlockState()));
+        }
+        server((level, player) -> {
+            shifter(level).save(player);
+            for (int y = 0; y < 3; y++) put(level, at(2, y, 1), Blocks.AIR.defaultBlockState());
+            place(second.player, ERA.getX() + 2.5, ERA.getY(), ERA.getZ() + 1.5, 0.0f, 0.0f);
+        });
+        context.waitTicks(5);
+        shift();
+        finishSweep();
+        server((level, player) -> check(level.noCollision(second.player) && second.player.getY() == ERA.getY() + 3,
+                "the second player is at " + second.player.position().subtract(Vec3.atLowerCornerOf(ERA))
+                        + " after a pillar appeared around them"));
+
+        testSecondMiningMidSweep();
+    }
+
+    private Map<Item, Integer> materialsOfBoth() {
+        Map<Item, Integer> count = materials();
+        server((level, player) -> {
+            for (int i = 0; i < second.player.getInventory().getContainerSize(); i++) {
+                ItemStack stack = second.player.getInventory().getItem(i);
+                if (!stack.is(Items.DIAMOND_PICKAXE)) add(count, stack);
+            }
+        });
+        return count;
+    }
+
+    private void testSecondMiningMidSweep() {
+        secondByShifter();
+        server((level, player) -> second.player.getInventory().clearContent());
+        survivalEra();
+        secondByShifter();
+        server((level, player) -> {
+            second.player.getInventory().setItem(1, new ItemStack(Items.STONE, 8));
+            second.player.getInventory().setItem(2, new ItemStack(Items.OAK_PLANKS, 8));
+        });
+        Map<Item, Integer> total = materialsOfBoth();
+        host.runCommand("tick freeze");
+        context.waitTicks(3);
+        shift();
+        host.runCommand("tick step 2");
+        context.waitTicks(8);
+        server((level, player) -> {
+            int cursor = shifter(level).cursor();
+            int area = ERA_REGION.layerArea();
+            check(shifter(level).sweeping() && cursor >= area && cursor <= 3 * area, "the sweep is not half done: " + cursor);
+            // One block already swapped in, one still waiting, then a block put where each kind was
+            mine(level, at(0, 0, 2), Blocks.STONE_SLAB);
+            mine(level, at(-2, 3, 0), Blocks.OAK_PLANKS);
+            build(level, at(0, 0, 2), 2);
+            build(level, at(-2, 3, 0), 1);
+            build(level, at(0, 4, 0), 1);
+        });
+        host.runCommand("tick unfreeze");
+        finishSweep();
+        context.waitTicks(20);
+        Map<Item, Integer> after = materialsOfBoth();
+        check(after.equals(total), "a second player building mid-sweep changed the materials: " + total + " -> " + after);
+        shift();
+        finishSweep();
+        after = materialsOfBoth();
+        check(after.equals(total), "the shift back changed the materials: " + total + " -> " + after);
+        server((level, player) -> second.player.getInventory().clearContent());
+    }
+
+    private void mine(ServerLevel level, BlockPos pos, Block expected) {
+        second.player.getInventory().setSelectedSlot(0);
+        second.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_PICKAXE));
+        check(level.getBlockState(pos).is(expected) && second.player.gameMode.destroyBlock(pos),
+                "the second player could not mine " + pos.subtract(ERA) + ": " + level.getBlockState(pos));
+    }
+
+    private void build(ServerLevel level, BlockPos pos, int slot) {
+        second.player.getInventory().setSelectedSlot(slot);
+        second.player.gameMode.useItemOn(second.player, level, second.player.getMainHandItem(), InteractionHand.MAIN_HAND,
+                hitOn(pos, Direction.UP));
+        check(!level.getBlockState(pos).isAir(), "the second player could not build at " + pos.subtract(ERA));
     }
 
     private static final BlockPos SERVER_BASE = new BlockPos(300, -60, 300);
