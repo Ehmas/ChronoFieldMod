@@ -321,7 +321,8 @@ public class ChronoFieldClientGameTest implements FabricClientGameTest {
             });
 
             float[] maxObservedWalkSpeed = {0.0f};
-            for (int t = 0; t < 40; t++) {
+            // A zombie the TNT spared stood still afterwards: its walk is only reached near the end of the rewind
+            for (int t = 0; t < 64; t++) {
                 context.waitTick();
                 context.runOnClient(client -> {
                     Entity cz = client.level.getEntity(zombieIdRef.get());
