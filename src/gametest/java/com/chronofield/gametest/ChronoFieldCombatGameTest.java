@@ -861,7 +861,7 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             ItemStack book = ((CraftingRecipe) recipe.get().value()).assemble(CraftingInput.of(2, 1,
                     List.of(new ItemStack(Items.BOOK), new ItemStack(Items.AMETHYST_SHARD))));
             WrittenBookContent content = book.get(DataComponents.WRITTEN_BOOK_CONTENT);
-            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 12,
+            check(book.is(Items.WRITTEN_BOOK) && content != null && content.pages().size() == 25,
                     "the guide book is wrong: " + book + " " + content);
             for (var page : content.pages()) {
                 String key = ((TranslatableContents) page.raw().getContents()).getKey();
@@ -871,6 +871,31 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
                     Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "paradox_mirror"))).isPresent(),
                     "the paradox mirror recipe did not load");
         });
+        context.runOnClient(client -> {
+            List<String> tooLong = new java.util.ArrayList<>();
+            for (String language : List.of("en_us", "tr_tr")) {
+                var texts = guideTexts(language);
+                check(texts.size() == 25, language + " has " + texts.size() + " guide pages");
+                texts.forEach((key, text) -> {
+                    // What a book page can show: 14 lines of 114 pixels
+                    int lines = client.font.split(net.minecraft.network.chat.Component.literal(text), 114).size();
+                    if (lines > 14) tooLong.add(language + " " + key + ": " + lines + " lines");
+                });
+            }
+            check(tooLong.isEmpty(), "guide pages that do not fit: " + tooLong);
+        });
+    }
+
+    private static java.util.Map<String, String> guideTexts(String language) {
+        var texts = new java.util.TreeMap<String, String>();
+        try (var in = ChronoFieldMod.class.getResourceAsStream("/assets/chronofield/lang/" + language + ".json")) {
+            net.minecraft.locale.Language.loadFromJson(in, (key, text) -> {
+                if (key.startsWith("book.chronofield.guide.")) texts.put(key, text);
+            });
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return texts;
     }
 
     private static boolean done(ServerPlayer player, String name) {
