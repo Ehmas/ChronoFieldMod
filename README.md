@@ -3,6 +3,7 @@
 **ChronoField**, Minecraft dünyasının belirli bölgelerinde yerel zaman alanları (küre veya özel kutu) oluşturmanı sağlayan bir **Fabric** modudur. Zamanı yavaşlatabilir, hızlandırabilir, tamamen dondurabilir, patlamaları ve olayları nedensellik kurallarıyla geri sarabilir, donmuş mermileri şarj edip yönlendirebilir ve zaman döngüsü hayaletleri (Chrono-Echo) oluşturabilirsin.
 
 > **Sürüm & Gereksinimler**
+> - **Mod Sürümü:** `1.8.0`
 > - **Minecraft:** `26.4` (unobfuscated)
 > - **Mod Loader:** Fabric Loader `>= 0.20.1`
 > - **Gerekli Mod:** Fabric API (`0.169.3+26.4` veya uyumlu sürüm)
@@ -18,39 +19,61 @@
 2. [Bloklar, Eşyalar ve Üretim Tarifleri](#bloklar-eşyalar-ve-üretim-tarifleri)
 3. [Zaman Çapası (Chrono Anchor) Menü Rehberi](#zaman-çapası-chrono-anchor-menü-rehberi)
 4. [Faz Kumpası (Phase Caliper) Kullanım Rehberi](#faz-kumpası-phase-caliper-kullanım-rehberi)
-5. [Kinetik Depolama ve Toplu Mermi Yönlendirme](#kinetik-depolama-ve-toplu-mermi-yönlendirme)
-6. [Anchor Hedef Filtresi](#anchor-hedef-filtresi)
-7. [Senkronize Anchor Zinciri (Chrono-Link)](#senkronize-anchor-zinciri-chrono-link)
-8. [Zaman Küresi (Chrono Orb) ve Hayatta Kalma Enerjisi](#zaman-küresi-chrono-orb-ve-hayatta-kalma-enerjisi)
-9. [Zaman Aletleri: Kum Saati, Yaşlandırma Asası, Kronoklu Ok](#zaman-aletleri)
-10. [Zaman Blokları: Kronokayıtçı, Zamansal Sensör](#zaman-blokları)
-11. [Zaman Büyüleri ve Mermi Aletleri](#zaman-büyüleri-ve-mermi-aletleri)
-12. [Survival: Kronofaj, Başarımlar ve Rehber](#survival-kronofaj-başarımlar-ve-rehber)
-13. [Komut Referansı (`/chronofield`)](#komut-referansı-chronofield)
-14. [Yapılandırma (`config/chronofield.json`)](#yapılandırma-configchronofieldjson)
-15. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
-16. [Özgür Kullanım](#özgür-kullanım)
+5. [Cep Saati (Pocket Watch)](#cep-saati-pocket-watch)
+6. [Paradoks Aynası (Paradox Mirror)](#paradoks-aynası-paradox-mirror)
+7. [Güvenlik](#güvenlik)
+8. [Geri sarma ve döngü kuralları](#geri-sarma-ve-döngü-kuralları)
+9. [Ölüm Sigortası (Death Insurance)](#ölüm-sigortası-death-insurance)
+10. [Hayalet İşçiler](#hayalet-i̇şçiler)
+11. [Kinetik Depolama ve Toplu Mermi Yönlendirme](#kinetik-depolama-ve-toplu-mermi-yönlendirme)
+12. [Anchor Alan Kaydırma](#anchor-alan-kaydırma)
+13. [Faz Bloğu (Phase Block)](#faz-bloğu-phase-block)
+14. [Dönüş İncisi (Return Pearl)](#dönüş-i̇ncisi-return-pearl)
+15. [Anchor Hedef Filtresi](#anchor-hedef-filtresi)
+16. [Senkronize Anchor Zinciri (Chrono-Link)](#senkronize-anchor-zinciri-chrono-link)
+17. [Zaman Küresi (Chrono Orb) ve Hayatta Kalma Enerjisi](#zaman-küresi-chrono-orb-ve-hayatta-kalma-enerjisi)
+18. [Zaman Aletleri](#zaman-aletleri)
+19. [Zaman Blokları](#zaman-blokları)
+20. [Zaman Büyüleri ve Mermi Aletleri](#zaman-büyüleri-ve-mermi-aletleri)
+21. [Survival: Kronofaj, Başarımlar ve Rehber](#survival-kronofaj-başarımlar-ve-rehber)
+22. [Kinetik ve Metronom Modları](#kinetik-ve-metronom-modları)
+23. [Akı Rölesi (Flux Relay)](#akı-rölesi-flux-relay)
+24. [Zaman Rünü (Chrono Rune)](#zaman-rünü-chrono-rune)
+25. [Zaman Çanı (Temporal Bell)](#zaman-çanı-temporal-bell)
+26. [Kinetik Tampon (Kinetic Buffer)](#kinetik-tampon-kinetic-buffer)
+27. [Mermi Geri Çağırma ve İleri Sarma](#mermi-geri-çağırma-ve-i̇leri-sarma)
+28. [Yankı Şişesi (Echo Vial)](#yankı-şişesi-echo-vial)
+29. [Öngörü Merceği (Foresight Lens)](#öngörü-merceği-foresight-lens)
+30. [Zırh ve Silah Büyüleri](#zırh-ve-silah-büyüleri)
+31. [Zaman Kuleleri](#zaman-kuleleri)
+32. [Komut Referansı (/chronofield)](#komut-referansı-chronofield)
+33. [Yapılandırma (config/chronofield.json)](#yapılandırma-configchronofieldjson)
+34. [Kaynak Koddan Derleme ve Kurulum](#kaynak-koddan-derleme-ve-kurulum)
+35. [Sahipler](#sahipler)
+36. [Özgür Kullanım](#özgür-kullanım)
 
 ---
 
 ## Temel Özellikler
 
-- **4 Zaman Modu:**
-  - **Dilation (`0.05x – 4.0x`):** Bölge içindeki mobları, mermileri, blok tick'lerini, redstone devrelerini, fırınları, ekinleri, sıvıları ve partikülleri akıcı şekilde yavaşlatır veya hızlandırır.
+- **6 Zaman Modu** (Geri Sarma dışındakiler menüdeki `Mod` düğmesiyle seçilir):
+  - **Genleşme / Dilation (`0.05x – 4.0x`):** Bölge içindeki mobları, mermileri, blok tick'lerini, redstone devrelerini, fırınları, ekinleri, sıvıları ve partikülleri akıcı şekilde yavaşlatır veya hızlandırır.
   - **Stasis (`0.0x`):** Alan içindeki her şeyi olduğu yerde tamamen dondurur; oklar, eşyalar, TNT ve düşen bloklar havada asılı kalır, Stasis kapandığında eski momentumlarıyla devam eder.
-  - **Causal Rewind (`-0.5x – -2.0x`):** Çapa konulduktan sonra gerçekleşen blok değişikliklerini, patlama kraterlerini, ölen mobları ve mermi yörüngelerini zaman içinde geri sarar. Çıkış noktasına dönen oklar/mermiler temizce yok olur; anti-dupe defteri (Causality Ledger) sayesinde eşya çoğaltma engellenir.
-  - **Chrono-Echo Loop (`1 – 4` Hayalet):** Belirlenen süre boyunca yaptığın hareketleri ve etkileşimleri kaydeder; kayıt tekrar oynatılırken üstüne yeni kayıt (`+Rec`) alarak aynı anda 4'e kadar farklı renkli hayalet katmanı oluşturabilirsin.
+  - **Geri Sarma / Causal Rewind (`-0.5x – -2.0x`):** Çapa konulduktan sonra gerçekleşen blok değişikliklerini, patlama kraterlerini, ölen mobları ve mermi yörüngelerini zaman içinde geri sarar. Çıkış noktasına dönen oklar/mermiler temizce yok olur; anti-dupe defteri (Causality Ledger) sayesinde eşya çoğaltma engellenir.
+  - **Döngü / Chrono-Echo Loop (`1 – 4` Hayalet):** Belirlenen süre boyunca yaptığın hareketleri ve etkileşimleri kaydeder; kayıt tekrar oynatılırken üstüne yeni kayıt (`+Rec`) alarak aynı anda 4'e kadar farklı renkli hayalet katmanı oluşturabilirsin.
+  - **Kinetik:** Zaman, alandaki oyuncuların hareketiyle akar; herkes durunca neredeyse durur.
+  - **Metronom (Pulse):** İki hız arasında düzenli aralıklarla gidip gelir.
 - **Donan Patlamalar:** Stasis içinde başlayan patlama bütünüyle bekler. Alanın kenarındaki patlama dışarıda olur, alanın içine düşen payı (bloklar ve canlılar) zaman orada yeniden akınca patlar. Alan başına en fazla 64 patlama bekletilir; bekleyenler bellekte tutulur, sunucu kapanırsa unutulur.
 - **Donan Sıvılar:** Stasis'teki su ve lav cam gibi katılaşır: üstüne inen her şey yüzeyinde durur, lav gölünün üstünden yanmadan yürüyebilirsin. Zaten içinde olan yüzmeye devam eder ve yukarı çıkabilir, kimse içeride hapsolmaz. Zaman yeniden akınca yine sıvıdır. Yavaşlatılmış (Dilation) sıvılar taşımaz.
 - **Patlamada Otomatik Geri Sarma (`Auto-Boom`):** Opsiyonel olarak açıldığında, alan içinde TNT/Creeper patlaması olursa ~2 saniye sonra alanı otomatik geri sararak yapıyı onarır.
 - **Kinetik Depolama (Yalnızca Mermiler):** Stasis'te donmuş oklara ve mermilere sol tıkla vurarak kinetik enerji biriktir (en fazla 5 şarj); Stasis kapandığında yüksek hız ve kritik hasarla fırlarlar. Moblara uygulanmaz.
 - **Tekil & Toplu Mermi Yönlendirme:** Faz Kumpası ile donmuş tek bir oku veya 12 blok içindeki tüm donmuş mermileri aynı anda nişan aldığın hedefe çevir.
 - **Anchor Hedef Filtresi:** Varsayılan olarak her şeyi etkiler (`All`); istersen arama destekli mob listesinden belirli mobları ekleyip çıkarabilir (`Only` / `Excl`) veya yalnızca düşman/mermi hedefleyebilirsin (`Host`).
-- **Senkronize Anchor Zinciri:** Birden fazla Zaman Çapasını birbirine bağlayıp tek merkezden kontrol et (Mod, Aktif/Pasif, Stasis, Rewind, Geçmiş Temizleme ve Analog Redstone senkronizasyonu).
+- **Senkronize Anchor Zinciri:** Birden fazla Zaman Çapasını birbirine bağlayıp tek merkezden kontrol et (Aktif/Pasif, mod, hız, geri sarma, geçmiş temizleme ve analog kızıltaş gücü).
 - **Patlamaya Tam Dayanıklı Çapa:** Zaman Çapası TNT, Creeper, Wither, Ender Dragon ve pistonlardan etkilenmez; yalnızca oyuncu tarafından kırılabilir.
 - **Loop sonrası gerçek dünya:** Normal Loop oynatımı durdurulduğunda (veya alan kapandığında) dünya, oynatımdan önceki gerçek hâline döner; böylece eşya kopyalanamaz.
-- **Akıllı Menü Deneyimi:** Anchor menüsündeyken tek oyunculuda oyun durur; yaptığın değişiklikler **`Done`** tuşuna basana kadar uygulanmaz (`Cancel` veya `ESC` ile iptal edilir).
-- **Sınır Görünürlüğü:** Her alan için sınırı `Full` (tam efekt), `Line` (sadece çerçeve) veya `Off` (tamamen görünmez) olarak ayarlayabilirsin.
+- **Akıllı Menü Deneyimi:** Anchor menüsündeyken tek oyunculuda oyun durur; yaptığın değişiklikler **`Tamam`** tuşuna basana kadar uygulanmaz (`İptal` veya `ESC` ile vazgeçilir).
+- **Sınır Görünürlüğü:** Her alan için sınırı `Tam` (tam efekt), `Çizgi` (sadece çerçeve) veya `Gizli` (tamamen görünmez) olarak ayarlayabilirsin.
 - **Düşük Yük Mimarisi:** Chunk bazlı uzamsal indeksleme (`ChunkFieldIndex`) sayesinde alan olmayan chunk'larda O(1) hızlı çıkış yapar; alan başına TPS bütçesi koruması içerir.
 
 ---
@@ -93,35 +116,42 @@ Fırlatıldığında çarptığı yerde geçici bir cep zaman alanı açar (Rewi
 | Amethyst Shard | Ender Pearl | Amethyst Shard |
 | *(boş)* | Glass | *(boş)* |
 
+Diğer eşya ve blokların tarifleri kendi bölümlerindedir.
+
 ---
 
 ## Zaman Çapası (Chrono Anchor) Menü Rehberi
 
-Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılır. Tek oyunculu oyunda ekran açıkken **oyun otomatik duraklatılır** ve yaptığın tüm değişiklikler **`Done`** tuşuna basana kadar taslak olarak bekler.
+Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılır. Tek oyunculu oyunda ekran açıkken **oyun otomatik duraklatılır** ve ayar değişiklikleri **`Tamam`** tuşuna basana kadar taslak olarak bekler. Ekran üç sekmelidir: **Genel**, **Geri Sarma**, **Döngü**.
 
-| Ayar / Buton | Açıklama |
+| Ayar / Düğme | Açıklama |
 |---|---|
-| **`Status: ON / OFF`** | Alanı açar veya kapatır. |
-| **`Mode: DILATION / STASIS / LOOP`** | Ana çalışma modunu değiştirir. |
-| **`Prio: -1 .. +5`** | Üst üste binen alanlarda öncelik sırasını belirler. |
-| **`Sphere / Box`** | Alan şeklini küre veya kutu olarak seçer. *(Faz Kumpası ile özel dikdörtgen kutu da atanabilir.)* |
-| **`Border: Full / Line / Off`** | Alan sınırının 3B görünürlüğünü belirler (`Full`: tam kubbe/kutu, `Line`: sade tel kafes, `Off`: tamamen gizli). |
-| **`-` / `Radius` / `+`** | Alan yarıçapını ayarlar (Survival: `2–16`, Creative: `2–64`). |
-| **`<` / `Speed` / `>`** | `DILATION` modunda zaman hızını seçer (`0.05x`, `0.10x`, `0.25x`, `0.50x`, `1.00x`, `2.00x`, `3.00x`, `4.00x`). |
-| **`Redstone`** | Redstone davranışını seçer: `Ignore` (yok say), `Toggle` (sinyalle aç/kapa), `Analog` (sinyal gücüne göre `0.05x–4.0x` hız), `Rewind Pulse` (sinyal geldiğinde geri sar). |
-| **`Ex: List / All / None`** | Oyuncu muafiyet kuralı (`List`: sadece listedeki oyuncular, `All`: tüm oyuncular muaf, `None`: kimse muaf değil). |
-| **`Self: YES / NO`** | Kendini alanın muafiyet listesine ekler veya çıkarır. |
-| **`Filter: All / Only / Excl / Host`** | Hedef mob/blok filtresi modunu değiştirir. |
-| **`Mobs(N)`** | Aramalı ve sayfalı **Hedef Filtresi** penceresini açar (mob ekleme/çıkarma). |
-| **`RewMax: 15s..180s`** | Bu Anchor'ın tutacağı maksimum Rewind geçmiş penceresini belirler *(Anchor konulmadan önceki süreyi kapsamaz)*. |
-| **`Spd: -0.5x .. -2.0x`** | Geri sarma oynatma hızını belirler. |
-| **`Auto-Boom: ON / OFF`** | Açıkken alan içinde patlama algılanırsa ~2 saniye sonra otomatik geri sarma tetikler. |
-| **`Rewind (Xs / Ys)`** | Kayıtlı geçmişi anında geri sarmaya başlar ve menüyü kapatır. |
-| **`Clear History`** | Mevcut Rewind geçmişini sıfırlayıp yeni bir kayıt noktası (checkpoint) oluşturur (`Done` ile uygulanır). |
-| **`Loop: 5s..30s`** | Chrono-Echo döngü uzunluğunu seçer. |
-| **`Echoes: X/Y`** | Aynı anda kayıt/oynatım yapılacak maksimum Echo hayaleti sayısını (`1–4`) seçer. |
-| **`Rec` / `+Rec` / `Play` / `Stop`** | Döngü kaydını başlatır (oynatırken `+Rec` yeni katman ekler), oynatır veya durdurur. |
-| **`Done` / `Cancel`** | **`Done`** tüm değişiklikleri uygular ve çıkar. **`Cancel`** (veya `ESC`) değişiklikleri kaydetmeden çıkar. |
+| **`Durum: AÇIK / KAPALI`** | Alanı açar veya kapatır. |
+| **`Mod`** | Sırayla `Genleşme`, `Stasis`, `Kinetik`, `Metronom`, `Döngü` seçer. |
+| **`Öncelik`** | Üst üste binen alanlarda sırayı belirler: `0`, `+1`, `+2`, `+3`, `+5`, `-1`. |
+| **`Yarıçap`** | Alan yarıçapı (Hayatta Kalma: `2–16`, Creative: `2–64`). |
+| **`Hız`** | `Genleşme` hızı: `0.05x`, `0.10x`, `0.25x`, `0.50x`, `1.00x`, `2.00x`, `3.00x`, `4.00x`. `Kinetik` modda en yüksek hızı seçer (en az `0.5x`). |
+| **`Şekil: Küre / Kutu`** | Alan şeklini seçer. *(Faz Kumpası ile özel dikdörtgen kutu da atanabilir.)* |
+| **`Sınır: Tam / Çizgi / Gizli`** | Alan sınırının 3B görünürlüğü. |
+| **`Kızıltaş`** | `Yoksay`, `Aç/Kapa` (sinyalle), `Analog` (sinyal gücüne göre `0.05x–4.0x` hız), `Geri Sarma` (sinyal gelince geri sar). |
+| **`Muaf: Liste / Herkes / Yok`** | Muaf oyuncular: listedekiler, tüm oyuncular ya da hiç kimse. |
+| **`Kendim: EVET / HAYIR`** | Kendini muafiyet listesine ekler veya çıkarır. |
+| **`Filtre: Tümü / Sadece / Hariç / Düşman`** | Hedef filtresi modu. |
+| **`Canlılar (N)`** | Aramalı ve sayfalı hedef filtresi penceresini açar. |
+| **`Kayma X / Y / Z`**, **`0`** | Alanı çapaya göre kaydırır, `0` sıfırlar. |
+| **`Mod A`**, **`Mod B`**, **`Geçiş`** | Yalnızca `Metronom` modunda görünür. |
+| **`Maks. Geçmiş`** | Geri sarma geçmişi penceresi: 15, 30, 60, 120 veya 180 sn *(çapa konulmadan önceki süreyi kapsamaz)*. |
+| **`Geri Sarma Hızı`** | `-0.5x`, `-1.0x`, `-1.5x`, `-2.0x`. |
+| **`Patlamada Otomatik Geri Sar`** | Alanda patlama olursa ~2 saniye sonra otomatik geri sarar. |
+| **`Geri Sar (Xs / Ys)`** | Kayıtlı geçmişi hemen geri sarar. |
+| **`Geçmişi Temizle`** | Geri sarma geçmişini sıfırlar. |
+| **`Süre`** | Döngü uzunluğu: 5, 10, 15 veya 30 sn. |
+| **`Ekolar: X/Y`** | En fazla Eko hayaleti sayısı (`1–4`). |
+| **`İşçiler: AÇIK / KAPALI`** | Hayalet İşçileri açar (aşağıya bak). |
+| **`Kaydet` / `+Katman` / `Oynat` / `Durdur`** | Döngü kaydını başlatır, oynatırken yeni katman ekler, oynatır veya durdurur. |
+| **`Tamam` / `İptal`** | **`Tamam`** ayarları uygulayıp çıkar. **`İptal`** (veya `ESC`) vazgeçer. |
+
+Çapaya bağlı canlı bir Kronofaj varsa ya da alanda aktif bir Zaman Yarığı açıksa menü açılmaz.
 
 ---
 
@@ -137,6 +167,7 @@ Bir Zaman Çapasına **Sağ Tık** yaptığında yapılandırma ekranı açılı
 | **Toplu Mermi Yönlendirme** | Yakında donmuş mermiler varken havaya **Eğil + Sağ Tık** | 12 blok içindeki tüm donmuş mermileri nişan aldığın noktaya veya moba (48 blok menzil) çevirir. |
 | **Seçim / Bağlantı Temizleme** | Yakında donmuş mermi yokken havaya **Eğil + Sağ Tık** | Hafızadaki Köşe 1 / Köşe 2 ve Chrono-Link seçimini temizler. |
 | **Anchor Menüsü Açma** | Köşe seçimi yokken Anchor'a **Sağ Tık** | Doğrudan Zaman Çapası menüsünü açar. |
+| **Zaman Yarığını Kapatma** | Yarık merkezinin 4,5 blok yakınında **Sağ Tık** | Yarığı kapatır ve ödül verir. |
 
 ---
 
@@ -150,6 +181,8 @@ Bu sürede kırdığın bloklar geri gelir, koyduğun bloklar kaldırılıp eşy
 - Kırdığın yere bu arada kum, çakıl gibi bir şey düştüyse o blok geri gelmez.
 - Sandık, fırın gibi içi dolu bloklar geri alınmaz. Kova, çapa ve kemik tozu işlemleri de geri alınmaz.
 - Moblar, mermiler ve attığın eşyalar etkilenmez.
+
+**Zaman Kilidi (Eğil + Sağ Tık):** bulunduğun noktayı kaydeder. 15 sn içinde tekrar Eğil + Sağ Tık yaparsan o noktaya, o anki can, açlık, hava ve yanma durumuna dönersin. Bloklar geri alınmaz. Cep Saati'nin bekleme süresi dönünce başlar.
 
 Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın Külçesi.
 
@@ -187,6 +220,7 @@ Tarif: ortada Saat, iki yanında Ametist Parçası, üstünde ve altında Altın
 - Geri sarılan bir bloktan veya mobdan topladığın eşya envanterinden geri alınır. Harcadıysan (ör. işlediysen) geri alınamaz; blok yine de geri gelir.
 - Loop oynarken, döngünün üzerine yazacağı noktaya blok koyulamaz (yoksa kaybolurdu). Üst katman kaydederken koyduğun bloklar harcanmaz.
 - Geri sarılan alanda kırktığın koyunun yünü geri alınır ama koyun kırkılmış kalır.
+- Bir alanı kaydırmak ya da boyutunu veya şeklini değiştirmek, o alanın Döngü kaydını ve geri sarma geçmişini siler.
 
 ---
 
@@ -234,10 +268,11 @@ Silahla vurduysan aynı silah sandıkta olmalıdır (aşınır). Oyunculara, isi
 
 ## Anchor Alan Kaydırma
 
-Zaman alanı, çapanın üzerinde ortalanmak zorunda değildir: Anchor menüsünün **General** sekmesindeki **X / Y / Z** kaydırıcıları alanı tam blok adımlarla taşır, **`0`** düğmesi sıfırlar.
+Zaman alanı, çapanın üzerinde ortalanmak zorunda değildir: Anchor menüsünün **Genel** sekmesindeki **X / Y / Z** kaydırıcıları alanı tam blok adımlarla taşır, **`0`** düğmesi sıfırlar.
 
 - Çapa her zaman kendi alanının içinde kalır: **Sphere** için kayma uzunluğu en fazla `yarıçap − 1`, **Box** için her eksende en fazla `yarı boyut − 1` bloktur. Yarıçapı küçültmek kaymayı da daraltır.
 - Faz Kumpası ile çizdiğin özel kutular, yalnızca kayma değiştirildiğinde (şeklini koruyarak) ötelenir.
+- **Dikkat:** alanı kaydırmak ya da boyutunu değiştirmek Döngü kaydını ve geri sarma geçmişini siler.
 
 ---
 
@@ -264,10 +299,11 @@ Tarif (8 adet): köşelerde 4 Ametist Parçası, kenarlarda 4 Cam, ortada İnci 
 
 ## Dönüş İncisi (`Return Pearl`)
 
-Fırlattığın yere ışınlar, **4 saniye** sonra seni attığın noktaya (bakış yönünle birlikte) geri çeker. Eşya harcanmaz: 64 dayanıklılığı vardır (her atış 1), İnci (Ender Pearl) ile onarılır.
+Fırlattığın yere ışınlar, **4 saniye** sonra seni attığın noktaya (bakış yönünle birlikte) geri çeker. İnci her atışta tükenmez: 64 dayanıklılığı vardır (her atış 1), İnci (Ender Pearl) ile onarılır.
 
 - **Sağ Tık:** fırlatır. İnci uçarken ya da sen uzaktayken sağ tık yalnızca kalan süreyi gösterir.
 - **Eğil + Sağ Tık:** uzaktaysan dönüşü iptal eder ve olduğun yerde kalırsın (bekleme **iki katı**); inci hâlâ uçuyorsa onu yok eder.
+- Son kullanım inciyi kırar; o dönüşü ancak elinde ikinci bir inci varsa iptal edebilirsin.
 - Bekleme süresi (10 sn) tur bitince başlar. İnciyi bıraksan, sandığa koysan ya da kırılsa bile dönüş gerçekleşir.
 - Stasis'te donmuşken ya da Cep Saati ile geri sarılırken geri sayım durur.
 - Dönüş noktası kapanmışsa 3 blok yukarısı ve çevresi denenir; hiç yer yoksa olduğun yerde kalırsın.
@@ -279,14 +315,14 @@ Tarif: ortada İnci, üstünde Saat, dört köşede Ametist Parçası.
 
 ## Anchor Hedef Filtresi
 
-Her Zaman Çapası varsayılan olarak **`All`** modundadır (tüm mobları ve blokları etkiler).
+Her Zaman Çapası varsayılan olarak **`All`** modundadır (tüm mobları ve blokları etkiler). Menüde adlar `Tümü`, `Sadece`, `Hariç`, `Düşman` olarak görünür.
 
 - **`All`:** Her şeyi etkiler (varsayılan, ek yük yok).
 - **`Only` (Whitelist):** Yalnızca `Mobs(...)` listesine eklediğin varlık türlerini etkiler; diğer moblar ve bloklar normal `1.0x` hızda çalışır.
 - **`Excl` (Blacklist):** Listeye eklediğin varlık türleri **hariç** her şeyi etkiler.
 - **`Host` (Hostiles):** Yalnızca düşman mobları (`Enemy`), mermileri ve ateşlenmiş TNT'yi etkiler; pasif moblar, köylüler ve bloklar etkilenmez.
 
-**Kullanımı:** Anchor menüsünde **`Mobs(N)`** butonuna tıkla → üstteki arama kutusundan istediğin mobu veya varlığı (vanilla veya diğer modlardan) ara → tek tıkla ekle/çıkar → **`Back to Anchor`** → **`Done`**. *(Etrafındaki moblar listenin en üstünde otomatik görünür; `All` modundayken ilk mobu eklediğinde otomatik `Only` moduna geçer.)*
+**Kullanımı:** Anchor menüsünde **`Canlılar (N)`** düğmesine tıkla → üstteki arama kutusundan istediğin mobu veya varlığı (vanilla veya diğer modlardan) ara → tek tıkla ekle/çıkar → **`Çapaya Dön`** → **`Tamam`**. *(Etrafındaki moblar listenin en üstünde otomatik görünür; `All` modundayken ilk mobu eklediğinde otomatik `Only` moduna geçer.)*
 
 ---
 
@@ -295,7 +331,7 @@ Her Zaman Çapası varsayılan olarak **`All`** modundadır (tüm mobları ve bl
 Birden fazla odayı veya bölgeyi tek bir ana Anchor'dan kontrol etmek için:
 1. Faz Kumpası ile **Ana Anchor**'a **Eğil + Sağ Tık** yap (kaynak seçilir).
 2. **Takipçi Anchor**'a **Eğil + Sağ Tık** yap (bağlantı kurulur; A → B → C şeklinde zincir uzatılabilir, döngü korumalıdır).
-3. Artık Ana Anchor'da yaptığın **Aktif/Pasif**, **Mod (`Dilation`/`Stasis`)**, **Hız**, **Rewind** ve **Clear History** komutları zincirdeki tüm takipçi Anchor'larda aynı anda tetiklenir. Ana Anchor `Analog Redstone` modundaysa sinyal gücü de zincire aktarılır.
+3. Artık Ana Anchor'da yaptığın **Aktif/Pasif**, **Mod**, **Hız**, **Geri Sarma** ve **Geçmişi Temizle** işlemleri zincirdeki tüm takipçi Anchor'larda aynı anda tetiklenir. Ana Anchor `Analog` kızıltaş modundaysa sinyal gücü de zincire aktarılır.
 
 ---
 
@@ -309,6 +345,8 @@ Birden fazla odayı veya bölgeyi tek bir ana Anchor'dan kontrol etmek için:
 - **Zamansal Kapasitör (`Temporal Capacitor`):**
   - Creative modda yerleştirilen veya `/chronofield` komutuyla açılan alanlar sınırsız Flux kullanır.
   - Survival modda Anchor'ın bitişiğine (6 yönden herhangi birine) bir veya daha fazla **Zamansal Kapasitör** koyarak Flux sağlayabilirsin. Kapasitöre sağ tıklayarak anlık doluluğunu görebilir veya XP aktarabilirsin; Redstone sinyali pasif şarj hızını artırır.
+  - Yakıtla da doldurulur: Kızıltaş 150, Ametist Parçası 250, İnci 500, Ametist Bloğu 1000, Kızıltaş Bloğu 1350, Saat 1500, Yankı Parçası 2500, Nether Yıldızı 10000 Akı. **Sağ Tık** bir tane, **Eğil + Sağ Tık** sığdığı kadar yükler.
+  - Uzaktaki kapasitörler için Akı Rölesi kullan (aşağıda).
 
 ---
 
@@ -319,7 +357,7 @@ Birden fazla odayı veya bölgeyi tek bir ana Anchor'dan kontrol etmek için:
 
 Tarif: üst ve alt sırada Altın Külçesi, ortada Kum – Ametist Parçası – Kum.
 
-### Yaşlandırma Asası (`Aging Wand`)
+### Zaman Asası (`Aging Wand`)
 - **Sağ Tık (blok):** blok, birkaç dakikalık beklemeyi bir anda yaşar: ekin büyür, bakır oksitlenir, fidan ağaç olabilir.
 - **Eğil + Sağ Tık (blok):** zamanı geri alır. Çatlak ve yosunlu taş tuğlalar düzelir, hasarlı örs onarılır, bakırın pası bir kademe çözülür, bitkiler bir evre küçülür.
 - **Sağ Tık (yavru hayvan):** büyütür. **Eğil + Sağ Tık (yetişkin):** yavru yapar.
@@ -327,23 +365,23 @@ Tarif: üst ve alt sırada Altın Külçesi, ortada Kum – Ametist Parçası �
 
 Tarif: çapraz olarak Çubuk, Kemik Tozu, Ametist Parçası.
 
-### Kronoklu Ok (`Chrono Arrow`)
+### Zaman Oku (`Chrono Arrow`)
 Yayla, arbaletle veya fırlatıcıyla atılır. Vurduğu canlıyı 3 saniye dondurur (oyuncular ve boss'lar hariç). Bir bloğa saplanırsa orada 3 saniyelik, 2.5 blokluk küçük bir Stasis balonu açar; oku atan oyuncu o balondan muaftır.
 
-Tarif: ortada Ametist Parçası, dört yanında Ok → 4 Kronoklu Ok.
+Tarif: ortada Ametist Parçası, dört yanında Ok → 4 Zaman Oku.
 
 ---
 
 ## Zaman Blokları
 
-### Kronokayıtçı (`Chrono Recorder`)
+### Zaman Kaydedici (`Chrono Recorder`)
 Arkasından gelen redstone sinyalini kaydeder (en çok 60 sn) ve önüne döngü halinde çalar. Yerleştirirken baktığın yön çıkış yönüdür.
 - **Sağ Tık:** boşta → kayıt → çalma → boşta. **Eğil + Sağ Tık (boşta):** eski kaydı yeniden çalar.
 - Kayıt, sunucu yeniden başlasa da saklanır. Zaman alanındaki kayıtçı yerel zamana uyar: `2x` alanda iki kat hızlı çalar, Stasis'te durur.
 
 Tarif: üstte Redstone – Saat – Redstone, ortada Taş – Kuvars – Taş, altta 3 Taş.
 
-### Zamansal Sensör (`Temporal Sensor`)
+### Zaman Sensörü (`Temporal Sensor`)
 Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanlarından kendisi etkilenmez, Stasis içinde de okumaya devam eder.
 
 | Durum | Sinyal |
@@ -354,12 +392,14 @@ Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanl
 | Rewind | 14 |
 | Stasis | 15 |
 
+Kinetik ve Metronom alanlarında o anki hıza göre 1–11 (Stasis evresinde 15) verir; Zaman Yarığı'nda 15.
+
 **Sağ Tık:** anlık okumayı gösterir. Tarif: üstte 3 Cam, ortada Kuvars – Ametist Parçası – Kuvars, altta 3 Düz Taş Basamak.
 
 ### Kronometre Kapısı (`Chronometer Gate`)
 İki kapı bir parkur kurar: ilkinden geçince koşun kaydedilmeye başlar, sonuncudan geçince süre durur ve koşun bir **hayalet** olarak geri oynatılır.
 - Koyduğun ilk kapı başlangıç, sonraki (aynı boyutta, en fazla 256 blok ötede) bitiş olur. Faz Kumpası ile eğilip önce başlangıca, sonra bitişe sağ tıklayarak da bağlayabilirsin. Kapılardan biri kırılırsa bağ kopar ve kayıtlar silinir.
-- Tetik, kapının üstündeki görünmez düzlemdir: 4 blok yüksekliğinde, 1–9 blok genişliğinde (varsayılan 3). İki yönden de geçiş sayılır; Elytra ve atla da atlanmaz, ışınlanma sayılmaz.
+- Tetik, kapının üstündeki görünmez düzlemdir: 4 blok yüksekliğinde, 1–9 blok genişliğinde (varsayılan 3). İki yönden de geçiş sayılır; Elytra ile ve at sırtında geçiş de yakalanır. Yalnızca 12 bloktan uzun ışınlanmalar yok sayılır; daha kısa ışınlanma geçiş sayılır.
 - **Sağ Tık:** açık/kapalı · kayıt geçince ya da redstone ile başlasın · tekrar bitirince ya da redstone ile başlasın · sürekli ya da bir kez · en iyi koşuyla yarış · genişlik · kayıtları sil · en iyi ve son süre. Ayarları yalnızca sahibi ve operatörler değiştirir.
 - Redstone ile kayıt: başlangıca gelen sinyal 8 blok içindeki en yakın oyuncunun koşusunu başlatır. Redstone ile tekrar: bitişe (ya da redstone ile kayıt kapalıyken başlangıca) gelen her yeni sinyal hayaleti açıp kapatır.
 - Süre gerçek sunucu tick'iyle ölçülür, zamanı yavaşlatmak saati kandırmaz. Bir parkurda aynı anda 8 koşu, koşu başına en fazla 10 dakika. Yalnızca **son** ve **en iyi** koşu saklanır. Bitiş kapısı her bitişte kısa bir karşılaştırıcı sinyali (15) verir.
@@ -422,11 +462,153 @@ Tarif (şekilsiz): 4 Ok, 1 Ametist Parçası, 1 Kızıltaş Tozu, 1 İp → 4 E�
 
 ## Survival: Kronofaj, Başarımlar ve Rehber
 
+### Zaman Yarıkları (`Temporal Rift`)
+Yalnızca **Hayatta Kalma**'da, zamanı bükülmüş bir Zaman Çapası alanının içinde kendiliğinden açılabilir (`1.0x` alanda, Creative alanda ve yapı alanlarında açılmaz; yakında Survival/Adventure oyuncusu gerekir; Barışçıl zorlukta ve canavar doğması kapalıyken olmaz).
+- Her 60 sn'de bir denenir: temel olasılık %4, her geri sarma sonrakine +%8 ekler.
+- Yarık 90 sn sürer, yarıçapı 4–8 blok civarında dalgalanır. İçindeki her şeyin zamanı kaotik biçimde donar, yavaşlar ve hızlanır. Creative oyuncular etkilenmez.
+- Yarık açıkken kaynak çapanın alanı askıya alınır ve menüsü kilitlenir. Boyut başına en fazla 2 yarık olur.
+- **Kapatma:** yarık merkezine 4,5 blok yaklaşıp Faz Kumpası ile **Sağ Tık** yap. 4–8 Ametist Parçası, 1–2 Yankı Parçası ve bir büyülü kitap (Zamansal Koruma, Zaman Sifonu, Zaman Kalkanı, Zaman Borcu veya Paradoks) düşer.
+
+### Yarık Barometresi (`Rift Barometer`)
+Bir Çapa alanının içinde ana veya sol elde tutulunca ekranın sol üstünde yarık olasılığını, sonraki kontrole kalan süreyi, ortalama açılış süresini ve geri sarma stresini gösterir. Sadece bilgi verir, olasılığı değiştirmez.
+
+Tarif: üstte Ametist Parçası, ortada Bakır Külçesi – Saat – Bakır Külçesi, altta Kızıltaş Tozu.
+
 ### Kronofaj (`Chronophage`)
-Bükülen zamanın çektiği küçük bir canavar. Yalnızca **Survival'da çalışan, flux ile beslenen** Zaman Çapası alanlarına ve yakınında Survival/Adventure oyuncusu varken gelir; Creative oyunculara ve Creative alanlara hiç gelmez. Çapaya sürünür, yanındaki kapasitörlerin flux'ını saniyede 40 birim yer ve yoluna çıkan oyuncuyu ısırır. Zaman alanları onu tutamaz. Her geri sarma bir sonrakinin gelme ihtimalini artırır (30 saniyede bir yaklaşık %3'ten %63'e kadar); alan başına aynı anda en fazla 3 tane olur. Öldürünce Ametist Parçası, bazen de Saat düşer.
+Yalnızca bir Zaman Yarığı açıldığında içinden çıkan bir canavar. Çapaya sürünür, yanındaki ve rölelerle bağlı kapasitörlerin Akısını yer (çapanın dibinde saniyede 40) ve yoluna çıkan oyuncuyu ısırır. Zaman alanları onu tutamaz. Çapaya bağlı bir Kronofaj yaşarken o çapanın ayarları değiştirilemez. Öldürünce 1–3 Ametist Parçası, oyuncu öldürürse bazen de Saat düşer.
 
 ### Başarımlar ve Rehber Kitap
-`ChronoField` başarım sekmesi ilk Ametist Parçası ile açılır: Zaman Bekçisi, Nefesler Tutuldu, Göndericiye İade, Bekle..., Déjà Vu, Yıldırım İki Kez Düşer, O Kadar Hızlı Değil, Sapma, Haşere Kontrolü, Borç Tahsildarı, Her Okun Bir Adı Var ve Geçmişinle Tanış. İlk başarım **Rehber Kitap** tarifini açar: bir Kitap ile bir Ametist Parçasını birleştir. Kitap oyunun diline göre Türkçe veya İngilizce okunur.
+`ChronoField` başarım sekmesi ilk Ametist Parçası ile açılır: Zaman Bekçisi, Nefesler Tutuldu, Göndericiye İade, Bekle..., Déjà Vu, Yıldırım İki Kez Düşer, O Kadar Hızlı Değil, Sapma, Haşere Kontrolü, Borç Tahsildarı, Her Okun Bir Adı Var ve Geçmişinle Tanış. İlk başarım **Rehber Kitap** tarifini açar: bir Kitap ile bir Ametist Parçasını birleştir. Kitap oyunun diline göre Türkçe veya İngilizce okunur. 1.7 ve 1.8 özelliklerini de anlatır.
+
+---
+
+## Kinetik ve Metronom Modları
+
+### Kinetik
+Zamanın hızı, alanın içindeki oyuncuların hareketine bağlıdır.
+- İçeride kimse yoksa `0.05x`. Tek oyuncu varsa hareket hızına göre `0.05x` ile en yüksek hız arasında akar.
+- Birden fazla oyuncuda en hızlının payı %70, ortalamanın payı %30'dur: hareketsiz biri zamanı tek başına donduramaz.
+- Oyuncular kendileri normal hızda yürür. En yüksek hız `Hız` kaydırıcısıyla seçilir (moda geçince `1.5x`).
+
+### Metronom (`Pulse`)
+Alan `Mod A` ile `Mod B` hızları arasında sırayla gidip gelir.
+- Hızlar: `0` (Stasis), `0.1x`, `0.25x`, `0.5x`, `1x`, `2x`, `3x`, `4x`. Varsayılan: A Stasis, B `2x`.
+- `Geçiş` aralığı: 1, 2, 3 (varsayılan), 5 veya 10 sn. Geçişler dünya saatine bağlıdır.
+
+---
+
+## Akı Rölesi (`Flux Relay`)
+
+Zamansal Kapasitörlerin Akısını uzaktaki Zaman Çapalarına ve Zaman Rünlerine kablosuz taşır.
+- Menzil 24 blok; en fazla 3 röle art arda zincirlenir. Yalnızca yüklü chunk'lar çalışır.
+- Bitişikteki kapasitörler önceliklidir. **Sağ Tık** menzili ve görülen kapasitör ile röle sayısını gösterir.
+
+Tarif (2 adet): üstte Ametist Parçası – Bakır Külçesi – Ametist Parçası, ortada Bakır Külçesi – İnci – Bakır Külçesi, altta Kızıltaş Tozu – Bakır Külçesi – Kızıltaş Tozu.
+
+---
+
+## Zaman Rünü (`Chrono Rune`)
+
+Yere konan ince bir tuzak plakası. Üstüne bir canlı basınca ya da kızıltaş sinyali gelince küçük bir zaman alanı açar.
+
+| Mod | Yarıçap | Süre | Akı |
+|---|---|---|---|
+| Stasis | 3,5 | 2,5 sn | 120 |
+| Yavaşlatma `0.15x` | 4 | 5 sn | 80 |
+| Hızlandırma `3x` | 4 | 5 sn | 80 |
+
+- **Sağ Tık:** modu değiştirir. **Eğil + Sağ Tık:** sahip muafiyetini açar/kapatır (Stasis'te varsayılan açık, diğerlerinde kapalı; muaf sahip bastığında rün tetiklenmez).
+- Hayatta Kalma'da Akıyı bitişik ya da röleyle bağlı kapasitörlerden çeker ve 5 sn bekler. Creative'de konan rün bedavadır ve beklemez.
+
+Tarif (2 adet): üstte Ametist Parçası, ortada Kızıltaş Tozu – Taş Basınç Plakası – Kızıltaş Tozu, altta 3 Bakır Külçesi.
+
+---
+
+## Zaman Çanı (`Temporal Bell`)
+
+Yalnızca **ok** isabet edince çalışır. 1,5 sn içinde 16 blok yarıçapa büyüyen bir küre açar; oku atan muaftır.
+- Çan susarken **Sağ Tık** modu seçer: `Durdurma (0.0x)`, `Yavaşlatma (0.2x)`, `Hızlandırma (3.0x)`.
+- En fazla 30 sn açık kalır. Atan kişi tekrar ok atarak ya da sağ tıklayarak (operatör de sağ tıkla) kapatır. Atan ölür, çıkar ya da boyut değiştirirse kapanır.
+- Açıkken karşılaştırıcıya 15 sinyal verir.
+
+Tarif: üstte 3 Altın Külçesi, ortada Altın Külçesi – Çan – Altın Külçesi, altta Ametist Parçası – Saat – Ametist Parçası.
+
+---
+
+## Kinetik Tampon (`Kinetic Buffer`)
+
+Hızı depolayıp sonra gelen canlıyı fırlatan yönlü bir plaka. Koyarken sana doğru bakar.
+- Düşen ya da zıplayan canlı, atılan eşya, düşen blok veya mermi onu şarj eder; yürümek etmez. Yerde yukarı bakan tampon düşme hasarını da yutar.
+- Şarj süresiz kalır. Aktif yüzüne değen sonraki canlı o yöne fırlar; şarj eden canlı önce plakadan ayrılmalıdır. Halı ve basınç plakası altında da çalışır.
+- **Sağ Tık:** depolanan hızı gösterir. **Eğil + Sağ Tık:** temizler. Karşılaştırıcı şarja göre 1–15 sinyal verir.
+
+Tarif: üstte Bakır Külçesi – Ametist Parçası – Bakır Külçesi, ortada Demir Külçesi – Piston – Demir Külçesi, altta Bakır Külçesi – Kızıltaş Tozu – Bakır Külçesi.
+
+---
+
+## Mermi Geri Çağırma ve İleri Sarma
+
+### Geri Çağırma Asası (`Recall Rod`)
+**Sağ Tık:** baktığın uçan ya da saplı mermiyi (24 blok içinde, arada duvar yokken) geldiği yoldan geri sarar. Yol üstündeki canlıya, atan dahil, isabet eder ve mermi artık senin sayılır (yabanın sahibi değişmez).
+- Yalnızca mermiler; olta ve İnci hariç. En çok son 5 sn'lik yol hatırlanır; duran mermi 5 sn sonra unutulur.
+- 128 dayanıklılık, Ametist Parçası ile onarılır. Hayatta Kalma'da 1,5 sn bekleme.
+
+| Sol | Orta | Sağ |
+|---|---|---|
+| | Clock | Amethyst Shard |
+| | Stick | Clock |
+| Stick | | |
+
+### İleri Sarma Oku (`Fast-Forward Arrow`)
+- **Canlıya:** 3 sn boyunca efektleri ve yanmayı 4 kat hızlandırır. Zamansal Koruma/Bağışıklık sahipleri etkilenmez.
+- **Bloğa:** 3 sn süren, 2,5 blokluk, `3x` hızlı bir balon açar (yalnızca varlıkları hızlandırır, blokları değil).
+
+Tarif (4 adet): ortada Saat, iki yanında Kızıltaş Tozu, dört köşede Ok.
+
+---
+
+## Yankı Şişesi (`Echo Vial`)
+
+Kısa hareketlerini saklayıp istediğin yerde yeniden oynatan şişe.
+- **Eğil + Sağ Tık:** kaydı başlatır/bitirir (en fazla 5 sn). Bir şişede 4 kayıt yeri vardır.
+- **Sağ Tık:** tüm kayıtları, bulunduğun yere göre kaydırarak hayalet olarak oynatır. Blok kırma, koyma, etkileşim, vuruş ve ok atışı **gerçek**tir: alet, blok, silah ve ok envanterinden kullanılır, düşenler sana gelir.
+- Sınırlar: eylemler senden en çok 48 blok ötede; aynı anda en fazla 4 klon; Hayatta Kalma'da şişe başına 10 sn bekleme; Stasis'te donmuşken oynatılamaz. İsimli ve evcil yaratıklara vurmaz; oyunculara yalnızca PvP açıksa vurur.
+- Dolu şişeyi temizlemek için 2 sn içinde iki kez Eğil + Sağ Tık yap.
+
+Tarif: üstte İnci, ortada Ametist Parçası – Cam Şişe – Ametist Parçası, altta Altın Külçesi.
+
+---
+
+## Öngörü Merceği (`Foresight Lens`)
+
+Başa takılınca ya da elde tutulunca yalnızca sana gösterir:
+- Elindeki silahın ve yakındaki mermilerin tahmini yolu ve düşeceği yer.
+- Alanlardaki varlıkların geri sarılınca döneceği en eski nokta ve Geri Sarma Oku hedefleri.
+- Cep Saati'nin seni ve yakındaki oyuncuları götüreceği yer, kendi Zaman Kilidin.
+
+İşaretler yaklaşık 32 blok içindeki varlıklar içindir; bilgi verir, hiçbir şeyi değiştirmez.
+
+Tarif: üstte Altın Külçesi, ortada Altın Külçesi – Dürbün – Saat, altta Ametist Parçası.
+
+---
+
+## Zırh ve Silah Büyüleri
+
+Büyü masasında ve köylülerde çıkar.
+
+- **Yankı Basamağı (`Echo Step`, bot):** havadayken zıplama tuşuna tekrar basınca altında geçici bir Yankı Platformu belirir ve seni yukarı iter (eğiliyorsan itmez). Gerçek zemine basmadan ikinci kez kullanılamaz. Platform 2 sn kalır (yavaş zamanda daha uzun), oyuncu başına en çok 8 tanedir. Stasis'te, uçarken, Elytra ile ve suda çalışmaz.
+- **Zaman Tamponu (`Time Buffer`, göğüslük):** 2 ve üzeri hasarın yarısı hemen, diğer yarısı 4 sn'ye yayılarak iner (en çok 60 bekleyen hasar). Cep Saati, Zaman Kilidi ve Ölüm Sigortası bekleyen hasarı siler. Açlık ve `/kill` bölünmez.
+- **Zaman Sifonu (`Time Siphon`, silah):** vurduğun hedef ve mermileri 2 sn `0.35x` yavaşlar, sen 2 sn `1.45x` hızlanırsın. Zamansal Koruma/Bağışıklık sahiplerine işlemez.
+- **Zamansal Koruma (`Temporal Ward`, zırh):** tek parça yeter. Giyeni zaman alanlarından, Zaman Küresinden, geri sarmadan, Zaman Borcu'ndan, Paradoks yankılarından ve zaman oklarından korur. Kurt, at ve nautilus zırhına da uygulanır. Zaman Yarığı kaosundan korumaz.
+
+### Zamansal Bağışıklık İksiri (`Temporal Immunity`)
+Zamansal Koruma ile aynı korumayı süreli verir. Tuhaf İksir'e Saat ekle (2,5 dk); Kızıltaş Tozu ile 6 dk olur. Barutla fırlatılabilir, Ejderha Nefesi ile kalıcı hâle gelir.
+
+---
+
+## Zaman Kuleleri
+
+Dünyada karada, harabe ve zamanı donmuş gözetleme kuleleri bulunur. Sandıklarında ganimet vardır; donmuş kuledeki çapa hazır bir Stasis alanı tutar. Çapanın menüsünü açarsan normal bir Hayatta Kalma çapasına dönüşür ve Akı ister.
 
 ---
 
@@ -435,14 +617,16 @@ Bükülen zamanın çektiği küçük bir canavar. Yalnızca **Survival'da çal�
 Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 
 ```text
-/chronofield create <id> sphere <merkez> <yarıçap> <dilation|stasis|loop> [hız]
-/chronofield create <id> box <köşe1> <köşe2> <dilation|stasis|loop> [hız]
+/chronofield create <id> sphere <merkez> <yarıçap> <dilation|stasis|kinetic|pulse|loop> [hız]
+/chronofield create <id> box <köşe1> <köşe2> <dilation|stasis|kinetic|pulse|loop> [hız]
 /chronofield remove <id>
 /chronofield list
 /chronofield info <id>
 
 /chronofield mode <id> dilation <0.05..4.0>
 /chronofield mode <id> stasis
+/chronofield mode <id> kinetic [0.5..4.0]
+/chronofield mode <id> pulse <0.0..4.0> <0.0..4.0> [aralık (1s..20s)]
 /chronofield mode <id> rewind <süre (örn. 10s / 200t)> [-2.0..-0.5]
 
 /chronofield exempt <id> mode <none|listed_only|all_players>
@@ -463,6 +647,9 @@ Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 
 /chronofield config overlap <priority_multiplicative|newest|min_speed|max_speed>
 /chronofield config causality <soft|strict>
+
+/chronofield rift spawn [4..20]
+/chronofield rift clear
 ```
 
 ---
@@ -473,20 +660,39 @@ Komutlar yönetici (`gamemaster` / OP) yetkisi gerektirir:
 
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
-| `overlapRule` | `priority_multiplicative` | Çakışan alanların birleştirme kuralı |
+| `overlapRule` | `priority_multiplicative` | Çakışan alanların birleştirme kuralı (`priority_multiplicative`, `newest`, `min_speed`, `max_speed`) |
 | `causalityMode` | `soft` | Anti-dupe katılık seviyesi (`soft` / `strict`) |
-| `maxRingBufferTicks` | `600` (30 sn) | Varsayılan Rewind geçmiş süresi |
-| `maxRingBufferBytes` | `4194304` (4 MiB) | Alan başına baz Rewind RAM limiti |
+| `maxRingBufferTicks` | `600` (30 sn) | Varsayılan geri sarma geçmişi süresi |
+| `maxRingBufferBytes` | `4194304` (4 MiB) | Alan başına baz geri sarma RAM limiti |
 | `maxMsPerTickPerField` | `4.0` | Alan başına TPS bütçe koruması (ms) |
+| `maxAcceleratedVolumeBlocks` | `4096` | Hayatta Kalma'da `1x` üzeri hız için hacim sınırı |
+| `minTimeScale` / `maxTimeScale` | `0.05` / `4.0` | En düşük ve en yüksek zaman hızı |
 | `maxSurvivalRadius` / `maxCreativeRadius` | `16` / `64` | Maksimum alan yarıçapı |
-| `requireFluxInSurvival` | `true` | Hayatta kalma modunda Flux zorunluluğu |
+| `anchorOwnerOnly` | `true` | Çapa ayarlarını yalnızca sahibi veya operatör değiştirir |
+| `requireFluxInSurvival` | `true` | Hayatta Kalma'da Akı zorunluluğu |
+| `fluxCostPerTickDilation` / `fluxCostPerTickStasis` | `1.0` / `3.5` | Tick başına baz Akı maliyeti |
+| `fluxCostPerTickRewind` / `fluxCostPerTickLoop` | `8.0` / `4.0` | Tick başına baz Akı maliyeti |
+| `capacitorMaxFlux` | `20000.0` | Kapasitörün Akı kapasitesi |
+| `capacitorPassiveChargePerTick` | `2.0` | Tick başına pasif şarj |
+| `capacitorRedstoneBonusPerPower` | `0.5` | Kızıltaş gücü başına ek şarj |
+| `capacitorFluxPerXpPoint` | `25.0` | Bir XP puanının verdiği Akı |
 | `caliperEntityStasisTicks` | `100` (5 sn) | Faz Kumpası tekil varlık dondurma süresi |
+| `pocketWatchCooldownTicks` | `600` (30 sn) | Cep Saati bekleme süresi |
+| `deathInsuranceCooldownTicks` | `6000` (5 dk) | Ölüm Sigortası bekleme süresi |
+| `temporalBookmarkTicks` | `300` (15 sn) | Zaman Kilidi süresi |
 | `hourglassCooldownTicks` / `hourglassDurationTicks` | `900` / `120` | Kum Saati bekleme süresi ve balon süresi |
 | `hourglassRadius` / `hourglassTimeScale` | `6.0` / `0.25` | Kum Saati balonunun yarıçapı ve hızı |
-| `returnPearlDelayTicks` / `returnPearlCooldownTicks` | `80` / `200` | Dönüş İncisi dönüş süresi ve bekleme süresi (iptalde iki katı) |
+| `returnPearlDelayTicks` / `returnPearlCooldownTicks` | `80` / `200` | Dönüş İncisi dönüş süresi ve bekleme süresi (uzaktayken iptalde iki katı) |
 | `enableEraShifter` | `true` | Çağ Değiştirici değişimlerini açar/kapatır |
 | `eraShifterMaxSurvivalRadius` / `eraShifterMaxCreativeRadius` | `8` / `16` | Çağ Değiştirici'nin en büyük yarıçapı |
-| `chronoArrowStasisTicks` | `60` | Kronoklu Ok'un vurduğu canlıyı dondurma süresi |
+| `chronoArrowStasisTicks` | `60` | Zaman Oku'nun vurduğu canlıyı dondurma süresi |
+| `recallRodCooldownTicks` | `30` (1,5 sn) | Geri Çağırma Asası bekleme süresi |
+| `chronoRuneCooldownTicks` | `100` (5 sn) | Zaman Rünü bekleme süresi |
+| `chronoRuneFluxCostStasis` / `chronoRuneFluxCostDilation` | `120.0` / `80.0` | Rünün tetik başına Akı maliyeti |
+| `fluxRelayRange` | `24` | Akı Rölesi menzili (blok) |
+| `enableTemporalRifts` | `true` | Zaman Yarıklarını açar/kapatır |
+| `riftCheckIntervalTicks` / `riftDurationTicks` | `1200` / `1800` | Yarık deneme aralığı ve süresi |
+| `maxRiftsPerDimension` | `2` | Boyut başına en fazla yarık |
 
 ---
 
@@ -515,9 +721,9 @@ cd ChronoFieldMod
 
 Derleme bittikten sonra mod dosyası şu konumda oluşur:
 ```text
-build/libs/chronofield-1.2.1.jar
+build/libs/chronofield-1.8.0.jar
 ```
-*(Not: `chronofield-1.2.1-sources.jar` kaynak kod arşivi olduğundan oyun için sadece `chronofield-1.2.1.jar` dosyasını kullan.)*
+*(Not: `chronofield-1.8.0-sources.jar` kaynak kod arşivi olduğundan oyun için sadece `chronofield-1.8.0.jar` dosyasını kullan.)*
 
 ### 3. Testleri Çalıştırma (Opsiyonel)
 - Birim testleri:
@@ -535,7 +741,7 @@ build/libs/chronofield-1.2.1.jar
 
 ### 4. Oyuna Kurulum (Prism Launcher / Resmi Launcher)
 1. **Minecraft 26.4** + **Fabric Loader (`0.20.1+`)** profili oluştur.
-2. **Fabric API (26.4)** ve derlediğin **`chronofield-1.2.1.jar`** dosyasını profilin `mods` klasörüne at.
+2. **Fabric API (26.4)** ve derlediğin **`chronofield-1.8.0.jar`** dosyasını profilin `mods` klasörüne at.
 3. Oyunu başlat.
 
 ---
