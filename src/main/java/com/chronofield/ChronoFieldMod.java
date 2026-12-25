@@ -55,6 +55,7 @@ import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -176,9 +177,11 @@ public class ChronoFieldMod implements ModInitializer {
             if (!serverLevel.mayInteract(player, hit.getBlockPos())) return InteractionResult.PASS;
             return TemporalCapacitorBlock.feed(serverLevel, hit.getBlockPos(), player, stack, true);
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-            var playerId = handler.getPlayer().getUUID();
-            TemporalTickScheduler.clearPlayerAccelerationAttributes(handler.getPlayer());
+        // Not the DISCONNECT event: a dropped connection fires that on a network thread, with the player still ticking
+        ServerPlayerEvents.LEAVE.register(player -> {
+            MinecraftServer server = player.level().getServer();
+            var playerId = player.getUUID();
+            TemporalTickScheduler.clearPlayerAccelerationAttributes(player);
             ChronoFieldManager.releaseStasisPlayerEverywhere(playerId);
             ChronoFieldManager.releaseEntityDilationEverywhere(playerId);
             TimeSiphons.forget(playerId);
@@ -189,7 +192,7 @@ public class ChronoFieldMod implements ModInitializer {
             ForesightTracker.forget(playerId);
             HourglassBubbles.stop(server, playerId);
             PocketWatchRewinder.forget(playerId);
-            RewindMarks.forget(handler.getPlayer());
+            RewindMarks.forget(player);
             HeldProjectiles.forget(server, playerId);
             ParadoxTwins.forget(playerId);
             EchoSteps.forget(playerId);

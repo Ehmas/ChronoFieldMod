@@ -12,8 +12,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.SteppedInterpolationHandler;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -66,6 +68,12 @@ public class EchoPhantomEntity extends Entity {
         super(type, level);
         this.noPhysics = false;
         this.setNoGravity(true);
+    }
+
+    @Override
+    protected InterpolationHandler createInterpolationHandler() {
+        // Positions are sent every tick; spread over a few, packets that arrive unevenly do not show as stutter
+        return SteppedInterpolationHandler.create(this, 3);
     }
 
     @Override
