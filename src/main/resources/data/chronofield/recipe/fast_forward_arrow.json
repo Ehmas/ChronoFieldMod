@@ -2,13 +2,14 @@
   "type": "minecraft:crafting_shaped",
   "category": "equipment",
   "pattern": [
-    " A ",
-    "ACA",
-    " A "
+    "A A",
+    "RCR",
+    "A A"
   ],
   "key": {
     "A": "minecraft:arrow",
-    "C": "minecraft:clock"
+    "C": "minecraft:clock",
+    "R": "minecraft:redstone"
   },
   "result": {
     "id": "chronofield:fast_forward_arrow",

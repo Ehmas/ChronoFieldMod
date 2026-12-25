@@ -870,6 +870,13 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             check(server.getRecipeManager().byKey(ResourceKey.create(Registries.RECIPE,
                     Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "paradox_mirror"))).isPresent(),
                     "the paradox mirror recipe did not load");
+            // Both are arrows around a clock and once had the same recipe
+            ItemStack arrow = new ItemStack(Items.ARROW);
+            ItemStack clock = new ItemStack(Items.CLOCK);
+            ItemStack dust = new ItemStack(Items.REDSTONE);
+            ItemStack none = ItemStack.EMPTY;
+            checkCrafts(level, "rewind_arrow", none, arrow, none, arrow, clock, arrow, none, arrow, none);
+            checkCrafts(level, "fast_forward_arrow", arrow, none, arrow, dust, clock, dust, arrow, none, arrow);
         });
         context.runOnClient(client -> {
             List<String> tooLong = new java.util.ArrayList<>();
@@ -884,6 +891,15 @@ public class ChronoFieldCombatGameTest implements FabricClientGameTest {
             }
             check(tooLong.isEmpty(), "guide pages that do not fit: " + tooLong);
         });
+    }
+
+    private static void checkCrafts(ServerLevel level, String item, ItemStack... grid) {
+        CraftingInput input = CraftingInput.of(3, 3, List.of(grid));
+        ItemStack made = level.getServer().getRecipeManager()
+                .getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING, input, level)
+                .map(recipe -> recipe.value().assemble(input)).orElse(ItemStack.EMPTY);
+        check(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(made.getItem())
+                .equals(Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, item)), item + " recipe gives " + made);
     }
 
     private static java.util.Map<String, String> guideTexts(String language) {
