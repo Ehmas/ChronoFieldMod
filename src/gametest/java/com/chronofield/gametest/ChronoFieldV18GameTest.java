@@ -2,11 +2,17 @@ package com.chronofield.gametest;
 
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoGateBlock;
+import com.chronofield.block.ChronoGateBlockEntity;
 import com.chronofield.block.PhaseBlock;
 import com.chronofield.client.ClientFieldCache;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.client.screen.ChronoAnchorScreen;
+import com.chronofield.client.screen.ChronoGateScreen;
+import com.chronofield.core.GateSettings;
+import com.chronofield.feature.ChronoGates;
+import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.FieldShape;
@@ -28,7 +34,9 @@ import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.PressurePlateBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.Level;
@@ -70,7 +78,8 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         boolean phase = all || filter.contains("phase");
         boolean pearl = all || filter.contains("return");
         boolean sync = all || filter.contains("sync");
-        if (!offset && !phase && !pearl && !sync) return;
+        boolean gate = all || filter.contains("gate");
+        if (!offset && !phase && !pearl && !sync && !gate) return;
         this.context = context;
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
@@ -79,6 +88,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             if (phase) testPhaseBlock();
             if (pearl) testReturnPearl();
             if (sync) testSyncArrow();
+            if (gate) testChronoGate();
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV18GameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -940,5 +950,297 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         check(walk() > normal * 0.8, "player does not walk normally after the freeze");
         discard(husk);
         context.waitTicks(3);
+    }
+
+    // ---- F5: Chronometer Gate ----
+
+    private static final BlockPos GATE_START = new BlockPos(3600, 80, 3600);
+    private static final BlockPos GATE_FINISH = GATE_START.east(8);
+    private static final double GATE_Z = GATE_START.getZ() + 0.5;
+
+    private static ChronoGateBlockEntity gateAt(ServerLevel level, BlockPos pos) {
+        return (ChronoGateBlockEntity) level.getBlockEntity(pos);
+    }
+
+    /** Teleports in steps short enough to count as moving, one per tick; x is relative to the start gate. */
+    private void walkTrack(double fromX, double toX, double step) {
+        int steps = (int) Math.round(Math.abs(toX - fromX) / step);
+        for (int i = 1; i <= steps; i++) {
+            standAt(fromX + Math.signum(toX - fromX) * step * i, 0.0);
+            context.waitTicks(1);
+        }
+    }
+
+    private void standAt(double x, double z) {
+        server((level, player) -> player.teleportTo(level, GATE_START.getX() + x, GATE_START.getY(), GATE_Z + z,
+                Set.of(), -90.0f, 0.0f, true));
+    }
+
+    /** From two blocks before the start to two past the finish. */
+    private void runTrack(double step) {
+        standAt(-2.0, 0.0);
+        context.waitTicks(3);
+        walkTrack(-2.0, 11.0, step);
+    }
+
+    private void placeGate(BlockPos pos) {
+        standAt(pos.getX() - GATE_START.getX() - 1.5, 0.0);
+        context.waitTicks(3);
+        server((level, player) -> {
+            ItemStack stack = new ItemStack(ModRegistry.CHRONO_GATE_ITEM);
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+            player.gameMode.useItemOn(player, level, stack, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atBottomCenterOf(pos), Direction.UP, pos.below(), false));
+            player.getInventory().clearContent();
+        });
+        context.waitTicks(3);
+    }
+
+    private void gateSettings(boolean enabled, boolean recordOnRedstone, boolean replayOnRedstone, boolean repeat) {
+        server((level, player) -> gateAt(level, GATE_START).apply(
+                new GateSettings(enabled, recordOnRedstone, replayOnRedstone, repeat, true, 3), false));
+    }
+
+    private int lastTime() {
+        return compute((level, player) -> {
+            var run = gateAt(level, GATE_START).last();
+            return run == null ? 0 : run.duration();
+        });
+    }
+
+    private int bestTime() {
+        return compute((level, player) -> {
+            var run = gateAt(level, GATE_START).best();
+            return run == null ? 0 : run.duration();
+        });
+    }
+
+    private boolean running() {
+        return compute((level, player) -> ChronoGates.hasRuns(level, GATE_START));
+    }
+
+    private static List<EchoPhantomEntity> ghostsIn(ServerLevel level) {
+        return level.getEntitiesOfClass(EchoPhantomEntity.class, new AABB(GATE_START).inflate(24),
+                EchoPhantomEntity::isGateGhost);
+    }
+
+    private int ghosts() {
+        return compute((level, player) -> ghostsIn(level).size());
+    }
+
+    /** Whether a ghost shows at any point of the next {@code ticks}. */
+    private boolean ghostWithin(int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            if (ghosts() > 0) return true;
+            context.waitTicks(1);
+        }
+        return false;
+    }
+
+    private void pulse(BlockPos gate) {
+        server((level, player) -> level.setBlockAndUpdate(gate.south(), Blocks.REDSTONE_BLOCK.defaultBlockState()));
+        context.waitTicks(2);
+        server((level, player) -> level.setBlockAndUpdate(gate.south(), Blocks.AIR.defaultBlockState()));
+        context.waitTicks(2);
+    }
+
+    private void testChronoGate() {
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.getInventory().clearContent();
+        });
+        standAt(0.0, 0.0);
+        context.waitTicks(20);
+        server((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(GATE_START.offset(-14, -1, -10), GATE_START.offset(22, 6, 6))) {
+                level.setBlock(p, p.getY() == GATE_START.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), 2);
+            }
+        });
+
+        // Placing two gates makes a track
+        placeGate(GATE_START);
+        placeGate(GATE_FINISH);
+        server((level, player) -> {
+            check(gateAt(level, GATE_START).role() == ChronoGateBlock.Role.START
+                    && GATE_FINISH.equals(gateAt(level, GATE_START).partner()), "the first gate is not the start of a pair");
+            check(gateAt(level, GATE_FINISH).role() == ChronoGateBlock.Role.FINISH
+                    && GATE_START.equals(gateAt(level, GATE_FINISH).partner()), "the second gate is not the finish");
+        });
+
+        // A run is timed, stored, signalled and replayed
+        runTrack(0.5);
+        int first = lastTime();
+        check(Math.abs(first - 16) <= 2, "8 blocks at half a block a tick took " + first + " ticks");
+        check(bestTime() == first, "the first run is not the best");
+        check(!running(), "the run did not end at the finish");
+        server((level, player) -> check(gateAt(level, GATE_FINISH).comparatorSignal() == 15, "no finish signal"));
+        standAt(4.0, -6.0);
+        context.waitTicks(12);
+        server((level, player) -> check(gateAt(level, GATE_FINISH).comparatorSignal() == 0, "the finish signal stayed on"));
+        followGhost();
+        check(ghostWithin(first + 25), "a repeating ghost did not come back");
+
+        // The update tag carries nothing and a save keeps the times
+        server((level, player) -> {
+            ChronoGateBlockEntity start = gateAt(level, GATE_START);
+            check(start.getUpdateTag(level.registryAccess()).isEmpty(), "the update tag is not empty");
+            BlockEntity copy = BlockEntity.loadStatic(GATE_START, start.getBlockState(),
+                    start.saveWithFullMetadata(level.registryAccess()), level.registryAccess());
+            check(copy instanceof ChronoGateBlockEntity loaded && loaded.last() != null && loaded.best() != null
+                            && loaded.last().duration() == start.last().duration()
+                            && loaded.best().duration() == start.best().duration()
+                            && GATE_FINISH.equals(loaded.partner()) && loaded.settings().equals(start.settings()),
+                    "times, partner or settings lost in a save");
+        });
+
+        // The screen, through the block, the S2C and the C2S payload
+        standAt(-1.5, 0.0);
+        context.waitTicks(3);
+        server((level, player) -> player.gameMode.useItemOn(player, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atBottomCenterOf(GATE_START), Direction.UP, GATE_START, false)));
+        context.waitForScreen(ChronoGateScreen.class);
+        context.waitTicks(3);
+        context.takeScreenshot("v18_gate_screen");
+        context.clickScreenButton("Replay: Repeat");
+        context.clickScreenButton("Done");
+        context.waitTicks(5);
+        server((level, player) -> check(!gateAt(level, GATE_START).settings().repeat(), "the screen did not set Once"));
+
+        // Once stops; a slower run races the best one and leaves it in place
+        standAt(-2.0, 0.0);
+        context.waitTicks(3);
+        walkTrack(-2.0, 2.0, 0.25);
+        check(ghosts() == 1, "no race ghost next to the runner: " + ghosts());
+        walkTrack(2.0, 11.0, 0.25);
+        int slow = lastTime();
+        check(Math.abs(slow - 32) <= 2, "the slow run took " + slow + " ticks");
+        check(bestTime() == first, "the slower run replaced the best");
+        standAt(4.0, -6.0);
+        check(ghostWithin(5), "no replay after the slow run");
+        context.waitTicks(slow + 25);
+        check(!ghostWithin(slow + 25), "a Once replay came back");
+
+        // Screenshot: a ghost on its way between the two gates
+        gateSettings(true, false, false, true);
+        runTrack(0.25);
+        server((level, player) -> player.teleportTo(level, GATE_START.getX() + 4.5, GATE_START.getY() + 1.0,
+                GATE_Z - 7.0, Set.of(), 0.0f, 12.0f, true));
+        context.waitTicks(slow + 20 + 12);
+        context.takeScreenshot("v18_gate_track");
+
+        // Passing the start again restarts the run
+        standAt(-2.0, 0.0);
+        context.waitTicks(3);
+        walkTrack(-2.0, 2.0, 0.5);
+        context.waitTicks(30);
+        walkTrack(2.0, -2.0, 0.5);
+        walkTrack(-2.0, 11.0, 0.5);
+        check(Math.abs(lastTime() - 16) <= 2, "passing the start again did not restart: " + lastTime());
+
+        // A teleport through the plane is not a passage
+        standAt(-7.0, 0.0);
+        context.waitTicks(3);
+        standAt(6.0, 0.0);
+        context.waitTicks(3);
+        check(!running(), "a 13 block teleport started a run");
+
+        // A disabled gate does nothing
+        gateSettings(false, false, false, true);
+        context.waitTicks(3);
+        check(ghosts() == 0, "a disabled gate kept its ghost");
+        standAt(-2.0, 0.0);
+        context.waitTicks(3);
+        walkTrack(-2.0, 2.0, 0.5);
+        check(!running(), "a disabled gate started a run");
+
+        // Redstone starts the recording, then the replay
+        gateSettings(true, true, true, true);
+        standAt(-2.0, 0.0);
+        context.waitTicks(3);
+        walkTrack(-2.0, 2.0, 0.5);
+        check(!running(), "passing started a run in redstone mode");
+        pulse(GATE_START);
+        check(running(), "a pulse did not start the run");
+        walkTrack(2.0, 11.0, 0.5);
+        check(!running() && lastTime() > 0 && lastTime() < 30, "the redstone run did not finish: " + lastTime());
+        standAt(4.0, -6.0);
+        check(!ghostWithin(10), "the replay started without redstone");
+        pulse(GATE_FINISH);
+        check(ghostWithin(5), "a pulse did not start the replay");
+        pulse(GATE_FINISH);
+        check(!ghostWithin(lastTime() + 25), "a second pulse did not stop the replay");
+
+        // The ghost is a picture: it presses no plate
+        BlockPos plate = GATE_START.east(4);
+        server((level, player) -> level.setBlockAndUpdate(plate, Blocks.OAK_PRESSURE_PLATE.defaultBlockState()));
+        pulse(GATE_FINISH);
+        boolean seen = false;
+        boolean pressed = false;
+        for (int i = 0; i < 50; i++) {
+            context.waitTicks(1);
+            seen |= compute((level, player) -> ghostsIn(level).stream()
+                    .anyMatch(g -> g.getBoundingBox().intersects(new AABB(plate))));
+            pressed |= compute((level, player) -> level.getBlockState(plate).getValue(PressurePlateBlock.POWERED));
+        }
+        check(seen, "the ghost never passed over the plate");
+        check(!pressed, "the ghost pressed the plate");
+        server((level, player) -> level.setBlockAndUpdate(plate, Blocks.AIR.defaultBlockState()));
+
+        // Death aborts the run
+        gateSettings(true, false, false, true);
+        int before = lastTime();
+        server((level, player) -> player.setGameMode(GameType.SURVIVAL));
+        standAt(-2.0, 0.0);
+        context.waitTicks(3);
+        walkTrack(-2.0, 2.0, 0.5);
+        check(running(), "no run to die in");
+        server((level, player) -> player.kill(level));
+        context.waitTicks(3);
+        check(!running(), "the run went on after death");
+        server((level, player) -> player.connection.handleClientCommand(
+                new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)));
+        context.waitTicks(20);
+        context.runOnClient(client -> {
+            if (client.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen) client.gui.setScreen(null);
+        });
+        server((level, player) -> player.setGameMode(GameType.CREATIVE));
+        standAt(6.0, 0.0);
+        context.waitTicks(10);
+        walkTrack(6.0, 11.0, 0.5);
+        check(lastTime() == before, "a run survived death to the finish");
+
+        // Breaking the finish unpairs and removes the ghosts
+        runTrack(0.5);
+        standAt(4.0, -6.0);
+        check(ghostWithin(5), "no ghost before breaking the finish");
+        server((level, player) -> level.destroyBlock(GATE_FINISH, false));
+        context.waitTicks(3);
+        check(ghosts() == 0, "ghosts stayed after the finish broke");
+        server((level, player) -> {
+            ChronoGateBlockEntity start = gateAt(level, GATE_START);
+            check(start.partner() == null && start.role() == ChronoGateBlock.Role.UNPAIRED && start.last() == null,
+                    "the start stayed paired");
+        });
+    }
+
+    /** Watches one round from its first tick: the walk recorded was half a block a tick along the track. */
+    private void followGhost() {
+        for (int i = 0; i < 80 && ghosts() > 0; i++) context.waitTicks(1);
+        check(ghostWithin(30), "no ghost to follow");
+        Vec3[] seen = new Vec3[12];
+        for (int i = 0; i < seen.length; i++) {
+            seen[i] = compute((level, player) -> {
+                List<EchoPhantomEntity> ghosts = ghostsIn(level);
+                return ghosts.isEmpty() ? null : ghosts.getFirst().position();
+            });
+            context.waitTicks(1);
+        }
+        for (int i = 0; i < seen.length; i++) {
+            // The run began half a block or less past the start plane
+            Vec3 expected = new Vec3(seen[0] == null ? 0 : seen[0].x + 0.5 * i, GATE_START.getY(), GATE_Z);
+            check(seen[i] != null && seen[i].distanceTo(expected) < 0.3, "ghost off the path at tick " + i + ": " + seen[i]);
+        }
+        check(seen[0] != null && Math.abs(seen[0].x - GATE_START.getX() - 0.5) <= 0.8, "ghost did not set off at the start: " + seen[0]);
     }
 }

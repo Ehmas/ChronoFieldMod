@@ -356,6 +356,17 @@ Bulunduğu yerdeki zamanın akışını redstone sinyaline çevirir; zaman alanl
 
 **Sağ Tık:** anlık okumayı gösterir. Tarif: üstte 3 Cam, ortada Kuvars – Ametist Parçası – Kuvars, altta 3 Düz Taş Basamak.
 
+### Kronometre Kapısı (`Chronometer Gate`)
+İki kapı bir parkur kurar: ilkinden geçince koşun kaydedilmeye başlar, sonuncudan geçince süre durur ve koşun bir **hayalet** olarak geri oynatılır.
+- Koyduğun ilk kapı başlangıç, sonraki (aynı boyutta, en fazla 256 blok ötede) bitiş olur. Faz Kumpası ile eğilip önce başlangıca, sonra bitişe sağ tıklayarak da bağlayabilirsin. Kapılardan biri kırılırsa bağ kopar ve kayıtlar silinir.
+- Tetik, kapının üstündeki görünmez düzlemdir: 4 blok yüksekliğinde, 1–9 blok genişliğinde (varsayılan 3). İki yönden de geçiş sayılır; Elytra ve atla da atlanmaz, ışınlanma sayılmaz.
+- **Sağ Tık:** açık/kapalı · kayıt geçince ya da redstone ile başlasın · tekrar bitirince ya da redstone ile başlasın · sürekli ya da bir kez · en iyi koşuyla yarış · genişlik · kayıtları sil · en iyi ve son süre. Ayarları yalnızca sahibi ve operatörler değiştirir.
+- Redstone ile kayıt: başlangıca gelen sinyal 8 blok içindeki en yakın oyuncunun koşusunu başlatır. Redstone ile tekrar: bitişe (ya da redstone ile kayıt kapalıyken başlangıca) gelen her yeni sinyal hayaleti açıp kapatır.
+- Süre gerçek sunucu tick'iyle ölçülür, zamanı yavaşlatmak saati kandırmaz. Bir parkurda aynı anda 8 koşu, koşu başına en fazla 10 dakika. Yalnızca **son** ve **en iyi** koşu saklanır. Bitiş kapısı her bitişte kısa bir karşılaştırıcı sinyali (15) verir.
+- Hayalet yalnızca görüntüdür: çarpışmaz, basınç plakasına basmaz, vurulamaz.
+
+Tarif: `I C I / I A I / I R I` (I Demir Külçesi, C Saat, A Ametist Parçası, R Kızıltaş Tozu) → 2 Kronometre Kapısı.
+
 ---
 
 ## Zaman Büyüleri ve Mermi Aletleri

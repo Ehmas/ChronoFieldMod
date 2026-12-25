@@ -1,5 +1,6 @@
 package com.chronofield.loop;
 
+import com.chronofield.core.GateRecording;
 import com.chronofield.mixin.TrapDoorBlockAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -12,6 +13,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -51,6 +53,10 @@ public class EchoPhantomEntity extends Entity {
     private static final EntityDataAccessor<Boolean> DATA_PARADOX =
             SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.BOOLEAN);
 
+    /** A Chronometer Gate ghost: a picture only, labelled with its status text. */
+    private static final EntityDataAccessor<Boolean> DATA_GATE_GHOST =
+            SynchedEntityData.defineId(EchoPhantomEntity.class, EntityDataSerializers.BOOLEAN);
+
     private int lifetimeWithoutController = 0;
     private Item lastSyncedHeldItem = Items.AIR;
     /** What a Paradox twin strikes with: the enchanted weapon itself, not just its look. Server only. */
@@ -72,6 +78,7 @@ public class EchoPhantomEntity extends Entity {
         builder.define(DATA_STATUS, Component.empty());
         builder.define(DATA_HELD_ITEM, ItemStack.EMPTY);
         builder.define(DATA_PARADOX, false);
+        builder.define(DATA_GATE_GHOST, false);
     }
 
     public boolean isParadoxTwin() {
@@ -80,6 +87,30 @@ public class EchoPhantomEntity extends Entity {
 
     public void setParadoxTwin(boolean twin) {
         this.entityData.set(DATA_PARADOX, twin);
+    }
+
+    public boolean isGateGhost() {
+        return this.entityData.get(DATA_GATE_GHOST);
+    }
+
+    public void makeGateGhost(Component label) {
+        this.entityData.set(DATA_GATE_GHOST, true);
+        this.noPhysics = true;
+        setStatus(label);
+    }
+
+    /** Places a gate ghost; no movement, so it touches nothing on the way. */
+    public void applyGhostPose(Vec3 at, GateRecording.Pose pose, Item held) {
+        this.lifetimeWithoutController = 0;
+        this.setPos(at);
+        this.setYRot(pose.yRot());
+        this.setXRot(pose.xRot());
+        this.setYHeadRot(pose.yRot());
+        this.setShiftKeyDown((pose.flags() & GateRecording.SNEAKING) != 0);
+        this.setSprinting((pose.flags() & GateRecording.SPRINTING) != 0);
+        this.setPose((pose.flags() & GateRecording.GLIDING) != 0 ? Pose.FALL_FLYING : Pose.STANDING);
+        this.entityData.set(DATA_SWINGING, (pose.flags() & GateRecording.SWINGING) != 0);
+        this.setHeldItem(held);
     }
 
     public void setWeapon(ItemStack weapon) {
@@ -237,8 +268,8 @@ public class EchoPhantomEntity extends Entity {
 
     @Override
     public boolean isIgnoringBlockTriggers() {
-        // CRITICAL: Must return false so pressure plates & tripwires trigger when Echo walks over them!
-        return false;
+        // Loop echoes must press plates and trip wires as they walk; a gate ghost must not
+        return isGateGhost();
     }
 
     @Override

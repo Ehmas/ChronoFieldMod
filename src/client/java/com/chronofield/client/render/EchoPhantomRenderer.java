@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -34,6 +35,8 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
     /** A Paradox twin: the player's own recent past. */
     private static final int[] PARADOX_RGB = {240, 105, 205};
 
+    private static final int[] GATE_RGB = {240, 240, 250};
+
     public static class EchoRenderState extends EntityRenderState {
         public float yRot;
         public float xRot;
@@ -43,6 +46,8 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         public float walkSpeed;
         public int layerIndex = 1;
         public boolean paradox;
+        public boolean gateGhost;
+        public boolean gliding;
         public String sourceName = "Echo";
         public final ItemStackRenderState heldItemState = new ItemStackRenderState();
     }
@@ -72,11 +77,13 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         state.layerIndex = entity.getLayerIndex();
         state.sourceName = entity.getSourcePlayerName();
         state.paradox = entity.isParadoxTwin();
+        state.gateGhost = entity.isGateGhost();
+        state.gliding = entity.hasPose(Pose.FALL_FLYING);
         Component label = state.paradox
                 ? Component.translatable("entity.chronofield.paradox_label", state.sourceName)
                 : Component.translatable("entity.chronofield.echo_label", state.layerIndex, state.sourceName);
         Component status = entity.getStatus();
-        state.nameTag = status.getString().isEmpty()
+        state.nameTag = state.gateGhost ? status : status.getString().isEmpty()
                 ? label
                 : label.copy().append(Component.literal(" [").append(status).append("]").withStyle(ChatFormatting.YELLOW));
         state.nameTagAttachment = NAME_TAG_OFFSET;
@@ -98,10 +105,16 @@ public class EchoPhantomRenderer extends EntityRenderer<EchoPhantomEntity, EchoP
         if (state.sneaking) {
             poseStack.translate(0.0, -0.15, 0.0);
         }
+        if (state.gliding) {
+            // Lie along the flight direction, turning about the middle of the body
+            poseStack.translate(0.0, 0.9, 0.0);
+            poseStack.rotateDegrees(Axis.XP, 90.0f + state.xRot);
+            poseStack.translate(0.0, -0.9, 0.0);
+        }
 
         float pulse = 0.78f + 0.22f * (float) Math.sin(state.ageInTicks * 0.25f);
         int bodyAlpha = (int) (135 * pulse);
-        int[] rgb = state.paradox ? PARADOX_RGB : LAYER_RGB[Math.clamp(state.layerIndex - 1, 0, LAYER_RGB.length - 1)];
+        int[] rgb = state.gateGhost ? GATE_RGB : state.paradox ? PARADOX_RGB : LAYER_RGB[Math.clamp(state.layerIndex - 1, 0, LAYER_RGB.length - 1)];
         int r = rgb[0], g = rgb[1], b = rgb[2];
         int hr = Math.min(255, r + 45), hg = Math.min(255, g + 35), hb = Math.min(255, b + 35);
         float stride = (float) Math.sin(state.ageInTicks * 0.65f) * 0.16f * state.walkSpeed;

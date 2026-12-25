@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,role=unpaired": {
+      "model": "chronofield:block/chrono_gate_unpaired"
+    },
+    "facing=north,role=start": {
+      "model": "chronofield:block/chrono_gate_start"
+    },
+    "facing=north,role=finish": {
+      "model": "chronofield:block/chrono_gate_finish"
+    },
+    "facing=east,role=unpaired": {
+      "model": "chronofield:block/chrono_gate_unpaired",
+      "y": 90
+    },
+    "facing=east,role=start": {
+      "model": "chronofield:block/chrono_gate_start",
+      "y": 90
+    },
+    "facing=east,role=finish": {
+      "model": "chronofield:block/chrono_gate_finish",
+      "y": 90
+    },
+    "facing=south,role=unpaired": {
+      "model": "chronofield:block/chrono_gate_unpaired",
+      "y": 180
+    },
+    "facing=south,role=start": {
+      "model": "chronofield:block/chrono_gate_start",
+      "y": 180
+    },
+    "facing=south,role=finish": {
+      "model": "chronofield:block/chrono_gate_finish",
+      "y": 180
+    },
+    "facing=west,role=unpaired": {
+      "model": "chronofield:block/chrono_gate_unpaired",
+      "y": 270
+    },
+    "facing=west,role=start": {
+      "model": "chronofield:block/chrono_gate_start",
+      "y": 270
+    },
+    "facing=west,role=finish": {
+      "model": "chronofield:block/chrono_gate_finish",
+      "y": 270
+    }
+  }
+}

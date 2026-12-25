@@ -1,0 +1,6 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "chronofield:block/chrono_gate_unpaired"
+  }
+}

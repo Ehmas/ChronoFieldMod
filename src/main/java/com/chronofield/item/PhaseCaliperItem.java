@@ -1,12 +1,14 @@
 package com.chronofield.item;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoGateBlockEntity;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.PhaseShiftPhysics;
 import com.chronofield.core.TimeMode;
+import com.chronofield.feature.ChronoGates;
 import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModEnchantments;
@@ -55,6 +57,8 @@ public class PhaseCaliperItem extends Item {
     public static final String KEY_POS1 = "Pos1";
     public static final String KEY_POS2 = "Pos2";
     public static final String KEY_LINK_SOURCE_FIELD = "LinkSourceField";
+    public static final String KEY_LINK_SOURCE_GATE = "LinkSourceGate";
+    private static final String KEY_LINK_SOURCE_GATE_DIMENSION = "LinkSourceGateDimension";
 
     public PhaseCaliperItem(Properties properties) {
         super(properties);
@@ -176,6 +180,11 @@ public class PhaseCaliperItem extends Item {
             return InteractionResult.CONSUME;
         }
 
+        if (be instanceof ChronoGateBlockEntity gate && player.isShiftKeyDown()) {
+            linkGate(serverLevel, serverPlayer, stack, gate);
+            return InteractionResult.CONSUME;
+        }
+
         // Normal block clicked -> Pos1 / Pos2 selection
         if (player.isShiftKeyDown()) {
             updateCustomData(stack, tag -> tag.putLong(KEY_POS2, clicked.asLong()));
@@ -186,6 +195,44 @@ public class PhaseCaliperItem extends Item {
         }
         serverLevel.playSound(null, clicked, SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.4f, 1.8f);
         return InteractionResult.CONSUME;
+    }
+
+    /** The first gate picked becomes the start, the second its finish. */
+    private static void linkGate(ServerLevel level, ServerPlayer player, ItemStack stack, ChronoGateBlockEntity gate) {
+        if (!gate.mayConfigure(player)) return;
+        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        String dimension = level.dimension().identifier().toString();
+        BlockPos source = tag.getLong(KEY_LINK_SOURCE_GATE).map(BlockPos::of).orElse(null);
+        BlockPos clicked = gate.getBlockPos();
+        if (source == null || !dimension.equals(tag.getStringOr(KEY_LINK_SOURCE_GATE_DIMENSION, ""))) {
+            updateCustomData(stack, data -> {
+                data.putLong(KEY_LINK_SOURCE_GATE, clicked.asLong());
+                data.putString(KEY_LINK_SOURCE_GATE_DIMENSION, dimension);
+            });
+            player.sendOverlayMessage(Component.translatable("message.chronofield.gate_link_source"));
+            return;
+        }
+        String result = "message.chronofield.selection_cleared";
+        if (!source.equals(clicked)) {
+            if (source.distSqr(clicked) > ChronoGates.PAIR_RANGE * ChronoGates.PAIR_RANGE) {
+                player.sendOverlayMessage(Component.translatable("message.chronofield.gate_too_far"));
+                return;
+            }
+            if (level.getBlockEntity(source) instanceof ChronoGateBlockEntity start) {
+                if (!start.mayConfigure(player)) return;
+                ChronoGateBlockEntity.pair(start, gate);
+                result = "message.chronofield.gate_paired";
+            }
+        }
+        clearGateLink(stack);
+        player.sendOverlayMessage(Component.translatable(result));
+    }
+
+    private static void clearGateLink(ItemStack stack) {
+        updateCustomData(stack, tag -> {
+            tag.remove(KEY_LINK_SOURCE_GATE);
+            tag.remove(KEY_LINK_SOURCE_GATE_DIMENSION);
+        });
     }
 
     @Override
@@ -257,6 +304,7 @@ public class PhaseCaliperItem extends Item {
                 tag.remove(KEY_POS2);
                 tag.remove(KEY_LINK_SOURCE_FIELD);
             });
+            clearGateLink(stack);
             player.sendOverlayMessage(Component.translatable("message.chronofield.selection_cleared"));
             return InteractionResult.CONSUME;
         }

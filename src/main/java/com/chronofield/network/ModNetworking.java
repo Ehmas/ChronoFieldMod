@@ -1,6 +1,7 @@
 package com.chronofield.network;
 
 import com.chronofield.block.ChronoAnchorBlockEntity;
+import com.chronofield.block.ChronoGateBlockEntity;
 import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.HeldProjectiles;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -17,6 +18,7 @@ import java.util.UUID;
 public final class ModNetworking {
     // The screen sends at most four updates at once; anything far beyond that is a flood
     private static final RateLimiter ANCHOR_UPDATES = new RateLimiter(20, 20);
+    private static final RateLimiter GATE_UPDATES = new RateLimiter(10, 20);
     private static final RateLimiter RELEASE_PRESSES = new RateLimiter(5, 20);
     private static final RateLimiter ECHO_STEP_PRESSES = new RateLimiter(6, 20);
 
@@ -24,12 +26,14 @@ public final class ModNetworking {
 
     public static void forgetPlayer(UUID playerId) {
         ANCHOR_UPDATES.forget(playerId);
+        GATE_UPDATES.forget(playerId);
         RELEASE_PRESSES.forget(playerId);
         ECHO_STEP_PRESSES.forget(playerId);
     }
 
     public static void clearRateLimits() {
         ANCHOR_UPDATES.clear();
+        GATE_UPDATES.clear();
         RELEASE_PRESSES.clear();
         ECHO_STEP_PRESSES.clear();
     }
@@ -45,10 +49,29 @@ public final class ModNetworking {
         PayloadTypeRegistry.clientboundPlay().register(EntityTimeOverridePayload.TYPE, EntityTimeOverridePayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(ForesightSyncPayload.TYPE, ForesightSyncPayload.STREAM_CODEC);
 
+        PayloadTypeRegistry.clientboundPlay().register(OpenGateScreenPayload.TYPE, OpenGateScreenPayload.STREAM_CODEC);
+
         // C2S
+        PayloadTypeRegistry.serverboundPlay().register(UpdateGatePayload.TYPE, UpdateGatePayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(UpdateAnchorPayload.TYPE, UpdateAnchorPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ReleaseDelayedPayload.TYPE, ReleaseDelayedPayload.STREAM_CODEC);
         PayloadTypeRegistry.serverboundPlay().register(EchoStepPayload.TYPE, EchoStepPayload.STREAM_CODEC);
+
+        ServerPlayNetworking.registerGlobalReceiver(UpdateGatePayload.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                if (!GATE_UPDATES.allow(player.getUUID(), context.server().getTickCount())) return;
+                ServerLevel level = player.level();
+                if (player.isSpectator() || !player.mayBuild()) return;
+                if (!level.isLoaded(payload.pos())) return;
+                if (player.position().distanceToSqr(Vec3.atCenterOf(payload.pos())) > 100.0) return;
+                if (!(level.getBlockEntity(payload.pos()) instanceof ChronoGateBlockEntity gate)
+                        || !gate.mayConfigure(player)) return;
+                ChronoGateBlockEntity start = gate.startGate();
+                if (start != gate && !start.mayConfigure(player)) return;
+                start.apply(payload.settings(), payload.clearRecordings());
+            });
+        });
 
         ServerPlayNetworking.registerGlobalReceiver(EchoStepPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();

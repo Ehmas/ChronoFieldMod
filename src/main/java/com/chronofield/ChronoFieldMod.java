@@ -20,6 +20,7 @@ import com.chronofield.mixin.AbstractArrowAccessor;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.registry.ModEnchantments;
 import com.chronofield.registry.ModRegistry;
+import com.chronofield.feature.ChronoGates;
 import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.EchoVials;
 import com.chronofield.feature.FastForwardEffects;
@@ -117,6 +118,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(FastForwardEffects::tick);
         ServerTickEvents.END_SERVER_TICK.register(SyncLinks::tick);
         ServerTickEvents.END_SERVER_TICK.register(EchoVials::tick);
+        ServerTickEvents.END_SERVER_TICK.register(ChronoGates::tick);
         ServerTickEvents.END_SERVER_TICK.register(ForesightTracker::tick);
         ServerTickEvents.END_SERVER_TICK.register(EchoSteps::tick);
         ServerTickEvents.END_SERVER_TICK.register(server -> ReturnPearls.tick());
@@ -191,6 +193,8 @@ public class ChronoFieldMod implements ModInitializer {
             ParadoxTwins.forget(playerId);
             EchoSteps.forget(playerId);
             ReturnPearls.stop(playerId);
+            ChronoGates.forget(playerId);
+            ChronoGates.forgetPending(playerId);
             ModNetworking.forgetPlayer(playerId);
         });
 
@@ -356,6 +360,7 @@ public class ChronoFieldMod implements ModInitializer {
             HeldProjectiles.forget(server, player.getUUID());
             EchoSteps.forget(player.getUUID());
             ReturnPearls.stop(player.getUUID());
+            ChronoGates.forget(player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
@@ -376,6 +381,7 @@ public class ChronoFieldMod implements ModInitializer {
                 ParadoxTwins.forget(oldPlayer.getUUID());
                 EchoSteps.forget(oldPlayer.getUUID());
                 ReturnPearls.stop(oldPlayer.getUUID());
+                ChronoGates.forget(oldPlayer.getUUID());
             }
             ChronoFieldManager.get(newPlayer.level()).syncAllToPlayer(newPlayer);
         });
@@ -386,6 +392,7 @@ public class ChronoFieldMod implements ModInitializer {
             FluxRelayBlockEntity.clearLevel(level);
             TemporalCapacitorBlockEntity.clearLevel(level);
             ProjectileHistory.clearLevel(level);
+            ChronoGates.clearLevel(level);
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
@@ -408,6 +415,7 @@ public class ChronoFieldMod implements ModInitializer {
             ParadoxTwins.clearAll();
             EchoSteps.clearAll();
             ReturnPearls.clearAll();
+            ChronoGates.clearAll();
             SyncLinks.clearAll();
             ProjectileHistory.clearAll();
             ModNetworking.clearRateLimits();

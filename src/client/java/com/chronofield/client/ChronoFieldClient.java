@@ -7,6 +7,7 @@ import com.chronofield.client.render.EchoPhantomRenderer;
 import com.chronofield.client.render.ForesightRenderer;
 import com.chronofield.client.render.PhaseCaliperHud;
 import com.chronofield.client.screen.ChronoAnchorScreen;
+import com.chronofield.client.screen.ChronoGateScreen;
 import com.chronofield.core.FrozenFluids;
 import com.chronofield.core.TemporalTickScheduler;
 import com.chronofield.network.EntityStasisSyncPayload;
@@ -15,6 +16,7 @@ import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.ForesightSyncPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
+import com.chronofield.network.OpenGateScreenPayload;
 import com.chronofield.network.ReleaseDelayedPayload;
 import com.chronofield.network.RewindEffectPayload;
 import com.chronofield.network.RewindEntityAnimPayload;
@@ -104,6 +106,9 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(OpenAnchorScreenPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new ChronoAnchorScreen(payload))));
+
+        ClientPlayNetworking.registerGlobalReceiver(OpenGateScreenPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new ChronoGateScreen(payload))));
 
         ClientPlayNetworking.registerGlobalReceiver(RewindEffectPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> spawnRewindParticles(payload)));
