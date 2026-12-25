@@ -388,6 +388,15 @@ Vurduğu canlıyı veya oyuncuyu (boss'lar, izleyiciler ve Zamansal Koruma/Bağ�
 
 Tarif: ortada Saat, dört yanında Ok → 4 Geri Sarma Oku.
 
+### Eşzaman Oku (`Sync Arrow`)
+Vurduğu iki canlının (mob veya oyuncu) zamanını **8 saniyeliğine birbirine bağlar**: biri donar, yavaşlar ya da hızlanırsa, normal akan diğeri de aynısını yaşar.
+- İlk isabet hedefi 10 saniye işaretler; **farklı** bir hedefe ikinci isabet bağlantıyı kurar. Atan kişi hedef olamaz. Fırlatıcıdan çıkan oklar boyut başına ortak bir işaret kullanır.
+- Her ikisi de zaten anormal zamandaysa herkes kendi zamanında kalır. Geri sarma, döngü ve Yarık kaosu aktarılmaz.
+- Bağlı birine yeni ok yalnızca normal hasar verir. Zamansal Koruma/Bağışıklık sahipleri, boss'lar ve izleyiciler bağlanamaz.
+- Süre dolunca, biri ölünce, boyut değiştirince, oyundan çıkınca ya da koruma kazanınca bağ kopar.
+
+Tarif (şekilsiz): 4 Ok, 1 Ametist Parçası, 1 Kızıltaş Tozu, 1 İp → 4 Eşzaman Oku.
+
 ---
 
 ## Survival: Kronofaj, Başarımlar ve Rehber

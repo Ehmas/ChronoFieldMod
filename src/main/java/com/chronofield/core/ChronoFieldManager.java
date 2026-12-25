@@ -13,6 +13,7 @@ import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.ModNetworking;
 import com.chronofield.network.RewindEffectPayload;
+import com.chronofield.watch.PocketWatchRewinder;
 import com.chronofield.registry.ModEnchantments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -70,12 +71,20 @@ public final class ChronoFieldManager {
             this.remainingTicks = remainingTicks;
             this.ticksToRun = scale < 1.0 ? 0 : Math.min(4, (int) Math.floor(scale));
         }
+
+        private void advance() {
+            accumulator += scale;
+            ticksToRun = Math.clamp((int) Math.floor(accumulator), 0, 4);
+            accumulator = Math.max(0.0, accumulator - ticksToRun);
+        }
     }
 
     // Single-entity short local stasis applied by Phase Caliper: entity UUID -> remaining ticks
     private final Map<UUID, Integer> singleEntityStasis = new HashMap<>();
     // Per-entity dilation overrides (e.g. Time Siphon slow/haste)
     private final Map<UUID, EntityDilation> entityDilations = new HashMap<>();
+    // Time borrowed over a Sync Arrow link, kept apart from real effects so neither can end or feed the other
+    private final Map<UUID, EntityDilation> linkedTimes = new HashMap<>();
     // Non-player LivingEntities whose Temporal Immunity potion state was recently synced to clients
     private final Map<UUID, Integer> syncedImmuneMobs = new HashMap<>();
     // Authoritative locked pose for non-exempt players currently frozen inside an operational Stasis / Anomaly field
@@ -114,6 +123,7 @@ public final class ChronoFieldManager {
         return !savedData.getFieldsMap().isEmpty()
                 || !singleEntityStasis.isEmpty()
                 || !entityDilations.isEmpty()
+                || !linkedTimes.isEmpty()
                 || !acceleratedPlayers.isEmpty()
                 || phaseShiftPhysics.hasTrackedEntities();
     }
@@ -272,6 +282,7 @@ public final class ChronoFieldManager {
             mgr.spatialIndex.clear();
             mgr.singleEntityStasis.clear();
             mgr.entityDilations.clear();
+            mgr.linkedTimes.clear();
             mgr.syncedImmuneMobs.clear();
             mgr.stasisFrozenPlayers.clear();
             mgr.acceleratedPlayers.clear();
@@ -779,6 +790,53 @@ public final class ChronoFieldManager {
         }
     }
 
+    // ---- Sync Arrow links ----
+
+    /** The entity's flow of time with sync links left out; NaN while a Rewind or Rift chaos rules it. */
+    public double ownTimeScale(Entity entity) {
+        UUID id = entity.getUUID();
+        if (PocketWatchRewinder.isRewinding(id)) return Double.NaN;
+        if (singleEntityStasis.containsKey(id)) return 0.0;
+        ResolvedFieldState resolved = resolveAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
+        ChronoField field = resolved.primaryField();
+        if (field != null && (field.getMode() == TimeMode.REWIND || field.getMode() == TimeMode.ANOMALY)) return Double.NaN;
+        double scale = field != null ? resolved.effectiveScale() : 1.0;
+        EntityDilation dilation = entityDilations.get(id);
+        return dilation != null && scale > 0.0 ? Math.clamp(scale * dilation.scale, 0.05, 3.5) : scale;
+    }
+
+    /** Makes the entity run at a link partner's time; call once per server tick while that holds. */
+    public void setLinkedTime(Entity entity, double scale, int remainingTicks) {
+        EntityDilation linked = linkedTimes.get(entity.getUUID());
+        boolean changed = linked == null || linked.scale != scale;
+        if (linked == null) {
+            linked = new EntityDilation(scale, remainingTicks);
+            linkedTimes.put(entity.getUUID(), linked);
+        }
+        // Kept across changes: a Kinetic field changes the scale every tick, and a fresh accumulator would never fill up
+        linked.scale = scale;
+        linked.remainingTicks = remainingTicks;
+        linked.advance();
+        // The periodic resend reaches players who came into range after the last change
+        if (changed || remainingTicks % 20 == 0) {
+            sendTimeOverride(entity, new EntityTimeOverridePayload(entity.getId(), (float) scale, remainingTicks, true));
+        }
+    }
+
+    @Nullable
+    public EntityDilation getLinkedTime(UUID entityId) {
+        return linkedTimes.get(entityId);
+    }
+
+    public void clearLinkedTime(Entity entity) {
+        if (linkedTimes.remove(entity.getUUID()) == null) return;
+        if (entity instanceof ServerPlayer player) {
+            releaseStasisPlayer(player.getUUID());
+            TemporalTickScheduler.clearPlayerAccelerationAttributes(player);
+        }
+        sendTimeOverride(entity, new EntityTimeOverridePayload(entity.getId(), 1.0f, 0, true));
+    }
+
     /** Periodically syncs a non-player mob's Temporal Immunity potion state to nearby clients. */
     public void syncMobPotionImmunity(Entity mob) {
         UUID id = mob.getUUID();
@@ -791,7 +849,10 @@ public final class ChronoFieldManager {
     }
 
     private void broadcastEntityTimeOverride(Entity entity, float scale, int remainingTicks) {
-        EntityTimeOverridePayload payload = new EntityTimeOverridePayload(entity.getId(), scale, remainingTicks);
+        sendTimeOverride(entity, new EntityTimeOverridePayload(entity.getId(), scale, remainingTicks, false));
+    }
+
+    private void sendTimeOverride(Entity entity, EntityTimeOverridePayload payload) {
         double maxDistSq = 128.0 * 128.0;
         for (ServerPlayer player : level.players()) {
             if (player == entity || player.position().distanceToSqr(entity.position()) <= maxDistSq) {
@@ -1228,11 +1289,7 @@ public final class ChronoFieldManager {
                     }
                     continue;
                 }
-                ed.accumulator += ed.scale;
-                int ticks = Math.clamp((int) Math.floor(ed.accumulator), 0, 4);
-                ed.accumulator -= ticks;
-                if (ed.accumulator < 0.0) ed.accumulator = 0.0;
-                ed.ticksToRun = ticks;
+                ed.advance();
             }
         }
         if (!syncedImmuneMobs.isEmpty() && (gameTime % 40L == 0L)) {
@@ -1662,6 +1719,16 @@ public final class ChronoFieldManager {
                 }
             }
         }
+        if (!linkedTimes.isEmpty()) {
+            double maxDistSq = 128.0 * 128.0;
+            for (Map.Entry<UUID, EntityDilation> entry : linkedTimes.entrySet()) {
+                EntityDilation linked = entry.getValue();
+                Entity entity = level.getEntity(entry.getKey());
+                if (entity != null && (entity == player || player.position().distanceToSqr(entity.position()) <= maxDistSq)) {
+                    ModNetworking.sendToPlayer(player, new EntityTimeOverridePayload(entity.getId(), (float) linked.scale, linked.remainingTicks, true));
+                }
+            }
+        }
         if (!entityDilations.isEmpty()) {
             double maxDistSq = 128.0 * 128.0;
             for (Map.Entry<UUID, EntityDilation> entry : entityDilations.entrySet()) {
@@ -1669,7 +1736,7 @@ public final class ChronoFieldManager {
                 if (ed.remainingTicks <= 0) continue;
                 Entity entity = level.getEntity(entry.getKey());
                 if (entity != null && (entity == player || player.position().distanceToSqr(entity.position()) <= maxDistSq)) {
-                    ModNetworking.sendToPlayer(player, new EntityTimeOverridePayload(entity.getId(), (float) ed.scale, ed.remainingTicks));
+                    ModNetworking.sendToPlayer(player, new EntityTimeOverridePayload(entity.getId(), (float) ed.scale, ed.remainingTicks, false));
                 }
             }
         }

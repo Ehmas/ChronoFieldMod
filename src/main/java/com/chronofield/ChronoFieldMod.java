@@ -29,6 +29,7 @@ import com.chronofield.feature.HourglassBubbles;
 import com.chronofield.feature.ParadoxEchoes;
 import com.chronofield.feature.ProjectileHistory;
 import com.chronofield.feature.ReturnPearls;
+import com.chronofield.feature.SyncLinks;
 import com.chronofield.feature.RewindMarks;
 import com.chronofield.feature.TemporalRiftSpawner;
 import com.chronofield.feature.TimeBuffers;
@@ -114,6 +115,7 @@ public class ChronoFieldMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(TimeDebts::tick);
         ServerTickEvents.END_SERVER_TICK.register(TimeBuffers::tick);
         ServerTickEvents.END_SERVER_TICK.register(FastForwardEffects::tick);
+        ServerTickEvents.END_SERVER_TICK.register(SyncLinks::tick);
         ServerTickEvents.END_SERVER_TICK.register(EchoVials::tick);
         ServerTickEvents.END_SERVER_TICK.register(ForesightTracker::tick);
         ServerTickEvents.END_SERVER_TICK.register(EchoSteps::tick);
@@ -406,6 +408,7 @@ public class ChronoFieldMod implements ModInitializer {
             ParadoxTwins.clearAll();
             EchoSteps.clearAll();
             ReturnPearls.clearAll();
+            SyncLinks.clearAll();
             ProjectileHistory.clearAll();
             ModNetworking.clearRateLimits();
         });

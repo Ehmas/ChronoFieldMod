@@ -25,6 +25,7 @@ import com.chronofield.item.AgingWandItem;
 import com.chronofield.item.ChronoArrowItem;
 import com.chronofield.item.EchoVialItem;
 import com.chronofield.item.FastForwardArrowItem;
+import com.chronofield.item.SyncArrowItem;
 import com.chronofield.item.ForesightLensItem;
 import com.chronofield.item.HourglassItem;
 import com.chronofield.block.TemporalCapacitorBlock;
@@ -108,6 +109,7 @@ public final class ModRegistry {
     public static final ResourceKey<Item> CHRONO_ARROW_ITEM_KEY = itemKey("chrono_arrow");
     public static final ResourceKey<Item> REWIND_ARROW_ITEM_KEY = itemKey("rewind_arrow");
     public static final ResourceKey<Item> FAST_FORWARD_ARROW_ITEM_KEY = itemKey("fast_forward_arrow");
+    public static final ResourceKey<Item> SYNC_ARROW_ITEM_KEY = itemKey("sync_arrow");
     public static final ResourceKey<Block> TEMPORAL_BELL_BLOCK_KEY = blockKey("temporal_bell");
     public static final ResourceKey<Item> TEMPORAL_BELL_ITEM_KEY = itemKey("temporal_bell");
     public static final ResourceKey<Item> ECHO_VIAL_ITEM_KEY = itemKey("echo_vial");
@@ -153,6 +155,7 @@ public final class ModRegistry {
     public static Item CHRONO_ARROW_ITEM;
     public static Item REWIND_ARROW_ITEM;
     public static Item FAST_FORWARD_ARROW_ITEM;
+    public static Item SYNC_ARROW_ITEM;
     public static Block TEMPORAL_BELL_BLOCK;
     public static Item TEMPORAL_BELL_ITEM;
     public static Item ECHO_VIAL_ITEM;
@@ -360,6 +363,9 @@ public final class ModRegistry {
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
         FAST_FORWARD_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, FAST_FORWARD_ARROW_ITEM_KEY,
                 new FastForwardArrowItem(new Item.Properties().setId(FAST_FORWARD_ARROW_ITEM_KEY)
+                        .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
+        SYNC_ARROW_ITEM = Registry.register(BuiltInRegistries.ITEM, SYNC_ARROW_ITEM_KEY,
+                new SyncArrowItem(new Item.Properties().setId(SYNC_ARROW_ITEM_KEY)
                         .dispensed(net.minecraft.core.dispenser.DispenseBehaviorIds.DEFAULT_PROJECTILE)));
         TEMPORAL_BELL_ITEM = Registry.register(BuiltInRegistries.ITEM, TEMPORAL_BELL_ITEM_KEY,
                 new BlockItem(TEMPORAL_BELL_BLOCK, new Item.Properties().setId(TEMPORAL_BELL_ITEM_KEY).useBlockDescriptionPrefix()));
@@ -580,6 +586,7 @@ public final class ModRegistry {
                             output.accept(CHRONO_ARROW_ITEM);
                             output.accept(REWIND_ARROW_ITEM);
                             output.accept(FAST_FORWARD_ARROW_ITEM);
+                            output.accept(SYNC_ARROW_ITEM);
                             output.accept(CHRONO_RECORDER_ITEM);
                             output.accept(TEMPORAL_SENSOR_ITEM);
                             output.accept(PHASE_BLOCK_ITEM);

@@ -3,6 +3,7 @@ package com.chronofield.gametest;
 import com.chronofield.ChronoFieldMod;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.PhaseBlock;
+import com.chronofield.client.ClientFieldCache;
 import com.chronofield.config.ChronoFieldConfig;
 import com.chronofield.entity.ReturnPearlEntity;
 import com.chronofield.client.screen.ChronoAnchorScreen;
@@ -22,8 +23,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -36,7 +39,9 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.cow.Cow;
+import net.minecraft.world.entity.monster.zombie.Husk;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
@@ -64,7 +69,8 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         boolean offset = all || filter.contains("offset");
         boolean phase = all || filter.contains("phase");
         boolean pearl = all || filter.contains("return");
-        if (!offset && !phase && !pearl) return;
+        boolean sync = all || filter.contains("sync");
+        if (!offset && !phase && !pearl && !sync) return;
         this.context = context;
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
@@ -72,6 +78,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             if (offset) testAnchorFieldOffset();
             if (phase) testPhaseBlock();
             if (pearl) testReturnPearl();
+            if (sync) testSyncArrow();
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("ChronoFieldV18GameTest FAILED:\n - " + String.join("\n - ", failures));
@@ -678,5 +685,260 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
         check(position().distanceTo(elsewhere) < 0.1, "returned after death: " + position());
 
         ChronoFieldConfig.get().returnPearlCooldownTicks = cooldown;
+    }
+
+    // ---- F4: Sync Arrow ----
+
+    private static final BlockPos SYNC_BASE = new BlockPos(2800, 80, 2800);
+
+    private UUID spawnHusk(int x) {
+        return compute((level, player) -> {
+            Husk husk = EntityTypes.HUSK.create(level, EntitySpawnReason.COMMAND);
+            husk.setNoAi(true);
+            husk.setPersistenceRequired();
+            husk.snapTo(SYNC_BASE.getX() + x + 0.5, SYNC_BASE.getY(), SYNC_BASE.getZ() + 0.5);
+            level.addFreshEntity(husk);
+            return husk.getUUID();
+        });
+    }
+
+    /** Fires an arrow of the given kind into the target from two blocks away and checks that it did harm. */
+    private void shootInto(UUID target, Item arrowItem, boolean ownedByPlayer) {
+        float health = compute((level, player) -> {
+            LivingEntity living = (LivingEntity) level.getEntity(target);
+            Arrow arrow = new Arrow(level, living.getX(), living.getY() + living.getBbHeight() * 0.5,
+                    living.getZ() - 2.0, new ItemStack(arrowItem), null);
+            if (ownedByPlayer) arrow.setOwner(player);
+            arrow.setNoGravity(true);
+            arrow.shoot(0.0, 0.0, 1.0, 1.0f, 0.0f);
+            level.addFreshEntity(arrow);
+            return living.getHealth();
+        });
+        // Longer than the invulnerability after a hit, which does not run out on a mob frozen right afterwards
+        context.waitTicks(14);
+        server((level, player) -> check(((LivingEntity) level.getEntity(target)).getHealth() < health,
+                "a " + arrowItem + " did not hit its target"));
+    }
+
+    private void link(UUID first, UUID second) {
+        shootInto(first, ModRegistry.SYNC_ARROW_ITEM, true);
+        shootInto(second, ModRegistry.SYNC_ARROW_ITEM, true);
+    }
+
+    private void freeze(UUID id, int ticks) {
+        server((level, player) -> ChronoFieldManager.get(level).applyLocalEntityStasis(id, ticks));
+    }
+
+    private int ticksRunIn(UUID id, int serverTicks) {
+        int before = compute((level, player) -> level.getEntity(id).tickCount);
+        context.waitTicks(serverTicks);
+        return compute((level, player) -> level.getEntity(id).tickCount) - before;
+    }
+
+    private void expectPace(UUID id, int min, int max, String what) {
+        int ran = ticksRunIn(id, 20);
+        check(ran >= min && ran <= max, what + ": ran " + ran + " of 20 ticks");
+    }
+
+    private boolean locallyFrozen(UUID id) {
+        return compute((level, player) -> ChronoFieldManager.get(level).isEntityInLocalStasis(id));
+    }
+
+    private int stasisLeft(UUID id) {
+        return compute((level, player) -> ChronoFieldManager.get(level).getLocalStasisRemaining(id));
+    }
+
+    private void kill(UUID id) {
+        server((level, player) -> ((LivingEntity) level.getEntity(id)).kill(level));
+    }
+
+    private void discard(UUID... ids) {
+        server((level, player) -> {
+            for (UUID id : ids) {
+                Entity entity = level.getEntity(id);
+                if (entity != null) entity.discard();
+            }
+        });
+        context.waitTicks(3);
+    }
+
+    private double clientTimeScale() {
+        return context.computeOnClient(mc -> ClientFieldCache.localPlayerTimeScale(mc.player));
+    }
+
+    /** Blocks the player covers by holding forward for 20 ticks, as the server sees it; puts them back after. */
+    private double walk() {
+        Vec3 from = position();
+        context.getInput().holdKeyFor(options -> options.keyUp, 20);
+        context.waitTicks(5);
+        double distance = position().distanceTo(from);
+        server((level, player) -> player.teleportTo(level, from.x, from.y, from.z, Set.of(), 0.0f, 0.0f, true));
+        context.waitTicks(5);
+        return distance;
+    }
+
+    private void testSyncArrow() {
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.getInventory().clearContent();
+            player.teleportTo(level, SYNC_BASE.getX() + 0.5, SYNC_BASE.getY() + 1, SYNC_BASE.getZ() - 8.5,
+                    Set.of(), 0.0f, 0.0f, true);
+        });
+        context.waitTicks(20);
+        server((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(SYNC_BASE.offset(-16, -1, -14), SYNC_BASE.offset(32, 4, 14))) {
+                level.setBlock(p, p.getY() == SYNC_BASE.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), 2);
+            }
+        });
+
+        // A freeze crosses the link and ends with its source
+        UUID a = spawnHusk(0);
+        UUID b = spawnHusk(10);
+        link(a, b);
+        shootInto(a, ModRegistry.CHRONO_ARROW_ITEM, true);
+        expectPace(b, 0, 0, "partner of a chrono-frozen mob");
+        for (int i = 0; i < 80 && locallyFrozen(a); i++) {
+            context.waitTicks(1);
+        }
+        check(ticksRunIn(b, 3) > 0, "partner still frozen 3 ticks after the source thawed");
+
+        // Slow and fast fields cross as well
+        timeAt(SYNC_BASE, TimeMode.DILATION, 0.25);
+        expectPace(b, 4, 6, "partner of a slowed mob");
+        timeAt(SYNC_BASE, TimeMode.DILATION, 2.0);
+        expectPace(b, 36, 44, "partner of a hastened mob");
+        timeAt(SYNC_BASE, null, 1.0);
+        expectPace(a, 19, 21, "source after the field is gone");
+        expectPace(b, 19, 21, "partner after the field is gone");
+        discard(a, b);
+
+        // A third arrow only hurts; the link still ends on time and frees the partner
+        a = spawnHusk(0);
+        b = spawnHusk(10);
+        link(a, b);
+        freeze(a, 400);
+        context.waitTicks(60);
+        shootInto(b, ModRegistry.SYNC_ARROW_ITEM, true);
+        context.waitTicks(55);
+        expectFrozen(b, "partner shortly before the link expires");
+        context.waitTicks(20);
+        check(ticksRunIn(b, 5) >= 4, "partner not freed when the link expired");
+        check(locallyFrozen(a),
+                "expiry of the link thawed the source");
+        discard(a, b);
+
+        // A real freeze on the partner outlives the link
+        a = spawnHusk(0);
+        b = spawnHusk(10);
+        link(a, b);
+        freeze(a, 400);
+        context.waitTicks(122);
+        shootInto(b, ModRegistry.CHRONO_ARROW_ITEM, true);
+        int real = stasisLeft(b);
+        check(real > ChronoFieldConfig.get().chronoArrowStasisTicks - 20, "no real freeze on the partner: " + real);
+        check(ticksRunIn(b, real - 2) == 0, "the real freeze was cut short by the end of the link");
+        context.waitTicks(4);
+        check(ticksRunIn(b, 5) >= 4, "the real freeze never ended");
+        discard(a, b);
+
+        // Death and temporal protection end the link at once
+        a = spawnHusk(0);
+        b = spawnHusk(10);
+        link(a, b);
+        freeze(a, 200);
+        expectFrozen(b, "before the source dies");
+        kill(a);
+        context.waitTicks(3);
+        expectPace(b, 19, 21, "partner of a killed mob");
+        discard(a, b);
+
+        a = spawnHusk(0);
+        b = spawnHusk(10);
+        link(a, b);
+        freeze(b, 200);
+        expectFrozen(a, "linking works in both directions");
+        ward(a);
+        context.waitTicks(3);
+        expectPace(a, 19, 21, "warded partner");
+        discard(a, b);
+
+        // A warded mob takes no mark, and hitting the same mob twice links nothing
+        a = spawnHusk(0);
+        b = spawnHusk(10);
+        UUID warded = spawnHusk(20);
+        ward(warded);
+        shootInto(a, ModRegistry.SYNC_ARROW_ITEM, true);
+        shootInto(warded, ModRegistry.SYNC_ARROW_ITEM, true);
+        shootInto(a, ModRegistry.SYNC_ARROW_ITEM, true);
+        shootInto(b, ModRegistry.SYNC_ARROW_ITEM, true);
+        freeze(a, 100);
+        expectFrozen(b, "the first mark survives a warded hit and a repeated hit");
+        discard(a, b, warded);
+        context.waitTicks(5);
+
+        // A Kinetic field changes its scale every tick: the borrowed time must still add up
+        UUID kinetic = spawnHusk(0);
+        server((level, player) -> {
+            ChronoFieldManager manager = ChronoFieldManager.get(level);
+            int ran = 0;
+            for (int i = 0; i < 40; i++) {
+                manager.setLinkedTime(level.getEntity(kinetic), 0.3 + i * 0.001, 40);
+                ran += manager.getLinkedTime(kinetic).ticksToRun;
+            }
+            check(ran >= 11 && ran <= 13, "a borrowed scale that changes every tick ran " + ran + "/40 ticks");
+            manager.clearLinkedTime(level.getEntity(kinetic));
+        });
+        discard(kinetic);
+
+        testSyncPlayer();
+        context.waitTicks(5);
+    }
+
+    private void expectFrozen(UUID id, String what) {
+        context.waitTicks(2);
+        check(ticksRunIn(id, 10) == 0, what + ": not frozen");
+    }
+
+    private void ward(UUID id) {
+        server((level, player) -> ((LivingEntity) level.getEntity(id)).addEffect(
+                new MobEffectInstance(ModRegistry.TEMPORAL_IMMUNITY_EFFECT, 1200)));
+    }
+
+    private void testSyncPlayer() {
+        server((level, player) -> {
+            player.setGameMode(GameType.SURVIVAL);
+            player.setHealth(player.getMaxHealth());
+            player.teleportTo(level, SYNC_BASE.getX() - 9.5, SYNC_BASE.getY(), SYNC_BASE.getZ() - 8.5,
+                    Set.of(), 0.0f, 0.0f, true);
+        });
+        context.waitTicks(20);
+        double normal = walk();
+        check(normal > 2.0, "the walking probe did not move: " + normal);
+
+        UUID husk = spawnHusk(10);
+        UUID self = compute((level, player) -> player.getUUID());
+        shootInto(self, ModRegistry.SYNC_ARROW_ITEM, false);
+        shootInto(husk, ModRegistry.SYNC_ARROW_ITEM, false);
+
+        timeAt(SYNC_BASE.offset(10, 0, 0), TimeMode.DILATION, 0.25);
+        check(Math.abs(clientTimeScale() - 0.25) < 0.01, "client not slowed by the link: " + clientTimeScale());
+        double slowed = walk();
+        check(slowed > 0.2 && slowed < normal * 0.5, "linked player walked " + slowed + " slowed, " + normal + " normally");
+        timeAt(SYNC_BASE, null, 1.0);
+        check(clientTimeScale() == 1.0, "client still slowed: " + clientTimeScale());
+
+        freeze(husk, 70);
+        context.waitTicks(4);
+        check(clientTimeScale() == 0.0, "client not frozen by the link: " + clientTimeScale());
+        check(compute((level, player) -> ChronoFieldManager.get(level).isStasisFrozen(player.getUUID())),
+                "server does not hold the linked player");
+        double held = walk();
+        check(held < 0.05, "a link-frozen player moved " + held);
+        context.waitTicks(50);
+        check(clientTimeScale() == 1.0, "client still frozen after the source thawed");
+        check(walk() > normal * 0.8, "player does not walk normally after the freeze");
+        discard(husk);
+        context.waitTicks(3);
     }
 }

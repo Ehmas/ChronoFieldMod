@@ -5,6 +5,7 @@ import com.chronofield.core.ChronoField;
 import com.chronofield.core.FieldShape;
 import com.chronofield.core.TimeMode;
 import com.chronofield.feature.ReturnPearls;
+import com.chronofield.feature.SyncLinks;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,19 @@ public class V18FeaturesTest {
 
     private static Vec3i box(double halfX, double halfY, double halfZ, int x, int y, int z) {
         return ChronoField.clampAnchorOffset(FieldShape.BOX, new Vec3i(x, y, z), halfX, halfY, halfZ);
+    }
+
+    @Test
+    void linkLendsAbnormalTimeOnlyToSomeoneAtNormalSpeed() {
+        assertEquals(0.0, SyncLinks.borrowedScale(1.0, 0.0));
+        assertEquals(0.25, SyncLinks.borrowedScale(1.0, 0.25));
+        assertEquals(3.0, SyncLinks.borrowedScale(1.005, 3.0));
+        assertEquals(Double.NaN, SyncLinks.borrowedScale(1.0, 1.005));
+        assertEquals(Double.NaN, SyncLinks.borrowedScale(0.0, 0.25));
+        assertEquals(Double.NaN, SyncLinks.borrowedScale(2.0, 0.0));
+        // Rewind and Rift chaos neither give nor take
+        assertEquals(Double.NaN, SyncLinks.borrowedScale(Double.NaN, 0.0));
+        assertEquals(Double.NaN, SyncLinks.borrowedScale(1.0, Double.NaN));
     }
 
     @Test

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:arrow",
+    "minecraft:arrow",
+    "minecraft:arrow",
+    "minecraft:arrow",
+    "minecraft:amethyst_shard",
+    "minecraft:redstone",
+    "minecraft:string"
+  ],
+  "result": {
+    "id": "chronofield:sync_arrow",
+    "count": 4
+  }
+}

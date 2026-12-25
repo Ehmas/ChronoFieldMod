@@ -12,8 +12,9 @@ import net.minecraft.resources.Identifier;
  * - scale == -1.0f: mob has Temporal Immunity potion active (treat as normal outside ANOMALY)
  * - scale == 0.0f: local stasis
  * - scale > 0.0f: per-entity dilation override (e.g. Time Siphon slow/haste)
+ * - linked: the time comes from a Sync Arrow link; it replaces whatever fields would do (scale 0 = frozen)
  */
-public record EntityTimeOverridePayload(int entityId, float scale, int remainingTicks) implements CustomPacketPayload {
+public record EntityTimeOverridePayload(int entityId, float scale, int remainingTicks, boolean linked) implements CustomPacketPayload {
     public static final Type<EntityTimeOverridePayload> TYPE = new Type<>(
             Identifier.fromNamespaceAndPath(ChronoFieldMod.MOD_ID, "entity_time_override")
     );
@@ -24,8 +25,9 @@ public record EntityTimeOverridePayload(int entityId, float scale, int remaining
                         buf.writeVarInt(p.entityId);
                         buf.writeFloat(p.scale);
                         buf.writeVarInt(p.remainingTicks);
+                        buf.writeBoolean(p.linked);
                     },
-                    buf -> new EntityTimeOverridePayload(buf.readVarInt(), buf.readFloat(), buf.readVarInt())
+                    buf -> new EntityTimeOverridePayload(buf.readVarInt(), buf.readFloat(), buf.readVarInt(), buf.readBoolean())
             );
 
     @Override

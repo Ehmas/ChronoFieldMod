@@ -111,6 +111,9 @@ public final class TemporalTickScheduler {
             return 0;
         }
 
+        ChronoFieldManager.EntityDilation linked = manager.getLinkedTime(entity.getUUID());
+        if (linked != null && !(entity instanceof Player)) return linked.ticksToRun;
+
         double cy = entity.getY() + entity.getBbHeight() * 0.5;
         ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAt(entity.getX(), cy, entity.getZ(), entity);
         ChronoFieldManager.EntityDilation dilation = manager.getEntityDilation(entity.getUUID());
@@ -128,8 +131,9 @@ public final class TemporalTickScheduler {
         // and granted transient attack/mining speed modifiers while accelerated!
         if (entity instanceof Player player) {
             if (player instanceof ServerPlayer sp) {
-                boolean fieldActive = !sp.isSpectator() && sp.isAlive()
-                        && !PocketWatchRewinder.isRewinding(sp.getUUID())
+                boolean subject = !sp.isSpectator() && sp.isAlive()
+                        && !PocketWatchRewinder.isRewinding(sp.getUUID());
+                boolean fieldActive = subject
                         && resolved.primaryField() != null && !resolved.primaryField().isPlayerExempt(sp);
                 boolean inStasis = fieldActive && resolved.effectiveMode() == TimeMode.STASIS;
                 double effectiveScale = 1.0;
@@ -142,6 +146,10 @@ public final class TemporalTickScheduler {
                     } else {
                         effectiveScale = Math.clamp(effectiveScale * dilation.scale, 0.01, 3.0);
                     }
+                }
+                if (linked != null && subject) {
+                    inStasis = linked.scale == 0.0;
+                    effectiveScale = linked.scale;
                 }
                 if (inStasis) {
                     clearPlayerAccelerationAttributes(sp);
@@ -307,14 +315,14 @@ public final class TemporalTickScheduler {
         }
     }
 
-    public static void runExtraEntityTicks(ServerLevel level, Entity entity, int extraTicks, ChronoField primaryField) {
+    public static void runExtraEntityTicks(ServerLevel level, Entity entity, int extraTicks, @Nullable ChronoField primaryField) {
         if (extraTicks <= 0) return;
         IN_EXTRA_ENTITY_TICK.set(true);
         long start = System.nanoTime();
         try {
             for (int i = 0; i < extraTicks; i++) {
                 if (entity.isRemoved() || !entity.isAlive()) break;
-                if (primaryField.isOverBudgetRightNow()) break;
+                if (primaryField != null && primaryField.isOverBudgetRightNow()) break;
                 ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
                 if (mgr != null && mgr.getPhaseShiftPhysics().isLockedInStasis(entity.getUUID())) break;
                 level.tickNonPassenger(entity);
@@ -325,7 +333,7 @@ public final class TemporalTickScheduler {
                 entity.syncPosition = true;
             }
         } finally {
-            primaryField.addNanosSpent(System.nanoTime() - start);
+            if (primaryField != null) primaryField.addNanosSpent(System.nanoTime() - start);
             IN_EXTRA_ENTITY_TICK.set(false);
         }
     }

@@ -1,6 +1,5 @@
 package com.chronofield.mixin;
 
-import com.chronofield.core.ChronoField;
 import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.FrozenExplosions;
 import com.chronofield.core.StasisEdge;
@@ -67,10 +66,7 @@ public abstract class ServerLevelMixin {
             ServerLevel self = (ServerLevel) (Object) this;
             ChronoFieldManager.ResolvedFieldState resolved = ChronoFieldManager.get(self)
                     .resolveAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
-            ChronoField field = resolved.primaryField();
-            if (field != null) {
-                TemporalTickScheduler.runExtraEntityTicks(self, entity, extra, field);
-            }
+            TemporalTickScheduler.runExtraEntityTicks(self, entity, extra, resolved.primaryField());
         }
     }
 

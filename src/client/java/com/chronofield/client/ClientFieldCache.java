@@ -412,6 +412,8 @@ public final class ClientFieldCache {
     private static volatile ClientField[] fieldArray = EMPTY_FIELDS;
     private static final Map<Integer, Integer> LOCAL_STASIS_ENTITIES = new ConcurrentHashMap<>();
     private static final Map<Integer, ClientEntityOverride> ENTITY_OVERRIDES = new ConcurrentHashMap<>();
+    // Sync Arrow links: the server only sends one while it replaces what fields would do to that entity
+    private static final Map<Integer, ClientEntityOverride> LINKED_OVERRIDES = new ConcurrentHashMap<>();
     private static final java.util.Set<Integer> REWIND_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
     private static final java.util.Set<Integer> REWIND_ANIM_SYNCED_THIS_TICK = ConcurrentHashMap.newKeySet();
 
@@ -455,7 +457,7 @@ public final class ClientFieldCache {
     }
 
     public static boolean hasAnyActiveEffect() {
-        return fieldArray.length > 0 || !LOCAL_STASIS_ENTITIES.isEmpty() || !ENTITY_OVERRIDES.isEmpty();
+        return fieldArray.length > 0 || !LOCAL_STASIS_ENTITIES.isEmpty() || !ENTITY_OVERRIDES.isEmpty() || !LINKED_OVERRIDES.isEmpty();
     }
 
     public static boolean hasOperationalStasisField() {
@@ -546,6 +548,7 @@ public final class ClientFieldCache {
             FIELDS.clear();
             LOCAL_STASIS_ENTITIES.clear();
             ENTITY_OVERRIDES.clear();
+            LINKED_OVERRIDES.clear();
             REWIND_SYNCED_THIS_TICK.clear();
             REWIND_ANIM_SYNCED_THIS_TICK.clear();
             ClientParticleRewind.clear();
@@ -584,10 +587,18 @@ public final class ClientFieldCache {
     }
 
     public static void handleEntityTimeOverride(EntityTimeOverridePayload payload) {
+        Map<Integer, ClientEntityOverride> overrides = payload.linked() ? LINKED_OVERRIDES : ENTITY_OVERRIDES;
         if (payload.remainingTicks() <= 0) {
-            ENTITY_OVERRIDES.remove(payload.entityId());
+            overrides.remove(payload.entityId());
+            return;
+        }
+        ClientEntityOverride current = overrides.get(payload.entityId());
+        if (current == null) {
+            overrides.put(payload.entityId(), new ClientEntityOverride(payload.scale(), payload.remainingTicks()));
         } else {
-            ENTITY_OVERRIDES.put(payload.entityId(), new ClientEntityOverride(payload.scale(), payload.remainingTicks()));
+            // Keeps the accumulator, or frequent updates would hold a slowed entity still
+            current.scale = payload.scale();
+            current.remainingTicks = payload.remainingTicks();
         }
     }
 
@@ -619,6 +630,7 @@ public final class ClientFieldCache {
         fieldArray = EMPTY_FIELDS;
         LOCAL_STASIS_ENTITIES.clear();
         ENTITY_OVERRIDES.clear();
+        LINKED_OVERRIDES.clear();
         REWIND_SYNCED_THIS_TICK.clear();
         REWIND_ANIM_SYNCED_THIS_TICK.clear();
         ClientParticleRewind.clear();
@@ -684,23 +696,26 @@ public final class ClientFieldCache {
                 }
             }
         }
-        if (!ENTITY_OVERRIDES.isEmpty()) {
-            Iterator<Map.Entry<Integer, ClientEntityOverride>> it = ENTITY_OVERRIDES.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<Integer, ClientEntityOverride> entry = it.next();
-                ClientEntityOverride ov = entry.getValue();
-                ov.remainingTicks--;
-                if (ov.remainingTicks <= 0) {
-                    it.remove();
-                    continue;
-                }
-                if (ov.scale > 0.0f) {
-                    ov.accumulator += ov.scale;
-                    int ticks = Math.clamp((int) Math.floor(ov.accumulator), 0, 4);
-                    ov.accumulator -= ticks;
-                    if (ov.accumulator < 0.0) ov.accumulator = 0.0;
-                    ov.ticksToRun = ticks;
-                }
+        advanceOverrides(ENTITY_OVERRIDES);
+        advanceOverrides(LINKED_OVERRIDES);
+    }
+
+    private static void advanceOverrides(Map<Integer, ClientEntityOverride> overrides) {
+        if (overrides.isEmpty()) return;
+        Iterator<Map.Entry<Integer, ClientEntityOverride>> it = overrides.entrySet().iterator();
+        while (it.hasNext()) {
+            ClientEntityOverride ov = it.next().getValue();
+            ov.remainingTicks--;
+            if (ov.remainingTicks <= 0) {
+                it.remove();
+                continue;
+            }
+            if (ov.scale > 0.0f) {
+                ov.accumulator += ov.scale;
+                int ticks = Math.clamp((int) Math.floor(ov.accumulator), 0, 4);
+                ov.accumulator -= ticks;
+                if (ov.accumulator < 0.0) ov.accumulator = 0.0;
+                ov.ticksToRun = ticks;
             }
         }
     }
@@ -770,8 +785,12 @@ public final class ClientFieldCache {
 
     /** Effective movement time scale for a local player: 0.0 in Stasis/Rewind, (0, 1) in slow-mo, (1, 2.5] in acceleration. */
     public static double localPlayerTimeScale(@Nullable Player player) {
-        if ((fieldArray.length == 0 && ENTITY_OVERRIDES.isEmpty()) || player == null || player.isSpectator() || player.isPassenger()) {
+        if (!hasAnyActiveEffect() || player == null || player.isSpectator() || player.isPassenger()) {
             return 1.0;
+        }
+        ClientEntityOverride linked = LINKED_OVERRIDES.get(player.getId());
+        if (linked != null) {
+            return linked.scale <= 0.0f ? 0.0 : Math.clamp(linked.scale, 0.01, 2.5);
         }
         double px = player.getX();
         double py = player.getY() + player.getBbHeight() * 0.5;
@@ -814,9 +833,11 @@ public final class ClientFieldCache {
 
     /** True when the local player is non-exempt inside operational Stasis, Rewind, or an Anomaly rolling Stasis. */
     public static boolean isLocalPlayerLookLocked(@Nullable Player player) {
-        if (fieldArray.length == 0 || player == null || player.isSpectator()) {
+        if (!hasAnyActiveEffect() || player == null || player.isSpectator()) {
             return false;
         }
+        ClientEntityOverride linked = LINKED_OVERRIDES.get(player.getId());
+        if (linked != null) return linked.scale <= 0.0f;
         double px = player.getX();
         double py = player.getY() + player.getBbHeight() * 0.5;
         double pz = player.getZ();
@@ -951,6 +972,13 @@ public final class ClientFieldCache {
         if (LOCAL_STASIS_ENTITIES.containsKey(entity.getId())) {
             return ClientTickDecision.STASIS;
         }
+        ClientEntityOverride linked = LINKED_OVERRIDES.get(entity.getId());
+        if (linked != null) {
+            if (linked.scale <= 0.0f) return ClientTickDecision.STASIS;
+            if (linked.ticksToRun <= 0) return ClientTickDecision.SKIP;
+            if (linked.ticksToRun == 1) return ClientTickDecision.NORMAL;
+            return ClientTickDecision.accelerated(linked.ticksToRun);
+        }
         // ANOMALY overrides Temporal Ward & potion immunity with chaotic per-entity timing
         ClientField anomaly = fieldArray.length > 0
                 ? findAnomalyAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ())
@@ -1035,6 +1063,13 @@ public final class ClientFieldCache {
     }
 
     public static float computeSubTickPartialTickForEntity(Entity entity, float vanillaPartialTick) {
+        ClientEntityOverride linked = LINKED_OVERRIDES.get(entity.getId());
+        if (linked != null) {
+            if (linked.scale <= 0.0f) return 1.0f;
+            return linked.scale < 1.0f
+                    ? (float) Math.clamp(linked.accumulator + linked.scale * vanillaPartialTick, 0.0, 1.0)
+                    : vanillaPartialTick;
+        }
         ClientField anomaly = fieldArray.length > 0
                 ? findAnomalyAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ())
                 : null;

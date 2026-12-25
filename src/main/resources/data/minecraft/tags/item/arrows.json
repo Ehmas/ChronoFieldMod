@@ -3,6 +3,7 @@
   "values": [
     "chronofield:chrono_arrow",
     "chronofield:rewind_arrow",
-    "chronofield:fast_forward_arrow"
+    "chronofield:fast_forward_arrow",
+    "chronofield:sync_arrow"
   ]
 }

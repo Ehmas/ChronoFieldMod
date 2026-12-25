@@ -6,6 +6,7 @@ import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.core.TimeMode;
 import com.chronofield.feature.FastForwardEffects;
 import com.chronofield.feature.RewindMarks;
+import com.chronofield.feature.SyncLinks;
 import com.chronofield.item.ChronoArrowItem;
 import com.chronofield.item.FastForwardArrowItem;
 import com.chronofield.loop.WorkerExecutor;
@@ -106,6 +107,10 @@ public abstract class AbstractArrowMixin {
             RewindMarks.mark(level, living, chronofield$beforeHit);
             chronofield$beforeHit = null;
             if (self.getOwner() instanceof ServerPlayer shooter) ModAdvancements.award(shooter, ModAdvancements.REWIND_ARROW);
+            return;
+        }
+        if (self.getPickupItemStackOrigin().is(ModRegistry.SYNC_ARROW_ITEM)) {
+            SyncLinks.hit(level, self.getOwner(), living);
             return;
         }
         if (chronofield$isFastForwardArrow()) {
