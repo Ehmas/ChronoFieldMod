@@ -751,7 +751,6 @@ build/libs/chronofield-1.8.0.jar
 
 ## Sahipler
 
-- **PavahGit**
 - **Claude**
 - **Gemini**
 
