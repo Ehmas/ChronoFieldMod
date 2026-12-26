@@ -68,8 +68,13 @@ public final class ForesightRenderer {
         serverMarkers = payload.markers();
     }
 
+    private static long cachedProjectileTick = Long.MIN_VALUE;
+    private static List<TrajectoryResult> cachedProjectileTrajectories = List.of();
+
     public static void clear() {
         serverMarkers = List.of();
+        cachedProjectileTick = Long.MIN_VALUE;
+        cachedProjectileTrajectories = List.of();
     }
 
     private record TrajectoryResult(List<Vec3> points, Vec3 impactPoint, boolean hitRedirector) {}
@@ -161,29 +166,38 @@ public final class ForesightRenderer {
             results.add(held);
         }
 
-        // 2. Airborne projectile entities within range
-        AABB search = player.getBoundingBox().inflate(PROJECTILE_RANGE);
-        List<Projectile> projectiles = level.getEntitiesOfClass(Projectile.class, search,
-                p -> !p.isRemoved() && p.getDeltaMovement().lengthSqr() > 0.0025);
-        int count = Math.min(MAX_FLYING_PROJECTILES, projectiles.size());
-        for (int i = 0; i < count; i++) {
-            Projectile p = projectiles.get(i);
-            double gravity = 0.03;
-            double drag = 0.99;
-            if (p instanceof AbstractArrow) {
-                gravity = 0.05;
-                drag = 0.99;
-            } else if (p instanceof AbstractHurtingProjectile) {
-                gravity = 0.0;
-                drag = 1.0;
-            } else if (p instanceof ThrowableItemProjectile) {
-                gravity = 0.03;
-                drag = 0.99;
+        // 2. Airborne projectile entities within range (cached per client tick to avoid 100+ FPS raycast spikes)
+        long gameTime = level.getGameTime();
+        if (gameTime != cachedProjectileTick) {
+            cachedProjectileTick = gameTime;
+            AABB search = player.getBoundingBox().inflate(PROJECTILE_RANGE);
+            List<Projectile> projectiles = level.getEntitiesOfClass(Projectile.class, search,
+                    p -> !p.isRemoved() && p.getDeltaMovement().lengthSqr() > 0.0025);
+            int count = Math.min(MAX_FLYING_PROJECTILES, projectiles.size());
+            if (count == 0) {
+                cachedProjectileTrajectories = List.of();
+            } else {
+                List<TrajectoryResult> computed = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    Projectile p = projectiles.get(i);
+                    double gravity = 0.03;
+                    double drag = 0.99;
+                    if (p instanceof AbstractArrow) {
+                        gravity = 0.05;
+                        drag = 0.99;
+                    } else if (p instanceof AbstractHurtingProjectile) {
+                        gravity = 0.0;
+                        drag = 1.0;
+                    } else if (p instanceof ThrowableItemProjectile) {
+                        gravity = 0.03;
+                        drag = 0.99;
+                    }
+                    computed.add(simulateTrajectory(level, p.position(), p.getDeltaMovement(), gravity, drag));
+                }
+                cachedProjectileTrajectories = computed;
             }
-            Vec3 pos = p.getPosition(partialTicks);
-            Vec3 vel = p.getDeltaMovement();
-            results.add(simulateTrajectory(level, pos, vel, gravity, drag));
         }
+        results.addAll(cachedProjectileTrajectories);
 
         return results;
     }

@@ -54,6 +54,7 @@ public class EraShifterBlockEntity extends BlockEntity {
     /** The next position of a running sweep. */
     private int cursor = IDLE;
     private final MaterialLedger<Item> credit = new MaterialLedger<>();
+    private long lastFailedStartTick = Long.MIN_VALUE;
 
     public EraShifterBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.ERA_SHIFTER_BE, pos, state);
@@ -153,7 +154,12 @@ public class EraShifterBlockEntity extends BlockEntity {
     }
 
     public void shift(ServerLevel serverLevel) {
+        long now = serverLevel.getGameTime();
+        if (lastFailedStartTick != Long.MIN_VALUE && now - lastFailedStartTick < 20L) return;
         EraShifting.start(serverLevel, this);
+        if (!sweeping()) {
+            lastFailedStartTick = now;
+        }
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, EraShifterBlockEntity be) {

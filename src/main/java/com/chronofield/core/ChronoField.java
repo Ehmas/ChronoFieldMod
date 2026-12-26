@@ -682,6 +682,10 @@ public final class ChronoField {
         this.linkedRedstoneFieldId = linkedRedstoneFieldId;
     }
 
+    public int getRedstoneOverridePower() {
+        return redstoneOverridePower;
+    }
+
     public void setRedstoneOverridePower(int power) {
         this.redstoneOverridePower = power;
     }

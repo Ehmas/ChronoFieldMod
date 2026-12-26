@@ -152,13 +152,36 @@ public abstract class ServerLevelMixin {
     ) {
         ServerLevel level = (ServerLevel) (Object) this;
         if (ChronoFieldManager.anyOperationalStasis() || FrozenExplosions.hasReplayMask()) {
+            boolean isReplay = FrozenExplosions.hasReplayMask();
             FrozenExplosions.Call call = new FrozenExplosions.Call(new Vec3(x, y, z), radius, fire, explosionInteraction,
                     smallParticle, largeParticle, blockParticles, sound);
             if (FrozenExplosions.onExplode(level, call)) {
                 ci.cancel();
                 return;
             }
+            if (isReplay) return;
         }
         TemporalTickScheduler.onExplosion(level, x, y, z);
+    }
+
+    @Inject(
+            method = "explode",
+            at = @At("RETURN")
+    )
+    private void chronofield$onExplodeReturn(
+            Entity source,
+            DamageSource damageSource,
+            ExplosionDamageCalculator damageCalculator,
+            double x, double y, double z,
+            float radius,
+            boolean fire,
+            Level.ExplosionInteraction explosionInteraction,
+            ParticleOptions smallParticle,
+            ParticleOptions largeParticle,
+            WeightedList<ExplosionParticleInfo> blockParticles,
+            Holder<SoundEvent> sound,
+            CallbackInfo ci
+    ) {
+        FrozenExplosions.resetContext();
     }
 }

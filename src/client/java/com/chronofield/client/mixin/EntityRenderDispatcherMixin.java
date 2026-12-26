@@ -3,7 +3,6 @@ package com.chronofield.client.mixin;
 import com.chronofield.client.ClientFieldCache;
 import com.chronofield.core.ChronoFieldTags;
 import com.chronofield.loop.EchoPhantomEntity;
-import com.chronofield.registry.ModEnchantments;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -26,15 +25,6 @@ public abstract class EntityRenderDispatcherMixin {
             return partialTick;
         }
         if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
-            return partialTick;
-        }
-        if (!ModEnchantments.hasTemporalProtection(entity) && ClientFieldCache.isEntityInLocalStasis(entity.getId())) {
-            return 1.0f;
-        }
-        if (ClientFieldCache.isEntityInsideAnomaly(entity)) {
-            return ClientFieldCache.computeSubTickPartialTickForEntity(entity, partialTick);
-        }
-        if (ModEnchantments.hasTemporalProtection(entity)) {
             return partialTick;
         }
         return ClientFieldCache.computeSubTickPartialTickForEntity(entity, partialTick);

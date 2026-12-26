@@ -435,7 +435,8 @@ public final class CausalityRecorder {
                 );
 
                 boolean wasBreakOrReplace = !delta.oldState().isAir()
-                        && !delta.oldState().is(delta.newState().getBlock());
+                        && !delta.oldState().is(delta.newState().getBlock())
+                        && !(delta.placerId() != null && delta.oldState().canBeReplaced());
                 if (wasBreakOrReplace) {
                     rewoundBreakPositions.add(pos.immutable());
                 }
@@ -472,8 +473,7 @@ public final class CausalityRecorder {
                             var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), oldBeNbt);
                             be.loadWithComponents(input);
                             if (be instanceof Container container) {
-                                boolean wasBroken = !delta.newState().hasBlockEntity();
-                                ledger.reconcileRestoredContainer(level, pos, container, targetTime, wasBroken);
+                                ledger.reconcileRestoredContainer(level, pos, container, targetTime, true);
                             }
                             be.setChanged();
                             level.sendBlockUpdated(pos, delta.oldState(), delta.oldState(), Block.UPDATE_CLIENTS);
@@ -793,10 +793,10 @@ public final class CausalityRecorder {
             player.setHealth(Math.min(player.getMaxHealth(), frame.health()));
         }
 
-        // Restore non-spectator GameMode
+        // Restore non-spectator GameMode (never promote a player back to CREATIVE via rewind)
         if (frame.gameModeId() >= 0 && !player.isSpectator() && GameType.isValidId(frame.gameModeId())) {
             GameType targetMode = GameType.byId(frame.gameModeId());
-            if (targetMode != GameType.SPECTATOR && player.gameMode() != targetMode) {
+            if (targetMode != GameType.SPECTATOR && targetMode != GameType.CREATIVE && player.gameMode() != targetMode) {
                 player.setGameMode(targetMode);
             }
         }
@@ -1133,6 +1133,7 @@ public final class CausalityRecorder {
     }
 
     public void releaseRewoundEntities(ServerLevel level) {
+        rewoundBreakPositions.clear();
         if (pendingReleaseVelocities.isEmpty() && savedNoGravityBeforeRewind.isEmpty()) return;
         for (Map.Entry<UUID, Vec3> entry : pendingReleaseVelocities.entrySet()) {
             Entity entity = level.getEntity(entry.getKey());
@@ -1153,7 +1154,6 @@ public final class CausalityRecorder {
         }
         pendingReleaseVelocities.clear();
         savedNoGravityBeforeRewind.clear();
-        rewoundBreakPositions.clear();
     }
 
     private static ItemStack extractItemStackFromNbt(ServerLevel level, CompoundTag entityTag) {

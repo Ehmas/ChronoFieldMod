@@ -141,6 +141,7 @@ public final class ChronoGates {
         GlobalPos first = PENDING.remove(player.getUUID());
         if (first != null && first.dimension() == level.dimension() && !first.pos().equals(pos)
                 && first.pos().distSqr(pos) <= PAIR_RANGE * PAIR_RANGE
+                && level.isLoaded(first.pos())
                 && level.getBlockEntity(first.pos()) instanceof ChronoGateBlockEntity start && start.partner() == null) {
             ChronoGateBlockEntity.pair(start, gate);
             player.sendOverlayMessage(Component.translatable("message.chronofield.gate_paired"));

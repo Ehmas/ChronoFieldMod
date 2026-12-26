@@ -47,7 +47,7 @@ public final class WorkerRecordingCodec {
     }
 
     public static List<EchoFrame> decodeFrames(long[] data) {
-        List<EchoFrame> frames = new ArrayList<>(data.length / LONGS_PER_FRAME);
+        List<EchoFrame> frames = new ArrayList<>(Math.min(MAX_FRAMES, data.length / LONGS_PER_FRAME));
         for (int o = 0; o + LONGS_PER_FRAME <= data.length && frames.size() < MAX_FRAMES; o += LONGS_PER_FRAME) {
             long flags = data[o];
             if ((flags & PRESENT) == 0) {
@@ -61,12 +61,16 @@ public final class WorkerRecordingCodec {
                 frames.add(null);
                 continue;
             }
+            float yRot = Float.intBitsToFloat((int) (data[o + 4] >>> 32));
+            float xRot = Float.intBitsToFloat((int) data[o + 4]);
+            if (!Float.isFinite(yRot)) yRot = 0.0f;
+            if (!Float.isFinite(xRot)) xRot = 0.0f;
             frames.add(new EchoFrame(
                     Double.longBitsToDouble(data[o + 1]),
                     Double.longBitsToDouble(data[o + 2]),
                     Double.longBitsToDouble(data[o + 3]),
-                    Float.intBitsToFloat((int) (data[o + 4] >>> 32)),
-                    Float.intBitsToFloat((int) data[o + 4]),
+                    yRot,
+                    xRot,
                     (flags & SNEAKING) != 0,
                     (flags & SPRINTING) != 0,
                     (flags & SWINGING) != 0,
@@ -173,7 +177,7 @@ public final class WorkerRecordingCodec {
         }
         if (!victimId.isEmpty() && origin != null) {
             Identifier parsedVictim = Identifier.tryParse(victimId);
-            victim = parsedVictim != null ? BuiltInRegistries.ENTITY_TYPE.getValue(parsedVictim) : null;
+            victim = parsedVictim != null ? BuiltInRegistries.ENTITY_TYPE.getOptional(parsedVictim).orElse(null) : null;
         }
         Vec3 velocity = null;
         if (tag.contains("VelX")) {

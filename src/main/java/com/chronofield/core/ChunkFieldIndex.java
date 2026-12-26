@@ -23,25 +23,34 @@ import java.util.Map;
  * - Also supports chunk-unload safety: if any chunk overlapping a field is unloaded, the field is paused safely.
  */
 public final class ChunkFieldIndex {
+    private record ChunkBounds(int minCx, int maxCx, int minCz, int maxCz) {}
+
     private final Long2ObjectOpenHashMap<List<ChronoField>> chunkMap = new Long2ObjectOpenHashMap<>();
     private final Map<String, LongOpenHashSet> fieldChunks = new HashMap<>();
+    private final Map<String, ChunkBounds> fieldBounds = new HashMap<>();
 
     public void rebuild(Collection<ChronoField> fields) {
         chunkMap.clear();
         fieldChunks.clear();
+        fieldBounds.clear();
         for (ChronoField field : fields) {
             indexField(field);
         }
     }
 
-    public void indexField(ChronoField field) {
-        removeField(field);
+    public boolean indexField(ChronoField field) {
         AABB box = field.getBoundingBox();
         int minCx = Mth.floor(box.minX) >> 4;
         int maxCx = Math.max(minCx, Mth.floor(Math.nextDown(box.maxX)) >> 4);
         int minCz = Mth.floor(box.minZ) >> 4;
         int maxCz = Math.max(minCz, Mth.floor(Math.nextDown(box.maxZ)) >> 4);
 
+        ChunkBounds prev = fieldBounds.get(field.getId());
+        if (prev != null && prev.minCx == minCx && prev.maxCx == maxCx && prev.minCz == minCz && prev.maxCz == maxCz) {
+            return false;
+        }
+
+        removeField(field);
         LongOpenHashSet chunks = new LongOpenHashSet();
         for (int cx = minCx; cx <= maxCx; cx++) {
             for (int cz = minCz; cz <= maxCz; cz++) {
@@ -51,9 +60,12 @@ public final class ChunkFieldIndex {
             }
         }
         fieldChunks.put(field.getId(), chunks);
+        fieldBounds.put(field.getId(), new ChunkBounds(minCx, maxCx, minCz, maxCz));
+        return true;
     }
 
     public void removeField(ChronoField field) {
+        fieldBounds.remove(field.getId());
         LongOpenHashSet chunks = fieldChunks.remove(field.getId());
         if (chunks != null) {
             chunks.forEach((long key) -> {

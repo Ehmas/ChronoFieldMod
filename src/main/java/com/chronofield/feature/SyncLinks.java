@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Sync Arrow links: two living things share their flow of time. Whenever one runs at normal speed and
@@ -115,7 +116,11 @@ public final class SyncLinks {
         }
         for (int i = LINKS.size() - 1; i >= 0; i--) {
             Link link = LINKS.get(i);
-            ChronoFieldManager manager = ChronoFieldManager.get(link.level);
+            ChronoFieldManager manager = ChronoFieldManager.getIfPresent(link.level);
+            if (manager == null) {
+                LINKS.remove(i);
+                continue;
+            }
             // Leaving (unload, disconnect, another dimension) removes the entity or moves it out of the level
             if (--link.remaining <= 0 || !canLink(link.first) || !canLink(link.second)
                     || link.first.level() != link.level || link.second.level() != link.level) {
@@ -149,6 +154,38 @@ public final class SyncLinks {
         for (int i = 1; i <= points; i++) {
             Vec3 at = from.lerp(to, i / (points + 1.0));
             link.level.sendParticles(THREAD_DUST, at.x, at.y, at.z, 1, 0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
+    public static void forget(UUID playerId) {
+        MARKS.remove(playerId);
+        MARKS.values().removeIf(mark -> mark.target.getUUID().equals(playerId));
+        for (int i = LINKS.size() - 1; i >= 0; i--) {
+            Link link = LINKS.get(i);
+            if (link.first.getUUID().equals(playerId) || link.second.getUUID().equals(playerId)) {
+                ChronoFieldManager manager = ChronoFieldManager.getIfPresent(link.level);
+                if (manager != null) {
+                    manager.clearLinkedTime(link.first);
+                    manager.clearLinkedTime(link.second);
+                }
+                LINKS.remove(i);
+            }
+        }
+    }
+
+    public static void clearLevel(ServerLevel level) {
+        MARKS.entrySet().removeIf(entry -> entry.getKey().equals(level.dimension())
+                || entry.getValue().target.level() == level);
+        for (int i = LINKS.size() - 1; i >= 0; i--) {
+            Link link = LINKS.get(i);
+            if (link.level == level) {
+                ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+                if (manager != null) {
+                    manager.clearLinkedTime(link.first);
+                    manager.clearLinkedTime(link.second);
+                }
+                LINKS.remove(i);
+            }
         }
     }
 

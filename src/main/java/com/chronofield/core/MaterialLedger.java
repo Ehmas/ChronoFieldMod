@@ -19,10 +19,15 @@ public final class MaterialLedger<K> {
     /** Takes in {@code gain} and pays {@code cost} at once; changes nothing and returns false if it cannot pay. */
     public boolean trade(Map<K, Integer> gain, Map<K, Integer> cost) {
         for (Map.Entry<K, Integer> entry : cost.entrySet()) {
-            if (count(entry.getKey()) + gain.getOrDefault(entry.getKey(), 0) < entry.getValue()) return false;
+            int amount = entry.getValue();
+            if (amount <= 0) continue;
+            if (count(entry.getKey()) + gain.getOrDefault(entry.getKey(), 0) < amount) return false;
         }
         gain.forEach(this::add);
-        cost.forEach((key, amount) -> counts.merge(key, -amount, (have, taken) -> have + taken == 0 ? null : have + taken));
+        cost.forEach((key, amount) -> {
+            if (amount <= 0) return;
+            counts.merge(key, -amount, (have, taken) -> have + taken == 0 ? null : have + taken);
+        });
         return true;
     }
 

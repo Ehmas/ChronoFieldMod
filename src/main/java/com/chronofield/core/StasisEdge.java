@@ -69,26 +69,39 @@ public final class StasisEdge {
             exit = (-b + Math.sqrt(discriminant)) / (2.0 * a);
         } else {
             if (box.contains(from)) return 1.0;
-            double[] span = {Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY};
-            if (!clip(span, from.x, move.x, box.minX, box.maxX)
-                    || !clip(span, from.y, move.y, box.minY, box.maxY)
-                    || !clip(span, from.z, move.z, box.minZ, box.maxZ)) {
-                return 1.0;
+            double tMin = Double.NEGATIVE_INFINITY;
+            double tMax = Double.POSITIVE_INFINITY;
+            if (Math.abs(move.x) < 1.0e-9) {
+                if (from.x < box.minX || from.x >= box.maxX) return 1.0;
+            } else {
+                double a = (box.minX - from.x) / move.x;
+                double b = (box.maxX - from.x) / move.x;
+                tMin = Math.max(tMin, Math.min(a, b));
+                tMax = Math.min(tMax, Math.max(a, b));
+                if (tMin >= tMax) return 1.0;
             }
-            enter = span[0];
-            exit = span[1];
+            if (Math.abs(move.y) < 1.0e-9) {
+                if (from.y < box.minY || from.y >= box.maxY) return 1.0;
+            } else {
+                double a = (box.minY - from.y) / move.y;
+                double b = (box.maxY - from.y) / move.y;
+                tMin = Math.max(tMin, Math.min(a, b));
+                tMax = Math.min(tMax, Math.max(a, b));
+                if (tMin >= tMax) return 1.0;
+            }
+            if (Math.abs(move.z) < 1.0e-9) {
+                if (from.z < box.minZ || from.z >= box.maxZ) return 1.0;
+            } else {
+                double a = (box.minZ - from.z) / move.z;
+                double b = (box.maxZ - from.z) / move.z;
+                tMin = Math.max(tMin, Math.min(a, b));
+                tMax = Math.min(tMax, Math.max(a, b));
+                if (tMin >= tMax) return 1.0;
+            }
+            enter = tMin;
+            exit = tMax;
         }
         if (enter < 0.0 || enter >= 1.0 || exit <= enter) return 1.0;
         return Math.min(1.0, enter + Math.min(DEPTH / move.length(), (exit - enter) * 0.5));
-    }
-
-    /** Narrows {@code span} to the part of the move between two parallel faces of a box. */
-    private static boolean clip(double[] span, double from, double move, double min, double max) {
-        if (Math.abs(move) < 1.0e-9) return from >= min && from < max;
-        double a = (min - from) / move;
-        double b = (max - from) / move;
-        span[0] = Math.max(span[0], Math.min(a, b));
-        span[1] = Math.min(span[1], Math.max(a, b));
-        return span[0] < span[1];
     }
 }

@@ -92,7 +92,34 @@ public abstract class HopperBlockEntityMixin {
         TemporalTickScheduler.forEachContainerPos(source, manager::forgetHistoryAt);
     }
 
-    /** Droppers and crafters move items through this as well: no Rewind may bring back what has moved on. */
+    @Unique
+    private static final ThreadLocal<Integer> CHRONOFIELD$ADD_ITEM_BEFORE_COUNT = new ThreadLocal<>();
+
+    /** Droppers and crafters move items through this as well: block ephemeral loops and forget history on partial/full transfers. */
+    @Inject(
+            method = "addItem(Lnet/minecraft/world/Container;Lnet/minecraft/world/Container;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/core/Direction;)Lnet/minecraft/world/item/ItemStack;",
+            at = @At("HEAD"),
+            cancellable = true
+    )
+    private static void chronofield$beforeAddItem(
+            @Nullable Container from, Container into, ItemStack stack, @Nullable Direction direction,
+            CallbackInfoReturnable<ItemStack> cir
+    ) {
+        CHRONOFIELD$ADD_ITEM_BEFORE_COUNT.set(stack.getCount());
+        if (from != null) {
+            ServerLevel level = TemporalTickScheduler.resolveContainerLevel(from);
+            if (level != null) {
+                ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);
+                if (manager != null && manager.hasAnyFields()
+                        && (TemporalTickScheduler.isContainerInEphemeralLoop(level, from)
+                        || TemporalTickScheduler.isContainerInEphemeralLoop(level, into))) {
+                    CHRONOFIELD$ADD_ITEM_BEFORE_COUNT.remove();
+                    cir.setReturnValue(stack);
+                }
+            }
+        }
+    }
+
     @Inject(
             method = "addItem(Lnet/minecraft/world/Container;Lnet/minecraft/world/Container;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/core/Direction;)Lnet/minecraft/world/item/ItemStack;",
             at = @At("RETURN")
@@ -101,7 +128,9 @@ public abstract class HopperBlockEntityMixin {
             @Nullable Container from, Container into, ItemStack stack, @Nullable Direction direction,
             CallbackInfoReturnable<ItemStack> cir
     ) {
-        if (from == null || !cir.getReturnValue().isEmpty()) return;
+        Integer before = CHRONOFIELD$ADD_ITEM_BEFORE_COUNT.get();
+        CHRONOFIELD$ADD_ITEM_BEFORE_COUNT.remove();
+        if (from == null || before == null || cir.getReturnValue().getCount() >= before) return;
         ServerLevel level = TemporalTickScheduler.resolveContainerLevel(from);
         if (level == null) return;
         ChronoFieldManager manager = ChronoFieldManager.getIfPresent(level);

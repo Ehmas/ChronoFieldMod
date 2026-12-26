@@ -35,8 +35,7 @@ public abstract class ClientPacketListenerMixin {
         Entity entity = this.level.getEntity(packet.id());
         if (entity == null) return;
 
-        ClientFieldCache.ClientTickDecision decision = ClientFieldCache.evaluateClientEntityTick(entity);
-        if (decision.rewind() && !entity.getInterpolation().hasActiveInterpolation()) {
+        if (ClientFieldCache.isEntityInRewindField(entity) && !entity.getInterpolation().hasActiveInterpolation()) {
             entity.setOldPosAndRot();
             ClientFieldCache.markEntityRewindSyncedThisTick(entity.getId());
         }

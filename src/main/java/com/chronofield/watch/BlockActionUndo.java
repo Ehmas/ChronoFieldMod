@@ -36,7 +36,10 @@ final class BlockActionUndo {
      * @param droppedBefore ids of all item entities the player's recent actions dropped (drops may have merged)
      */
     static void undo(ServerPlayer player, BlockAction action, Set<UUID> droppedBefore) {
-        if (!worldStillMatches(action)) return;
+        if (!player.mayBuild() || !worldStillMatches(action)) return;
+        for (BlockPos pos : action.before.keySet()) {
+            if (!action.level.mayInteract(player, pos)) return;
+        }
 
         List<ItemStack> owed = combine(action.drops.values());
         for (ItemStack stack : owed) {
@@ -78,7 +81,8 @@ final class BlockActionUndo {
         if (!action.refund.isEmpty()) {
             ItemStack refund = action.refund.copy();
             if (!player.getInventory().add(refund) && !refund.isEmpty()) {
-                player.spawnAtLocation(action.level, refund);
+                net.minecraft.world.entity.item.ItemEntity drop = player.spawnAtLocation(action.level, refund);
+                if (drop != null) drop.addTag(com.chronofield.core.ChronoFieldTags.PLAYER_DROP);
             }
         }
     }
@@ -99,12 +103,18 @@ final class BlockActionUndo {
                     || expected.hasProperty(TurtleEggBlock.EGGS)
                     || expected.hasProperty(SnowLayerBlock.LAYERS)
                     || expected.hasProperty(BlockStateProperties.FLOWER_AMOUNT)
-                    || expected.hasProperty(BlockStateProperties.WATERLOGGED);
+                    || expected.hasProperty(BlockStateProperties.WATERLOGGED)
+                    || expected.hasProperty(BlockStateProperties.BITES)
+                    || expected.hasProperty(BlockStateProperties.RESPAWN_ANCHOR_CHARGES)
+                    || expected.hasProperty(BlockStateProperties.LEVEL_COMPOSTER)
+                    || expected.hasProperty(BlockStateProperties.LEVEL_CAULDRON)
+                    || expected.hasProperty(BlockStateProperties.SEGMENT_AMOUNT);
             if ((before != null && before.is(expected.getBlock())) || hasCountState) {
                 if (!current.equals(expected)) return false;
                 continue;
             }
-            boolean floodedHole = expected.isAir() && current.getBlock() instanceof LiquidBlock;
+            boolean floodedHole = expected.isAir() && current.getBlock() instanceof LiquidBlock
+                    && !current.getFluidState().isSource();
             if (!current.is(expected.getBlock()) && !floodedHole) return false;
         }
         return true;

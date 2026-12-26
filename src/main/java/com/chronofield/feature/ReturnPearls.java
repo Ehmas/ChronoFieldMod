@@ -99,7 +99,7 @@ public final class ReturnPearls {
             if (run.pearl != pearl) continue;
             run.pearl = null;
             ServerPlayer player = run.player;
-            if (!player.isAlive() || player.isRemoved() || player.isSleeping() || player.level() != pearl.level()) {
+            if (!player.isAlive() || player.isRemoved() || player.isSpectator() || player.isSleeping() || player.level() != pearl.level()) {
                 it.remove();
                 finish(run, ChronoFieldConfig.get().returnPearlCooldownTicks);
                 return;

@@ -110,7 +110,7 @@ public final class ForesightTracker {
         }
 
         // 3. Rewind Arrow marked entities (their hit origin)
-        RewindMarks.collectActiveDestinations(level, viewerPos, RANGE_SQ, out, ForesightSyncPayload.MAX_MARKERS);
+        RewindMarks.collectActiveDestinations(level, viewer, viewerPos, RANGE_SQ, out, ForesightSyncPayload.MAX_MARKERS);
 
         // 4. Earliest recorded start of Rewind for entities inside nearby ChronoFields
         ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(level);
@@ -127,7 +127,8 @@ public final class ForesightTracker {
                 for (EntityFrame frame : oldest.entityFrames()) {
                     if (out.size() >= ForesightSyncPayload.MAX_MARKERS) break;
                     Entity entity = level.getEntity(frame.entityId());
-                    if (entity == null || entity.isRemoved() || !entity.isAlive()) continue;
+                    if (entity == null || entity.isRemoved() || !entity.isAlive()
+                            || entity.isSpectator() || (entity != viewer && entity.isInvisible())) continue;
                     if (entity.position().distanceToSqr(viewerPos) > RANGE_SQ) continue;
                     if (entity.position().distanceToSqr(frame.x(), frame.y(), frame.z()) < MIN_MOVE_SQ) continue;
                     if (seenRewindEntityIds == null) seenRewindEntityIds = new HashSet<>();

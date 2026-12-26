@@ -42,7 +42,7 @@ public class PhaseBlockEntity extends BlockEntity {
             if (entity.isSpectator() || !entity.isAlive()) return false;
             AABB body = entity.getBoundingBox();
             // A player's client is ahead of the server by its ping: closing just in front of them would rubber-band them
-            if (entity instanceof ServerPlayer player) {
+            if (entity instanceof ServerPlayer player && player.connection != null) {
                 double ticksAhead = 2.0 + Math.min(10.0, player.connection.latency() / 50.0);
                 body = body.expandTowards(player.getKnownMovement().scale(ticksAhead));
             }

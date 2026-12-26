@@ -110,6 +110,7 @@ public final class LoopRecorder {
     }
 
     public void setDurationTicks(int ticks) {
+        if (this.state != State.IDLE) return;
         this.durationTicks = Math.clamp(ticks, 20, 1200);
     }
 

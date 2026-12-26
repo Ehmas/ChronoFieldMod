@@ -158,7 +158,7 @@ public class ProjectileRedirectorBlock extends DirectionalBlock {
         Direction facing = state.getValue(FACING);
         Vec3 out = Vec3.atLowerCornerOf(facing.getUnitVec3i());
         BlockPos front = pos.relative(facing);
-        boolean frontBlocked = !serverLevel.getBlockState(front)
+        boolean frontBlocked = serverLevel.isLoaded(front) && !serverLevel.getBlockState(front)
                 .getCollisionShape(serverLevel, front, CollisionContext.of(projectile)).isEmpty();
         Vec3 hold = computeHoldPos(pos, facing, projectile.getBbWidth(), projectile.getBbHeight(), frontBlocked);
 

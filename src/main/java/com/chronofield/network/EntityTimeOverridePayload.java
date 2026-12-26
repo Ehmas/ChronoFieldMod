@@ -27,7 +27,14 @@ public record EntityTimeOverridePayload(int entityId, float scale, int remaining
                         buf.writeVarInt(p.remainingTicks);
                         buf.writeBoolean(p.linked);
                     },
-                    buf -> new EntityTimeOverridePayload(buf.readVarInt(), buf.readFloat(), buf.readVarInt(), buf.readBoolean())
+                    buf -> {
+                        int entityId = buf.readVarInt();
+                        float raw = buf.readFloat();
+                        float scale = Float.isFinite(raw) ? Math.clamp(raw, -1.0f, 4.0f) : 1.0f;
+                        int remainingTicks = buf.readVarInt();
+                        boolean linked = buf.readBoolean();
+                        return new EntityTimeOverridePayload(entityId, scale, remainingTicks, linked);
+                    }
             );
 
     @Override

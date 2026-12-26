@@ -234,7 +234,7 @@ public final class PhaseShiftPhysics {
 
         if (projectile instanceof AbstractArrow arrow) {
             arrow.setCritArrow(true);
-            arrow.setBaseDamage(state.baseArrowDamage + 1.5 * state.kineticCharges);
+            arrow.setBaseDamage(Math.min(20.0, state.baseArrowDamage + 1.5 * state.kineticCharges));
         }
 
         orientEntityToVelocity(projectile, updated);
@@ -326,7 +326,8 @@ public final class PhaseShiftPhysics {
             Map.Entry<UUID, MomentumState> entry = it.next();
             MomentumState state = entry.getValue();
             state.ticksSinceSeen++;
-            if (state.ticksSinceSeen > 600 && level.getEntity(entry.getKey()) == null) {
+            if (state.ticksSinceSeen > 2 && (state.ticksSinceSeen % 20 == 0 || state.ticksSinceSeen > 600)
+                    && level.getEntity(entry.getKey()) == null) {
                 it.remove();
                 removedAny = true;
             }

@@ -303,6 +303,10 @@ public final class ChronoFieldCommand {
         if (maxX == minX) maxX += 1.0;
         if (maxY == minY) maxY += 1.0;
         if (maxZ == minZ) maxZ += 1.0;
+        if (maxX - minX > 256.0 || maxY - minY > 256.0 || maxZ - minZ > 256.0) {
+            ctx.getSource().sendFailure(Component.literal("Box dimensions must not exceed 256 blocks per axis."));
+            return 0;
+        }
         AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
         ChronoFieldManager manager = ChronoFieldManager.get(level);
         ChronoField field = manager.createBoxField(id, box, mode, scale, true);

@@ -166,6 +166,10 @@ public final class ParadoxEchoes {
         return echoing;
     }
 
+    public static void forget(UUID playerId) {
+        PENDING.remove(playerId);
+    }
+
     public static void clearAll() {
         PENDING.clear();
     }

@@ -318,7 +318,7 @@ public final class PocketWatchRewinder {
     private static Result start(ServerPlayer player, int limit, int minimum, int speed, boolean savingFromDeath) {
         if ((!savingFromDeath && !player.isAlive()) || player.isSpectator()) return Result.NO_HISTORY;
         History history = HISTORIES.get(player.getUUID());
-        if (history == null || history.dimension != player.level().dimension()) return Result.NO_HISTORY;
+        if (history == null || history.player != player || history.dimension != player.level().dimension()) return Result.NO_HISTORY;
         if (history.rewindLength > 0) return Result.ALREADY_REWINDING;
         int ticks = history.timeline.rewindTicks(limit, minimum);
         if (ticks == 0) return Result.NO_HISTORY;

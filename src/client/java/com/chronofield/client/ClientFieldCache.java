@@ -602,8 +602,30 @@ public final class ClientFieldCache {
         }
     }
 
+    public static void forgetEntity(int entityId) {
+        LOCAL_STASIS_ENTITIES.remove(entityId);
+        ENTITY_OVERRIDES.remove(entityId);
+        LINKED_OVERRIDES.remove(entityId);
+    }
+
     public static boolean isEntityInLocalStasis(int entityId) {
         return LOCAL_STASIS_ENTITIES.containsKey(entityId);
+    }
+
+    /** Read-only check for packet sync interpolation without advancing {@code combinedAcc}. */
+    public static boolean isEntityInRewindField(Entity entity) {
+        if (!hasAnyActiveEffect() || entity == null || entity instanceof Player || entity instanceof EchoPhantomEntity) {
+            return false;
+        }
+        if (entity.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
+        if (LOCAL_STASIS_ENTITIES.containsKey(entity.getId()) || LINKED_OVERRIDES.containsKey(entity.getId())) {
+            return false;
+        }
+        ClientEntityOverride ov = ENTITY_OVERRIDES.get(entity.getId());
+        if (ov != null && ov.scale < 0.0f) return false;
+        if (ModEnchantments.hasTemporalProtection(entity)) return false;
+        ClientField field = findPrimaryAtForEntity(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ(), entity);
+        return field != null && field.mode == TimeMode.REWIND;
     }
 
     public static boolean isEntityInsideAnomaly(Entity entity) {
@@ -815,8 +837,9 @@ public final class ClientFieldCache {
                 if (inside.mode == TimeMode.STASIS || inside.mode == TimeMode.REWIND || inside.effectiveScale <= 0.0) {
                     return 0.0;
                 }
-                if (Math.abs(inside.effectiveScale - 1.0) > 0.001) {
-                    scale = Math.clamp(inside.effectiveScale, 0.01, 2.5);
+                double combined = resolveMultiplicativeDilationScale(px, py, pz, null, true);
+                if (Math.abs(combined - 1.0) > 0.001) {
+                    scale = Math.clamp(combined, 0.01, 2.5);
                 }
             }
         }
@@ -887,6 +910,28 @@ public final class ClientFieldCache {
         if (f.isEffectivelyStasis()) return 2;
         if (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC || f.mode == TimeMode.PULSE) return 1;
         return 0;
+    }
+
+    private static double resolveMultiplicativeDilationScale(
+            double x, double y, double z, @Nullable Entity entity, boolean skipLocalPlayerExempt
+    ) {
+        ClientField[] arr = fieldArray;
+        double product = 1.0;
+        int matched = 0;
+        for (int i = 0; i < arr.length; i++) {
+            ClientField f = arr[i];
+            if (!f.isOperational() || !f.contains(x, y, z)) continue;
+            if (skipLocalPlayerExempt && (f.localPlayerExempt || f.mode == TimeMode.KINETIC)) continue;
+            if (entity != null && !(entity instanceof Player)) {
+                if (!f.affectsEntity(entity)) continue;
+                if (entity.isVehicle() && carriesExemptLocalPlayer(entity, f)) continue;
+            }
+            if (f.mode == TimeMode.DILATION || f.mode == TimeMode.KINETIC || f.mode == TimeMode.PULSE) {
+                product *= f.effectiveScale;
+                matched++;
+            }
+        }
+        return matched == 0 ? 1.0 : Math.clamp(product, 0.05, 4.0);
     }
 
     @Nullable
@@ -1069,6 +1114,9 @@ public final class ClientFieldCache {
             return linked.scale < 1.0f
                     ? (float) Math.clamp(linked.accumulator + linked.scale * vanillaPartialTick, 0.0, 1.0)
                     : vanillaPartialTick;
+        }
+        if (LOCAL_STASIS_ENTITIES.containsKey(entity.getId())) {
+            return 1.0f;
         }
         ClientField anomaly = fieldArray.length > 0
                 ? findAnomalyAt(entity.getX(), entity.getY() + entity.getBbHeight() * 0.5, entity.getZ())
