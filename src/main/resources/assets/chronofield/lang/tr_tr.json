@@ -311,7 +311,7 @@
   "book.chronofield.guide.page21": "Faz Bloğu\n\nYalnız seçtiğin zamanda katıdır; diğer anlarda içinden geçilir. Başta: durağan zaman.\n\nSağ tık zamanı değiştirir. Boş elle eğil + sağ tık tersine çevirir. Bitişik bloklar da uyar.",
   "book.chronofield.guide.page22": "Dönüş İncisi\n\nFırlat: düştüğü yere ışınlanırsın, 4 saniye sonra attığın yere geri dönersin.\n\nEğil + sağ tık dönüşü iptal eder, ama bekleme iki katına çıkar.\n\nİnci ile onarılır.",
   "book.chronofield.guide.page23": "Eşzaman Oku\n\n10 saniye içinde iki farklı canlıyı vur: zamanları 8 saniye bağlanır.\n\nBiri donar, yavaşlar ya da hızlanırsa diğeri de ona uyar.\n\nBoss'lar bağlanmaz.",
-  "book.chronofield.guide.page24": "Kronometre Kapısı\n\nİki kapı koy: başlangıç ve bitiş. Arasındaki koşun ölçülür ve kaydedilir.\n\nBitirince hayaletin koşuyu tekrarlar.\n\nSağ tık: en iyi koşuyla yarış, genişlik ve redstone ayarları.",
+  "book.chronofield.guide.page24": "Kronometre Kapısı\n\nİki kapı koy: başlangıç ve bitiş. Arasındaki koşun ölçülür ve kaydedilir.\n\nHayaletin koşunu bloklarla tekrarlar.\n\nSağ tık: en iyi koşuyla yarış, genişlik ve redstone ayarları.",
   "book.chronofield.guide.page25": "Çağ Değiştirici\n\nSağ tıkla ve çağı kaydet, sonra çevreyi yeniden inşa et. Düğme ya da redstone iki hali birbiriyle değiştirir.\n\nSurvival'da eksik bloklar bitişik sandıklardan alınır.",
   "enchantment.chronofield.time_buffer": "Zaman Tamponu",
   "item.chronofield.sync_arrow": "Eşzaman Oku",

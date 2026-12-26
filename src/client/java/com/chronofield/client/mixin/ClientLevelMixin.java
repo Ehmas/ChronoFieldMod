@@ -2,18 +2,22 @@ package com.chronofield.client.mixin;
 
 import com.chronofield.client.ClientFieldCache;
 import com.chronofield.client.ClientParticleRewind;
+import com.chronofield.client.GateIllusions;
 import com.chronofield.core.StasisEdge;
 import com.chronofield.mixin.LivingEntityAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -189,6 +193,12 @@ public abstract class ClientLevelMixin {
         if (startPose != null && !entity.isRemoved()) {
             entity.setOldPosAndRot(startPose.pos(), startPose.yRot(), startPose.xRot());
         }
+    }
+
+    /** A replayed Chronometer Gate run keeps its picture of a block while the server updates the real one. */
+    @ModifyVariable(method = "setServerVerifiedBlockState", at = @At("HEAD"), argsOnly = true)
+    private BlockState chronofield$keepGateReplay(BlockState state, BlockPos pos) {
+        return GateIllusions.onServerState((ClientLevel) (Object) this, pos, state);
     }
 
     @Inject(method = "doAddParticle", at = @At("HEAD"))

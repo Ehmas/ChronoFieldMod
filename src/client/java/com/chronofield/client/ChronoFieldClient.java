@@ -18,6 +18,7 @@ import com.chronofield.network.EntityTimeOverridePayload;
 import com.chronofield.network.FieldRemovePayload;
 import com.chronofield.network.FieldSyncPayload;
 import com.chronofield.network.ForesightSyncPayload;
+import com.chronofield.network.GateReplayPayload;
 import com.chronofield.network.OpenAnchorScreenPayload;
 import com.chronofield.network.OpenEraScreenPayload;
 import com.chronofield.network.OpenGateScreenPayload;
@@ -67,10 +68,12 @@ public class ChronoFieldClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             if (client.level == null) {
                 ClientFieldCache.clear();
+                GateIllusions.clear();
                 // Otherwise only pruned while a world is drawn, which would keep the left one in memory
                 ChronoFieldWorldRenderer.ERA_SHIFTERS.clear();
             } else if (!client.isPaused()) {
                 ClientFieldCache.onClientTick(client.level);
+                GateIllusions.tick(client.level, client.player);
             }
         });
 
@@ -94,6 +97,7 @@ public class ChronoFieldClient implements ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ClientFieldCache.clear();
             ForesightRenderer.clear();
+            GateIllusions.clear();
         });
 
         // 4. Register S2C packet receivers
@@ -111,6 +115,11 @@ public class ChronoFieldClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(ForesightSyncPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> ForesightRenderer.handleSync(payload)));
+
+        ClientPlayNetworking.registerGlobalReceiver(GateReplayPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> {
+                    if (context.client().level != null) GateIllusions.handle(context.client().level, payload);
+                }));
 
         ClientPlayNetworking.registerGlobalReceiver(OpenAnchorScreenPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> Minecraft.getInstance().setScreenAndShow(new ChronoAnchorScreen(payload))));

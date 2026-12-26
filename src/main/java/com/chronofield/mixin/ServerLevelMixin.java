@@ -4,6 +4,7 @@ import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.core.FrozenExplosions;
 import com.chronofield.core.StasisEdge;
 import com.chronofield.core.TemporalTickScheduler;
+import com.chronofield.feature.ChronoGates;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ExplosionParticleInfo;
@@ -86,6 +87,12 @@ public abstract class ServerLevelMixin {
         if (ticks <= 0) {
             ci.cancel();
         }
+    }
+
+    /** Every stage of a block being dug passes through here, once per stage. */
+    @Inject(method = "destroyBlockProgress", at = @At("HEAD"))
+    private void chronofield$onDig(int id, BlockPos pos, int progress, CallbackInfo ci) {
+        ChronoGates.onDig((ServerLevel) (Object) this, id, pos, progress);
     }
 
     @Inject(method = "tickChunk", at = @At("HEAD"))

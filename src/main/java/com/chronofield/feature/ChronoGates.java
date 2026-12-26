@@ -6,8 +6,11 @@ import com.chronofield.core.GateRecording;
 import com.chronofield.loop.EchoPhantomEntity;
 import com.chronofield.registry.ModRegistry;
 import com.chronofield.watch.PocketWatchRewinder;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -16,9 +19,13 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.LevelEvent;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,6 +46,8 @@ public final class ChronoGates {
     private static final int ROUND_PAUSE_TICKS = 20;
     private static final int HUD_INTERVAL = 4;
     private static final double GHOST_VIEW_RANGE = 128.0;
+    private static final int DIG_SOUND_TICKS = 4;
+    private static final double STRIKE_REACH = 6.0;
     public static final int PAIR_RANGE = 256;
 
     private static final class Run {
@@ -75,7 +84,11 @@ public final class ChronoGates {
         @Nullable private final UUID racer;
         private final boolean repeat;
         private final boolean automatic;
+        /** What a replay shows of the blocks; a ghost to race leaves the runner's track alone. */
+        @Nullable private GateReplayBlocks blocks;
         @Nullable private EchoPhantomEntity entity;
+        private int nextHit;
+        @Nullable private BlockPos digging;
 
         private Ghost(GateRecording recording, long start, @Nullable UUID racer, boolean repeat, boolean automatic) {
             this.recording = recording;
@@ -89,8 +102,53 @@ public final class ChronoGates {
         }
 
         private void hide() {
-            if (entity != null) entity.discard();
+            if (entity != null) {
+                stopDigging();
+                entity.discard();
+            }
             entity = null;
+        }
+
+        /** Hides the ghost and ends what it shows of the blocks. */
+        private void end() {
+            hide();
+            if (blocks != null) blocks.stop();
+        }
+
+        private void stopDigging() {
+            if (digging != null && entity != null && entity.level() instanceof ServerLevel level) {
+                level.destroyBlockProgress(entity.getId(), digging, GateRecording.DIG_END);
+            }
+            digging = null;
+        }
+
+        /** The ghost, already in place, lands the blows its runner landed at {@code tick}: seen and heard, not felt. */
+        private void hit(ServerLevel level, BlockPos start, int tick, boolean fresh) {
+            List<GateRecording.Hit> hits = recording.hits();
+            if (fresh) {
+                nextHit = 0;
+                while (nextHit < hits.size() && hits.get(nextHit).tick() < tick) nextHit++;
+            }
+            for (; nextHit < hits.size() && hits.get(nextHit).tick() <= tick; nextHit++) {
+                GateRecording.Hit hit = hits.get(nextHit);
+                Vec3 at = Vec3.atLowerCornerOf(start).add(hit.x(), hit.y(), hit.z());
+                if (hit.stage() == GateRecording.STRIKE) {
+                    level.sendParticles(ParticleTypes.CRIT, at.x, at.y, at.z, 8, 0.1, 0.1, 0.1, 0.2);
+                    level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 0.7f, 1.0f);
+                    continue;
+                }
+                BlockPos pos = BlockPos.containing(at);
+                if (hit.stage() == GateRecording.DIG_END || !pos.equals(digging)) stopDigging();
+                if (hit.stage() != GateRecording.DIG_END) {
+                    digging = pos;
+                    level.destroyBlockProgress(entity.getId(), pos, hit.stage());
+                }
+            }
+            if (digging != null) {
+                Vec3 out = entity.getEyePosition().subtract(Vec3.atCenterOf(digging));
+                level.levelEvent(null, tick % DIG_SOUND_TICKS == 0 ? LevelEvent.PARTICLES_AND_SOUND_DESTROY_PROGRESS
+                        : LevelEvent.PARTICLES_DESTROY_PROGRESS, digging, Direction.getApproximateNearest(out).ordinal());
+            }
         }
     }
 
@@ -105,7 +163,7 @@ public final class ChronoGates {
         }
 
         private void stopReplay() {
-            if (replay != null) replay.hide();
+            if (replay != null) replay.end();
             replay = null;
         }
 
@@ -222,7 +280,7 @@ public final class ChronoGates {
         gate.showFinishSignal();
         if (!start.settings().replayOnRedstone()) {
             track.stopReplay();
-            track.replay = new Ghost(run.recording, level.getServer().getTickCount(), null, start.settings().repeat(), true);
+            track.replay = replay(level, start, run.recording, true);
         }
     }
 
@@ -235,8 +293,14 @@ public final class ChronoGates {
             track.stopReplay();
         } else if (start.last() != null) {
             if (track == null) TRACKS.put(key, track = new Track(finish));
-            track.replay = new Ghost(start.last(), level.getServer().getTickCount(), null, start.settings().repeat(), false);
+            track.replay = replay(level, start, start.last(), false);
         }
+    }
+
+    private static Ghost replay(ServerLevel level, ChronoGateBlockEntity start, GateRecording recording, boolean automatic) {
+        Ghost ghost = new Ghost(recording, level.getServer().getTickCount(), null, start.settings().repeat(), automatic);
+        ghost.blocks = new GateReplayBlocks(level, start.getBlockPos(), recording);
+        return ghost;
     }
 
     public static void stopReplay(ServerLevel level, BlockPos start) {
@@ -315,7 +379,10 @@ public final class ChronoGates {
             return;
         }
         int tick = (int) (elapsed % (duration + ROUND_PAUSE_TICKS));
-        if (tick > duration || (replay.automatic && !track.runs.isEmpty())) {
+        if (replay.automatic && !track.runs.isEmpty()) {
+            // Whoever runs now needs the track as it is
+            replay.end();
+        } else if (tick > duration) {
             replay.hide();
         } else {
             draw(level, start, track.finish, replay, tick);
@@ -325,6 +392,7 @@ public final class ChronoGates {
     private static void draw(ServerLevel level, BlockPos start, BlockPos finish, Ghost ghost, int tick) {
         GateRecording.Pose pose = ghost.recording.sample(tick);
         Vec3 at = new Vec3(start.getX() + pose.x(), start.getY() + pose.y(), start.getZ() + pose.z());
+        if (ghost.blocks != null) ghost.blocks.show(finish, at, tick);
         if (!level.isPositionEntityTicking(BlockPos.containing(at)) || !isWatchedByAnyone(level, at, start, finish)) {
             ghost.hide();
             return;
@@ -339,17 +407,71 @@ public final class ChronoGates {
         Item item = id == null ? Items.AIR : BuiltInRegistries.ITEM.getValue(id);
         ghost.entity.applyGhostPose(at, pose, item);
         if (fresh) level.addFreshEntity(ghost.entity);
+        ghost.hit(level, start, tick, fresh);
     }
 
     private static boolean isWatchedByAnyone(ServerLevel level, Vec3 ghost, BlockPos start, BlockPos finish) {
-        double range = GHOST_VIEW_RANGE * GHOST_VIEW_RANGE;
         for (ServerPlayer player : level.players()) {
-            Vec3 at = player.position();
-            if (at.distanceToSqr(ghost) <= range || start.distToCenterSqr(at) <= range || finish.distToCenterSqr(at) <= range) {
-                return true;
-            }
+            if (isInView(player, ghost, start, finish)) return true;
         }
         return false;
+    }
+
+    static boolean isInView(ServerPlayer player, Vec3 ghost, BlockPos start, BlockPos finish) {
+        double range = GHOST_VIEW_RANGE * GHOST_VIEW_RANGE;
+        Vec3 at = player.position();
+        return at.distanceToSqr(ghost) <= range || start.distToCenterSqr(at) <= range || finish.distToCenterSqr(at) <= range;
+    }
+
+    public static boolean isRunning(UUID player) {
+        for (Track track : TRACKS.values()) {
+            if (track.runs.containsKey(player)) return true;
+        }
+        return false;
+    }
+
+    /** Hands the player's runs in their level, with the tick each is at, to {@code writer}. */
+    private static void forRuns(ServerPlayer player, RunWriter writer) {
+        for (Map.Entry<GlobalPos, Track> entry : TRACKS.entrySet()) {
+            Run run = entry.getValue().runs.get(player.getUUID());
+            if (run == null || entry.getKey().dimension() != player.level().dimension()) continue;
+            writer.write(run.recording, entry.getKey().pos(), (int) (player.level().getServer().getTickCount() - run.start));
+        }
+    }
+
+    @FunctionalInterface
+    private interface RunWriter {
+        void write(GateRecording recording, BlockPos start, int tick);
+    }
+
+    /** After the player placed or broke a block: {@code before} holds every block that touched, as it was. */
+    public static void onBlocksChanged(ServerPlayer player, Map<BlockPos, BlockState> before) {
+        if (TRACKS.isEmpty()) return;
+        forRuns(player, (recording, start, tick) -> before.forEach((pos, old) -> {
+            BlockState now = player.level().getBlockState(pos);
+            // A picture cannot hold what is inside a chest or on a sign
+            if (old == now || old.hasBlockEntity() || now.hasBlockEntity()) return;
+            recording.addChange(new GateRecording.Change(tick, pos.getX() - start.getX(), pos.getY() - start.getY(),
+                    pos.getZ() - start.getZ(), BlockStateParser.serialize(old), BlockStateParser.serialize(now)));
+        }));
+    }
+
+    /** Entity {@code id} dug the block to {@code progress} tenths, or stopped if negative. */
+    public static void onDig(ServerLevel level, int id, BlockPos pos, int progress) {
+        if (TRACKS.isEmpty() || !(level.getEntity(id) instanceof ServerPlayer player)) return;
+        int stage = progress < 0 ? GateRecording.DIG_END : Math.min(progress, GateRecording.STRIKE - 1);
+        forRuns(player, (recording, start, tick) -> recording.addHit(new GateRecording.Hit(tick,
+                pos.getX() - start.getX(), pos.getY() - start.getY(), pos.getZ() - start.getZ(), stage)));
+    }
+
+    public static void onStrike(ServerPlayer player, Entity target) {
+        if (TRACKS.isEmpty()) return;
+        Vec3 eye = player.getEyePosition();
+        AABB body = target.getBoundingBox();
+        Vec3 at = body.clip(eye, eye.add(player.getLookAngle().scale(STRIKE_REACH))).orElse(body.getCenter());
+        forRuns(player, (recording, start, tick) -> recording.addHit(new GateRecording.Hit(tick,
+                (float) (at.x - start.getX()), (float) (at.y - start.getY()), (float) (at.z - start.getZ()),
+                GateRecording.STRIKE)));
     }
 
     /** Aborts the player's runs (death, disconnect, dimension change). */

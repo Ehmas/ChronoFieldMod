@@ -404,6 +404,9 @@ Kinetik ve Metronom alanlarında o anki hıza göre 1–11 (Stasis evresinde 15)
 - Redstone ile kayıt: başlangıca gelen sinyal 8 blok içindeki en yakın oyuncunun koşusunu başlatır. Redstone ile tekrar: bitişe (ya da redstone ile kayıt kapalıyken başlangıca) gelen her yeni sinyal hayaleti açıp kapatır.
 - Süre gerçek sunucu tick'iyle ölçülür, zamanı yavaşlatmak saati kandırmaz. Bir parkurda aynı anda 8 koşu, koşu başına en fazla 10 dakika. Yalnızca **son** ve **en iyi** koşu saklanır. Bitiş kapısı her bitişte kısa bir karşılaştırıcı sinyali (15) verir.
 - Hayalet yalnızca görüntüdür: çarpışmaz, basınç plakasına basmaz, vurulamaz.
+- **Bloklar ve vuruşlar da tekrarlanır:** koşarken koyduğun ve kırdığın bloklar tekrarın başında eski hâline döner, hayalet aynı yere gelince yeniden konur ya da kırılır. Kazma çatlakları ve canlılara vurduğun noktalar da görünür (hasar vermez).
+- Bu da yalnızca görüntüdür: dünya hiç değişmez, eşya düşmez, eşya çoğalmaz. Dibindeki bloklar (1 blok) hep gerçek hâliyle görünür, böylece tekrar sürerken köprünün üstünden düşmezsin. Biri parkurda koşarken gerçek bloklar görünür; koşudan sonra değiştirilen bloklar tekrara katılmaz.
+- Koşu başına en fazla 4096 blok değişikliği ve 4096 vuruş kaydedilir. Sandık ve tabela gibi içi olan bloklar, kovayla konan sıvılar ve atılan eşyalar tekrarlanmaz. Yarış hayaleti blokları göstermez.
 
 Tarif: `I C I / I A I / I R I` (I Demir Külçesi, C Saat, A Ametist Parçası, R Kızıltaş Tozu) → 2 Kronometre Kapısı.
 

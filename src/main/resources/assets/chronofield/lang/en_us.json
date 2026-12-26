@@ -311,7 +311,7 @@
   "book.chronofield.guide.page21": "Phase Block\n\nSolid only in the time you choose, open in any other. At first: stopped time.\n\nRight-click changes the time. Sneak + right-click with empty hands inverts it. Touching blocks follow.",
   "book.chronofield.guide.page22": "Return Pearl\n\nThrow it: you teleport to where it lands, and 4 seconds later you are pulled back.\n\nSneak + right-click cancels the return but doubles the cooldown.\n\nRepair it with Ender Pearls.",
   "book.chronofield.guide.page23": "Sync Arrow\n\nHit two different creatures within 10 seconds: their time is linked for 8 seconds.\n\nWhen one freezes, slows or speeds up, so does the other.\n\nBosses cannot be linked.",
-  "book.chronofield.guide.page24": "Chronometer Gate\n\nPlace two gates: start and finish. Your run between them is timed and recorded.\n\nThen a ghost repeats it.\n\nRight-click: race the best run, width and redstone settings.",
+  "book.chronofield.guide.page24": "Chronometer Gate\n\nPlace two gates: start and finish. Your run between them is timed and recorded.\n\nThen a ghost repeats it, with the blocks you placed and broke.\n\nRight-click: race the best run, width and redstone settings.",
   "book.chronofield.guide.page25": "Era Shifter\n\nRight-click, save the era, then rebuild the area. The button or redstone swaps the two versions.\n\nIn survival, missing blocks come from chests next to it.",
   "enchantment.chronofield.time_buffer": "Time Buffer",
   "item.chronofield.sync_arrow": "Sync Arrow",

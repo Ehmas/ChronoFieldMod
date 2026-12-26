@@ -106,6 +106,64 @@ public class V18FeaturesTest {
         assertNull(GateRecording.decode(position));
     }
 
+    private static GateRecording buildingRun() {
+        GateRecording run = gateRun(20);
+        assertTrue(run.addChange(new GateRecording.Change(4, 3, 0, -300, "minecraft:air", "minecraft:oak_stairs[facing=east]")));
+        assertTrue(run.addChange(new GateRecording.Change(9, 3, 0, -300, "minecraft:oak_stairs[facing=east]", "minecraft:air")));
+        assertTrue(run.addHit(new GateRecording.Hit(5, 1, 2, 3, 0)));
+        assertTrue(run.addHit(new GateRecording.Hit(8, 1, 2, 3, GateRecording.DIG_END)));
+        assertTrue(run.addHit(new GateRecording.Hit(20, 1.25f, 2.5f, -3.75f, GateRecording.STRIKE)));
+        return run;
+    }
+
+    @Test
+    void gateRecordingKeepsChangesAndHits() {
+        GateRecording run = buildingRun();
+        GateRecording back = GateRecording.decode(run.encode());
+        assertNotNull(back);
+        assertEquals(run.changes(), back.changes());
+        assertEquals(run.hits(), back.hits());
+        assertEquals(20.0f, back.sample(20).x(), 1e-4);
+    }
+
+    @Test
+    void gateRecordingFromBeforeChangesStillLoads() {
+        GateRecording run = gateRun(20);
+        byte[] now = run.encode();
+        // The first version went straight from the held items to the frames: no counts of states, changes and hits
+        int counts = now.length - run.frames() * GateRecording.FRAME_BYTES - 4 - 6;
+        byte[] old = new byte[now.length - 6];
+        System.arraycopy(now, 0, old, 0, counts);
+        System.arraycopy(now, counts + 6, old, counts, old.length - counts);
+        old[0] = 1;
+        GateRecording back = GateRecording.decode(old);
+        assertNotNull(back);
+        assertEquals(20.0f, back.sample(20).x(), 1e-4);
+        assertTrue(back.changes().isEmpty() && back.hits().isEmpty());
+    }
+
+    @Test
+    void gateRecordingBoundsChangesAndHits() {
+        GateRecording run = gateRun(20);
+        for (int i = 0; i < GateRecording.MAX_CHANGES; i++) {
+            assertTrue(run.addChange(new GateRecording.Change(1, i, 0, 0, "a" + i, "b" + i)));
+        }
+        for (int i = 0; i < GateRecording.MAX_HITS; i++) {
+            assertTrue(run.addHit(new GateRecording.Hit(1, i, 0, 0, GateRecording.STRIKE)));
+        }
+        assertFalse(run.addChange(new GateRecording.Change(1, 0, 0, 0, "a", "b")));
+        assertFalse(run.addHit(new GateRecording.Hit(1, 0, 0, 0, 0)));
+        GateRecording back = GateRecording.decode(run.encode());
+        assertNotNull(back);
+        assertEquals(run.changes(), back.changes());
+        GateRecording other = gateRun(20);
+        assertFalse(other.addChange(new GateRecording.Change(GateRecording.MAX_TICKS + 1, 0, 0, 0, "a", "b")));
+        assertFalse(other.addChange(new GateRecording.Change(1, 0, 0, 0, "a".repeat(300), "b")));
+        // An event from after the finish
+        assertTrue(other.addHit(new GateRecording.Hit(21, 0, 0, 0, 0)));
+        assertNull(GateRecording.decode(other.encode()));
+    }
+
     private static boolean through(Vec3 from, Vec3 to, int width) {
         return GateMath.crosses(from, to, new BlockPos(10, 64, 20), true, width);
     }

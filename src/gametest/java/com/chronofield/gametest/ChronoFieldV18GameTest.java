@@ -139,6 +139,7 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             if (pearl) testReturnPearl();
             if (sync) testSyncArrow();
             if (gate) testChronoGate();
+            if (gate) testGateBlocks();
             if (era) testEraShifter();
         }
         if (mp) testMultiplayer();
@@ -1316,6 +1317,175 @@ public class ChronoFieldV18GameTest implements FabricClientGameTest {
             check(start.partner() == null && start.role() == ChronoGateBlock.Role.UNPAIRED && start.last() == null,
                     "the start stayed paired");
         });
+    }
+
+    private static final BlockPos BUILD_START = GATE_START.south(60);
+    private static final BlockPos BUILD_FINISH = BUILD_START.east(12);
+    private static final BlockPos PLACED = BUILD_START.offset(4, 0, 2);
+    private static final BlockPos BROKEN = BUILD_START.offset(7, 0, 2);
+    private static final BlockPos CHEST = BUILD_START.offset(5, 0, 2);
+    private static final Vec3 BUILD_VIEW = Vec3.atBottomCenterOf(BUILD_START.offset(6, 0, -7));
+
+    private void buildAt(Vec3 at) {
+        server((level, player) -> player.teleportTo(level, at.x, at.y, at.z, Set.of(), 0.0f, 15.0f, true));
+    }
+
+    private void buildWalk(double fromX, double toX) {
+        for (double x = fromX; x <= toX; x += 0.5) {
+            buildAt(Vec3.atBottomCenterOf(BUILD_START).add(x, 0, 0));
+            context.waitTicks(1);
+        }
+    }
+
+    private static void placeFrom(ServerPlayer player, ServerLevel level, Item item, BlockPos pos) {
+        ItemStack stack = new ItemStack(item);
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        player.gameMode.useItemOn(player, level, stack, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atBottomCenterOf(pos), Direction.UP, pos.below(), false));
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+    }
+
+    private BlockState seenAt(BlockPos pos) {
+        return context.computeOnClient(client -> client.level.getBlockState(pos));
+    }
+
+    /** Waits until the client sees {@code block} at {@code pos}. */
+    private boolean seesWithin(BlockPos pos, Block block, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            if (seenAt(pos).is(block)) return true;
+            context.waitTicks(1);
+        }
+        return false;
+    }
+
+    /** A replay shows the blocks the runner placed and broke as they were, and only shows them. */
+    private void testGateBlocks() {
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.getInventory().clearContent();
+        });
+        buildAt(Vec3.atBottomCenterOf(BUILD_START).add(-3.0, 0, 0));
+        context.waitTicks(20);
+        UUID cow = spawnCow(BUILD_START.offset(9, 0, 2));
+        server((level, player) -> {
+            for (BlockPos p : BlockPos.betweenClosed(BUILD_START.offset(-8, -1, -12), BUILD_START.offset(20, 6, 6))) {
+                level.setBlock(p, p.getY() == BUILD_START.getY() - 1 ? Blocks.SMOOTH_STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), 2);
+            }
+            level.setBlockAndUpdate(BROKEN, Blocks.GOLD_BLOCK.defaultBlockState());
+            BlockState gate = ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState()
+                    .setValue(ChronoGateBlock.FACING, Direction.EAST);
+            level.setBlockAndUpdate(BUILD_START, gate);
+            level.setBlockAndUpdate(BUILD_FINISH, gate);
+            ChronoGateBlockEntity.pair(gateAt(level, BUILD_START), gateAt(level, BUILD_FINISH));
+        });
+        context.waitTicks(5);
+
+        // A run that places, digs, breaks and strikes on its way
+        buildWalk(-2.0, 3.0);
+        context.waitTicks(12);
+        server((level, player) -> {
+            placeFrom(player, level, Items.OAK_PLANKS, PLACED);
+            placeFrom(player, level, Items.CHEST, CHEST);
+        });
+        buildWalk(3.5, 6.0);
+        server((level, player) -> {
+            level.destroyBlockProgress(player.getId(), BROKEN, 0);
+            level.destroyBlockProgress(player.getId(), BROKEN, 5);
+        });
+        context.waitTicks(12);
+        server((level, player) -> {
+            level.destroyBlockProgress(player.getId(), BROKEN, -1);
+            player.gameMode.destroyBlock(BROKEN);
+        });
+        buildWalk(6.5, 9.0);
+        float health = compute((level, player) -> {
+            LivingEntity victim = (LivingEntity) level.getEntity(cow);
+            player.attack(victim);
+            return victim.getHealth();
+        });
+        buildWalk(9.5, 15.0);
+        buildAt(BUILD_VIEW);
+        int duration = compute((level, player) -> {
+            GateRecording last = gateAt(level, BUILD_START).last();
+            check(last != null, "the building run left no recording");
+            if (last == null) return 0;
+            check(last.changes().stream().map(GateRecording.Change::after).toList()
+                    .equals(List.of("minecraft:oak_planks", "minecraft:air")), "recorded changes: " + last.changes());
+            check(last.hits().stream().map(GateRecording.Hit::stage).toList()
+                    .equals(List.of(0, 5, GateRecording.DIG_END, GateRecording.STRIKE)), "recorded hits: " + last.hits());
+            GateRecording back = GateRecording.decode(last.encode());
+            check(back != null && back.changes().equals(last.changes()) && back.hits().equals(last.hits()),
+                    "changes or hits lost in a save");
+            return last.duration();
+        });
+        if (duration == 0) return;
+
+        // One whole round, watched from its start
+        check(seesWithin(PLACED, Blocks.AIR, duration + 30), "the placed block never vanished");
+        check(seesWithin(PLACED, Blocks.OAK_PLANKS, duration + 30), "the placed block never came back");
+        check(seesWithin(PLACED, Blocks.AIR, duration + 30), "the placed block did not vanish again");
+        check(seenAt(BROKEN).is(Blocks.GOLD_BLOCK), "the broken block is not back at the start: " + seenAt(BROKEN));
+        // The picture is drawn anew a moment after the blocks change
+        context.waitTicks(4);
+        context.takeScreenshot("v18_gate_blocks_start");
+        int placedAt = -1;
+        int brokenAt = -1;
+        for (int i = 0; i < duration; i++) {
+            if (placedAt < 0 && seenAt(PLACED).is(Blocks.OAK_PLANKS)) placedAt = i;
+            if (brokenAt < 0 && seenAt(BROKEN).isAir()) brokenAt = i;
+            if (placedAt >= 0 && i == placedAt + 14) context.takeScreenshot("v18_gate_blocks_digging");
+            check(seenAt(CHEST).is(Blocks.CHEST), "a chest was hidden");
+            server((level, player) -> check(level.getBlockState(PLACED).is(Blocks.OAK_PLANKS)
+                    && level.getBlockState(BROKEN).isAir(), "the replay changed the world"));
+            context.waitTicks(1);
+        }
+        context.takeScreenshot("v18_gate_blocks_end");
+        check(placedAt > 0 && brokenAt > placedAt, "placed at " + placedAt + ", broken at " + brokenAt);
+        server((level, player) -> {
+            check(((LivingEntity) level.getEntity(cow)).getHealth() == health, "the ghost hurt the cow");
+            check(level.getEntitiesOfClass(ItemEntity.class, new AABB(BUILD_START).inflate(20)).isEmpty(),
+                    "the replay dropped items");
+        });
+
+        // What the player stands next to is real, and hides again behind them
+        check(seesWithin(PLACED, Blocks.AIR, duration + 30), "no round to step into");
+        buildAt(Vec3.atBottomCenterOf(PLACED.above()));
+        context.waitTicks(3);
+        for (int i = 0; i < duration + 25; i++) {
+            check(seenAt(PLACED).is(Blocks.OAK_PLANKS), "the block under the player vanished");
+            context.waitTicks(1);
+        }
+        double height = compute((level, player) -> player.getY());
+        check(Math.abs(height - PLACED.getY() - 1) < 0.01, "the player fell through the replay to " + height);
+        buildAt(BUILD_VIEW);
+        check(seesWithin(PLACED, Blocks.AIR, duration + 30), "the block did not vanish once left");
+
+        // A block changed for real shows at once and stays out of the replay
+        server((level, player) -> level.setBlockAndUpdate(PLACED, Blocks.DIAMOND_BLOCK.defaultBlockState()));
+        context.waitTicks(3);
+        for (int i = 0; i < duration + 25; i++) {
+            check(seenAt(PLACED).is(Blocks.DIAMOND_BLOCK), "the replay hides a newer block: " + seenAt(PLACED));
+            context.waitTicks(1);
+        }
+        server((level, player) -> level.setBlockAndUpdate(PLACED, Blocks.OAK_PLANKS.defaultBlockState()));
+
+        // A new run, and switching the gate off, bring the real blocks back
+        check(seesWithin(PLACED, Blocks.AIR, duration + 30), "no round to run against");
+        server((level, player) -> ChronoGates.startRun(level, gateAt(level, BUILD_START), player));
+        context.waitTicks(3);
+        check(seenAt(PLACED).is(Blocks.OAK_PLANKS) && seenAt(BROKEN).isAir(), "a runner sees the replay's blocks");
+        server((level, player) -> ChronoGates.forget(player.getUUID()));
+        check(seesWithin(PLACED, Blocks.AIR, duration + 30), "the replay did not go on after the run");
+        server((level, player) -> gateAt(level, BUILD_START).apply(new GateSettings(false, false, false, true, true, 3), false));
+        context.waitTicks(3);
+        check(seenAt(PLACED).is(Blocks.OAK_PLANKS) && seenAt(BROKEN).isAir(), "a gate switched off left its picture");
+        server((level, player) -> {
+            level.getEntity(cow).discard();
+            level.setBlockAndUpdate(BUILD_START, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(BUILD_FINISH, Blocks.AIR.defaultBlockState());
+        });
+        context.waitTicks(3);
     }
 
     /** Watches one round from its first tick: the walk recorded was half a block a tick along the track. */

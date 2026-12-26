@@ -58,6 +58,7 @@ public final class ModNetworking {
 
         PayloadTypeRegistry.clientboundPlay().register(OpenGateScreenPayload.TYPE, OpenGateScreenPayload.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay().register(OpenEraScreenPayload.TYPE, OpenEraScreenPayload.STREAM_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GateReplayPayload.TYPE, GateReplayPayload.STREAM_CODEC);
 
         // C2S
         PayloadTypeRegistry.serverboundPlay().register(UpdateGatePayload.TYPE, UpdateGatePayload.STREAM_CODEC);

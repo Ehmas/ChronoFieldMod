@@ -331,6 +331,12 @@ public class ChronoFieldMod implements ModInitializer {
             return InteractionResult.PASS;
         });
 
+        // Chronometer Gate runs remember where their runner struck
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (player instanceof ServerPlayer sp && !sp.isSpectator()) ChronoGates.onStrike(sp, entity);
+            return InteractionResult.PASS;
+        });
+
         // Projectile-only Kinetic Storage for directly attackable frozen projectiles (e.g. Ghast Fireballs)
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!world.isClientSide() && world instanceof ServerLevel serverLevel

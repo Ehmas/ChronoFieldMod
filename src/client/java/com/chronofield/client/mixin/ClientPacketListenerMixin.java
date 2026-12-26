@@ -1,9 +1,11 @@
 package com.chronofield.client.mixin;
 
 import com.chronofield.client.ClientFieldCache;
+import com.chronofield.client.GateIllusions;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.world.entity.Entity;
@@ -39,6 +41,11 @@ public abstract class ClientPacketListenerMixin {
             entity.setOldPosAndRot();
             ClientFieldCache.markEntityRewindSyncedThisTick(entity.getId());
         }
+    }
+
+    @Inject(method = "handleLevelChunkWithLight", at = @At("RETURN"))
+    private void chronofield$onChunkData(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
+        GateIllusions.onChunkData(this.level, packet.x(), packet.z());
     }
 
     @Inject(method = "handleLogin", at = @At("RETURN"))

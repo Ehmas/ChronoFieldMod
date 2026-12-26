@@ -26,6 +26,10 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerCon
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -850,6 +854,126 @@ public class ChronoFieldTwoClientGameTest implements FabricClientGameTest {
         result("gate broken: ghosts left on A=" + leftA + " B=" + leftB);
         check(leftA == 0 && leftB == 0, "ghosts left after the gate was broken");
         onServer(s -> level(s).setBlock(o.offset(13, 0, 0), Blocks.AIR.defaultBlockState(), 3));
+        gateBlocks(o);
+    }
+
+    private Block onA(BlockPos pos) {
+        return context.computeOnClient(mc -> mc.level.getBlockState(pos).getBlock());
+    }
+
+    private boolean onBIs(BlockPos pos, Block block) {
+        return b("blocks " + coords(pos) + " " + coords(pos)).contains(block.defaultBlockState().toString());
+    }
+
+    /** Whether both clients see {@code pos} both empty and planked within {@code ticks}. */
+    private void bothSeeItComeAndGo(BlockPos pos, int ticks, String when) {
+        boolean[] seen = new boolean[4];
+        long end = ask(MinecraftServer::getTickCount) + ticks;
+        while (ask(MinecraftServer::getTickCount) < end && !(seen[0] && seen[1] && seen[2] && seen[3])) {
+            seen[onA(pos) == Blocks.AIR ? 0 : 1] = true;
+            seen[onBIs(pos, Blocks.AIR) ? 2 : 3] = true;
+            check(ask(s -> level(s).getBlockState(pos).is(Blocks.OAK_PLANKS)), when + ": the replay changed the world");
+            ticks(1);
+        }
+        result("gate blocks " + when + ": A sees it gone " + seen[0] + " and back " + seen[1]
+                + ", B gone " + seen[2] + " and back " + seen[3]);
+        check(seen[0] && seen[1] && seen[2] && seen[3], when + ": not everyone sees the block vanish and return");
+    }
+
+    /** B builds during a run, with its own clicks and by the server's hand; both watch the replay of it. */
+    private void gateBlocks(BlockPos o) {
+        gates(o);
+        BlockPos start = o.offset(3, 0, 0);
+        List<BlockPos> bridge = new ArrayList<>();
+        for (int x = 5; x <= 11; x++) bridge.add(o.offset(x, -1, -4));
+        onServer(s -> {
+            for (BlockPos p : BlockPos.betweenClosed(o.offset(5, -3, -4), o.offset(11, -1, -4))) {
+                level(s).setBlock(p, Blocks.AIR.defaultBlockState(), 3);
+            }
+            guestPlayer(s).setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.OAK_PLANKS, 16));
+        });
+        tp(HOST, o.getX() + 8.5, Y, o.getZ() + 8.5);
+        tp(GUEST, o.getX() + 0.5, Y, o.getZ() + 0.5);
+        ticks(20);
+        b("look -90 0");
+        bWalk(22);
+        ticks(10);
+        b("look 0 40");
+        ticks(5);
+        b("tap use");
+        ticks(15);
+        onServer(s -> {
+            ItemStack planks = new ItemStack(Items.OAK_PLANKS, 16);
+            for (BlockPos p : bridge) {
+                guestPlayer(s).gameMode.useItemOn(guestPlayer(s), level(s), planks, InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(p), Direction.UP, p, false));
+            }
+        });
+        b("look -90 0");
+        bWalk(60);
+        ticks(15);
+        BlockPos clicked = ask(s -> {
+            for (BlockPos p : BlockPos.betweenClosed(o.offset(3, 0, 1), o.offset(13, 0, 4))) {
+                if (level(s).getBlockState(p).is(Blocks.OAK_PLANKS)) return p.immutable();
+            }
+            return null;
+        });
+        GateRecording run = ask(s -> gateAt(s, start).last());
+        check(clicked != null, "B's click placed nothing");
+        check(run != null && run.runner().equals(GUEST) && run.changes().size() == 8,
+                "B's run recorded " + (run == null ? "nothing" : run.runner() + " " + run.changes()));
+        if (clicked == null || run == null) return;
+        int round = run.duration() + 25;
+        tp(GUEST, o.getX() + 8.5, Y, o.getZ() - 8.5);
+        ticks(10);
+        bothSeeItComeAndGo(clicked, round * 3, "clicked");
+        bothSeeItComeAndGo(bridge.get(3), round * 3, "bridge");
+
+        // B walks over the bridge while the replay hides it: no fall and nothing the server has to correct
+        tp(GUEST, o.getX() + 5.5, Y, o.getZ() - 3.5);
+        ticks(20);
+        b("patrol " + (o.getX() + 5.5) + " " + (o.getX() + 11.0));
+        b("record");
+        b("down forward");
+        boolean hidden = false;
+        for (int i = 0; i < round + 20; i++) {
+            hidden |= onA(bridge.get(3)) == Blocks.AIR;
+            ticks(1);
+        }
+        b("up forward");
+        Recording walk = stopB();
+        b("release");
+        double lowest = walk.self.stream().mapToDouble(p -> p[2]).min().orElse(0);
+        result("gate bridge: hidden from A " + hidden + ", B walked " + String.format(Locale.ROOT, "%.1f", path(walk, 1,
+                walk.self.size())) + " blocks, lowest y " + lowest + ", " + corrections(walk) + " corrections");
+        check(hidden, "the bridge was never hidden while B walked on it");
+        check(lowest > Y - 0.01 && corrections(walk) == 0, "B was pulled about on the hidden bridge: lowest " + lowest
+                + ", corrections " + corrections(walk));
+
+        // B leaves in the middle and comes back to the same replay
+        tp(GUEST, o.getX() + 8.5, Y, o.getZ() - 8.5);
+        ticks(10);
+        b("leave");
+        ticks(20);
+        b("join");
+        ticks(20);
+        bothSeeItComeAndGo(clicked, round * 3, "after rejoining");
+
+        // While A runs, both have the real blocks
+        onServer(s -> ChronoGates.startRun(level(s), gateAt(s, start), hostPlayer(s)));
+        ticks(20);
+        boolean real = true;
+        for (int i = 0; i < 20; i++) {
+            real &= onA(clicked) == Blocks.OAK_PLANKS && onBIs(clicked, Blocks.OAK_PLANKS);
+            ticks(1);
+        }
+        check(real, "the replay hides blocks during a run");
+        onServer(s -> {
+            level(s).setBlock(start, Blocks.AIR.defaultBlockState(), 3);
+            level(s).setBlock(o.offset(13, 0, 0), Blocks.AIR.defaultBlockState(), 3);
+        });
+        ticks(30);
+        compareBlocks(o.offset(0, -3, -6), o.offset(15, 2, 6), "after the gate blocks");
     }
 
     // ---- 5. Era Shifter ----

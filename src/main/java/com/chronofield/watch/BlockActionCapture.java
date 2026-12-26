@@ -1,6 +1,7 @@
 package com.chronofield.watch;
 
 import com.chronofield.core.ChronoFieldManager;
+import com.chronofield.feature.ChronoGates;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,7 +14,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import java.util.Map;
 
 /**
- * Watches the world while a player breaks or places a block (server thread only).
+ * Watches the world while a player breaks or places a block (server thread only), for the Pocket Watch and
+ * for Chronometer Gate runs.
  * Outside of that window the hooks cost a single null check.
  */
 public final class BlockActionCapture {
@@ -39,7 +41,7 @@ public final class BlockActionCapture {
     public static void begin(ServerPlayer player, ItemStack refund) {
         if (depth++ > 0) return; // nested call: part of the outer action
         long sequence = PocketWatchRewinder.nextSequence(player);
-        if (sequence < 0) return;
+        if (sequence < 0 && !ChronoGates.isRunning(player.getUUID())) return;
         actor = player;
         current = new BlockAction(player.level(), sequence, refund);
     }
@@ -50,7 +52,9 @@ public final class BlockActionCapture {
         ServerPlayer player = actor;
         current = null;
         actor = null;
-        if (action == null || !finish(action)) return;
+        if (action == null) return;
+        ChronoGates.onBlocksChanged(player, action.before);
+        if (action.sequence < 0 || !finish(action)) return;
         PocketWatchRewinder.remember(player, action);
     }
 

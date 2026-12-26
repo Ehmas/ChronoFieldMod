@@ -1,5 +1,9 @@
 package com.chronofield.gametest;
 
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.InteractionHand;
+import com.chronofield.network.GateReplayPayload;
+import com.chronofield.client.GateIllusions;
 import com.chronofield.block.ChronoGateBlockEntity;
 import com.chronofield.block.EraShifterBlockEntity;
 import com.chronofield.core.ChronoField;
@@ -73,7 +77,8 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             this.sp = world;
             context.waitTicks(40);
-            run();
+            if (!filter.equals("perfreplay")) run();
+            replayedBlocks();
         }
         report.forEach(line -> ChronoFieldMod.LOGGER.info("[PerfTest] {}", line));
         if (!failures.isEmpty()) {
@@ -110,6 +115,115 @@ public class ChronoFieldPerfGameTest implements FabricClientGameTest {
 
     private void check(boolean ok, String message) {
         if (!ok) failures.add(message);
+    }
+
+    /** The largest replay there can be: every block of a 64 x 64 floor placed during one run. */
+    private void replayedBlocks() {
+        BlockPos start = compute((level, player) -> player.blockPosition().offset(900, 40, 900));
+        BlockPos finish = start.east(40);
+        server((level, player) -> {
+            player.setGameMode(GameType.CREATIVE);
+            player.teleportTo(start.getX() + 20.5, start.getY() + 20, start.getZ() + 0.5);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+        });
+        context.waitTicks(60);
+        int side = 64;
+        int duration = 200;
+        server((level, player) -> {
+            level.setBlock(start, ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState(), 2);
+            level.setBlock(finish, ModRegistry.CHRONO_GATE_BLOCK.defaultBlockState(), 2);
+            ChronoGateBlockEntity.pair((ChronoGateBlockEntity) level.getBlockEntity(start),
+                    (ChronoGateBlockEntity) level.getBlockEntity(finish));
+            for (int i = 0; i < side * side; i++) {
+                level.setBlock(start.offset(i % side - 12, -2, i / side - 32), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+            }
+        });
+        context.waitTicks(60);
+        double[] idle = tickTimes();
+        GateRecording run = new GateRecording("perf");
+        for (int tick = 0; tick <= duration; tick += 2) {
+            run.add(tick, new GateRecording.Pose(tick / 5.0f, 0, 0, 0, 0, 0, ""));
+        }
+        for (int i = 0; i < side * side; i++) {
+            run.addChange(new GateRecording.Change(i * duration / (side * side), i % side - 12, -2, i / side - 32,
+                    "minecraft:air", "minecraft:oak_planks"));
+        }
+        double startMs = compute((level, player) -> {
+            ChronoGateBlockEntity gate = (ChronoGateBlockEntity) level.getBlockEntity(start);
+            gate.store(run);
+            long before = System.nanoTime();
+            ChronoGates.toggleReplay(level, gate);
+            return (System.nanoTime() - before) / 1.0e6;
+        });
+        double[] replay = tickTimes();
+        double[] second = tickTimes();
+        replay = new double[] {(replay[0] + second[0]) / 2, Math.max(replay[1], second[1])};
+        report.add(String.format("replay of %d blocks: %.2f ms to start, %.2f ms/tick mean, %.2f ms worst (idle %.2f, %.2f)",
+                run.changes().size(), startMs, replay[0], replay[1], idle[0], idle[1]));
+        check(replay[0] < idle[0] + 2.0, String.format("a replay costs %.2f ms a tick", replay[0] - idle[0]));
+        check(startMs < 50.0 && replay[1] < Math.max(50.0, idle[1] * 2), String.format("a replay stalls the server: %.2f, %.2f ms", startMs, replay[1]));
+        server((level, player) -> ChronoGates.stopReplay(level, start));
+        context.waitTicks(10);
+
+        // The client's share: the start of a round, one step of it, and every tick with the whole picture up
+        double[] client = context.computeOnClient(mc -> {
+            BlockPos gate = start.above(100);
+            List<GateReplayPayload.Cell> cells = new ArrayList<>();
+            for (int i = 0; i < side * side; i++) {
+                cells.add(new GateReplayPayload.Cell(start.offset(i % side - 12, -2, i / side - 32), Blocks.AIR.defaultBlockState()));
+            }
+            List<GateReplayPayload.Cell> step = cells.subList(0, 20).stream()
+                    .map(cell -> new GateReplayPayload.Cell(cell.pos(), Blocks.OAK_PLANKS.defaultBlockState())).toList();
+            double[] ms = new double[4];
+            for (int i = 0; i < 10; i++) {
+                long a = System.nanoTime();
+                GateIllusions.handle(mc.level, new GateReplayPayload(gate, true, cells));
+                long b = System.nanoTime();
+                GateIllusions.handle(mc.level, new GateReplayPayload(gate, false, step));
+                long c = System.nanoTime();
+                for (int t = 0; t < 1000; t++) GateIllusions.tick(mc.level, mc.player);
+                long d = System.nanoTime();
+                GateIllusions.handle(mc.level, new GateReplayPayload(gate, true, List.of()));
+                long e = System.nanoTime();
+                ms[0] = Math.max(ms[0], (b - a) / 1.0e6);
+                ms[1] += (c - b) / 1.0e7;
+                ms[2] += (d - c) / 1.0e10;
+                ms[3] = Math.max(ms[3], (e - d) / 1.0e6);
+            }
+            return ms;
+        });
+        report.add(String.format("client: %.2f ms worst to hide %d blocks, %.3f ms a step, %.4f ms a tick, %.2f ms worst to end",
+                client[0], side * side, client[1], client[2], client[3]));
+        check(client[0] < 50.0 && client[3] < 50.0, String.format("a round stalls the client: %.2f, %.2f ms", client[0], client[3]));
+        check(client[2] < 0.05, String.format("illusions cost the client %.4f ms a tick", client[2]));
+
+        // Recording: what a placed block costs a runner, taking turns with placing without a run; the first turns warm up
+        double[] placing = new double[2];
+        int turns = 12;
+        int warmUp = 4;
+        for (int turn = 0; turn < turns; turn++) {
+            int running = turn % 2;
+            double us = compute((level, player) -> {
+                ChronoGates.forget(player.getUUID());
+                if (running == 1) ChronoGates.startRun(level, (ChronoGateBlockEntity) level.getBlockEntity(start), player);
+                ItemStack stack = new ItemStack(Items.STONE, 64);
+                BlockPos at = start.offset(5, 5, 5);
+                long nanos = 0;
+                for (int i = 0; i < 1000; i++) {
+                    long before = System.nanoTime();
+                    player.gameMode.useItemOn(player, level, stack, InteractionHand.MAIN_HAND,
+                            new BlockHitResult(Vec3.atCenterOf(at), Direction.UP, at, false));
+                    nanos += System.nanoTime() - before;
+                    level.setBlock(at, Blocks.AIR.defaultBlockState(), 2);
+                }
+                return nanos / 1000.0 / 1000.0;
+            });
+            if (turn >= warmUp) placing[running] += us / ((turns - warmUp) / 2);
+        }
+        report.add(String.format("placing a block: %.2f us, %.2f us during a run", placing[0], placing[1]));
+        check(placing[1] < placing[0] + 50.0, String.format("a run adds %.2f us to a placed block", placing[1] - placing[0]));
+        server((level, player) -> ChronoGates.forget(player.getUUID()));
     }
 
     private void run() {

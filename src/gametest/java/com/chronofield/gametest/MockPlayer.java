@@ -58,7 +58,7 @@ final class MockPlayer {
         // A client with the mod announces its receivers there too; without them nothing of the mod is sent
         ((ChannelInfoHolder) (Object) connection).fabric_getPendingChannelsNames(ConnectionProtocol.PLAY)
                 .addAll(List.of("field_sync", "field_remove", "entity_stasis_sync", "entity_time_override",
-                        "open_anchor_screen", "open_gate_screen", "open_era_screen").stream()
+                        "open_anchor_screen", "open_gate_screen", "open_era_screen", "gate_replay").stream()
                         .map(path -> Identifier.fromNamespaceAndPath("chronofield", path)).toList());
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
         server.getConnection().getConnections().add(connection);
