@@ -63,7 +63,7 @@ public abstract class BlockItemPlaceMixin {
                         : context.getItemInHand().copyWithCount(1);
                 BlockActionCapture.begin(player, refund);
                 if (!refund.isEmpty() && !refund.has(DataComponents.CONTAINER) && !refund.has(DataComponents.BLOCK_ENTITY_DATA)) {
-                    TemporalTickScheduler.beginPlayerBlockPlacement(player.getUUID(), refund);
+                    TemporalTickScheduler.beginPlayerBlockPlacement(player.getUUID(), clicked, refund);
                 }
             }
             CHRONOFIELD$PENDING_PLACE.set(new PendingPlace(level.getBlockState(clicked), virtualRestore));

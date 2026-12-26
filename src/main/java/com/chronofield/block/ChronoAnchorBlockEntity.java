@@ -496,14 +496,19 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         // 1. Redstone control (unless controlled externally by a Chrono-Link, overridden by a Rift, or locked by a Chronophage)
         int signal = serverLevel.getBestNeighborSignal(pos);
         boolean powered = signal > 0;
-        boolean locked = field.isSuppressedByRift()
-                || (be.redstoneMode != REDSTONE_IGNORE && be.hasLivingBoundChronophage(serverLevel));
-        if (field.getLinkedRedstoneFieldId() == null && !locked) {
-            switch (be.redstoneMode) {
-                case REDSTONE_IGNORE -> field.setRedstoneOverridePower(-1);
-                case REDSTONE_TOGGLE -> {
-                    field.setRedstoneOverridePower(-1);
-                    if (field.isActive() != powered) {
+        boolean wouldAct = switch (be.redstoneMode) {
+            case REDSTONE_TOGGLE -> field.isActive() != powered;
+            case REDSTONE_ANALOG_SPEED -> signal != field.getRedstoneOverridePower();
+            case REDSTONE_REWIND_PULSE -> powered && !be.lastRedstonePowered;
+            default -> false;
+        };
+        if (field.getLinkedRedstoneFieldId() == null && !field.isSuppressedByRift()) {
+            if (be.redstoneMode == REDSTONE_IGNORE) {
+                field.setRedstoneOverridePower(-1);
+            } else if (wouldAct && !be.hasLivingBoundChronophage(serverLevel)) {
+                switch (be.redstoneMode) {
+                    case REDSTONE_TOGGLE -> {
+                        field.setRedstoneOverridePower(-1);
                         if (!powered && field.getMode() == TimeMode.REWIND) {
                             field.getCausalityRecorder().releaseRewoundEntities(serverLevel);
                             field.finishRewind();
@@ -512,23 +517,25 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
                         manager.markDirtyAndSync(field);
                         manager.propagateChainModeAndStatus(field);
                     }
-                }
-                case REDSTONE_ANALOG_SPEED -> field.setRedstoneOverridePower(signal);
-                case REDSTONE_REWIND_PULSE -> {
-                    field.setRedstoneOverridePower(-1);
-                    int rec = field.getCausalityRecorder().recordedTickCount();
-                    if (powered && !be.lastRedstonePowered && rec > 5) {
-                        if (field.getMode() == TimeMode.LOOP) {
-                            field.getLoopRecorder().stop(serverLevel);
+                    case REDSTONE_ANALOG_SPEED -> field.setRedstoneOverridePower(signal);
+                    case REDSTONE_REWIND_PULSE -> {
+                        field.setRedstoneOverridePower(-1);
+                        int rec = field.getCausalityRecorder().recordedTickCount();
+                        if (rec > 5) {
+                            if (field.getMode() == TimeMode.LOOP) {
+                                field.getLoopRecorder().stop(serverLevel);
+                            }
+                            double speed = field.getRewindSpeed();
+                            int rewindTicks = Math.max(1, (int) Math.ceil(rec / Math.abs(speed)));
+                            field.setActive(true);
+                            field.startRewind(rewindTicks, speed);
+                            manager.broadcastFieldSync(field);
+                            manager.propagateChainRewind(field, rewindTicks, speed);
                         }
-                        double speed = field.getRewindSpeed();
-                        int rewindTicks = Math.max(1, (int) Math.ceil(rec / Math.abs(speed)));
-                        field.setActive(true);
-                        field.startRewind(rewindTicks, speed);
-                        manager.broadcastFieldSync(field);
-                        manager.propagateChainRewind(field, rewindTicks, speed);
                     }
                 }
+            } else if (!wouldAct && be.redstoneMode != REDSTONE_ANALOG_SPEED && field.getRedstoneOverridePower() != -1) {
+                field.setRedstoneOverridePower(-1);
             }
         }
         be.lastRedstonePowered = powered;

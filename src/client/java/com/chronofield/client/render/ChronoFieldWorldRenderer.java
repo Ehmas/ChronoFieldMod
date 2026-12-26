@@ -68,10 +68,13 @@ public final class ChronoFieldWorldRenderer {
     private static void renderEraOutlines(Vec3 camPos, SubmitNodeCollector collector) {
         if (ERA_SHIFTERS.isEmpty()) return;
         ERA_SHIFTERS.removeIf(shifter -> shifter.isRemoved() || shifter.getLevel() != Minecraft.getInstance().level);
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
+        PoseStack poseStack = null;
         for (EraShifterBlockEntity shifter : ERA_SHIFTERS) {
             if (!shifter.outline()) continue;
+            if (poseStack == null) {
+                poseStack = new PoseStack();
+                poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
+            }
             EraRegion region = shifter.region();
             BlockPos center = shifter.getBlockPos();
             AABB box = new AABB(center.getX() - region.radius(), center.getY() + region.offset(),
@@ -80,6 +83,16 @@ public final class ChronoFieldWorldRenderer {
             collector.submitCustomGeometry(poseStack, RenderTypes.linesTranslucent(), (pose, consumer) ->
                     drawBoxEdges(pose, consumer, box, 196, 160, 255, 220, 2.5f));
         }
+    }
+
+    private static AABB cullBoxFor(ClientFieldCache.ClientField field) {
+        if (field.expandDurationTicks > 0) {
+            return field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius));
+        }
+        if (field.mode == TimeMode.ANOMALY) {
+            return field.box.inflate(Math.max(1.5, field.radius * 0.35));
+        }
+        return field.box;
     }
 
     public static void submitFieldVisuals(LevelRenderState renderState, SubmitNodeCollector collector) {
@@ -94,9 +107,7 @@ public final class ChronoFieldWorldRenderer {
             for (int i = 0; i < fields.length; i++) {
                 ClientFieldCache.ClientField field = fields[i];
                 if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                AABB cullBox = (field.mode == TimeMode.ANOMALY || field.expandDurationTicks > 0)
-                        ? field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius))
-                        : field.box;
+                AABB cullBox = cullBoxFor(field);
                 if (frustum != null && !frustum.isVisible(cullBox)) continue;
                 anyEdge = true;
                 if (field.visibility == FieldVisibility.FULL) anyShell = true;
@@ -113,9 +124,7 @@ public final class ChronoFieldWorldRenderer {
                         for (int i = 0; i < fields.length; i++) {
                             ClientFieldCache.ClientField field = fields[i];
                             if (!field.active || field.visibility != FieldVisibility.FULL) continue;
-                            AABB cullBox = (field.mode == TimeMode.ANOMALY || field.expandDurationTicks > 0)
-                                    ? field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius))
-                                    : field.box;
+                            AABB cullBox = cullBoxFor(field);
                             if (frustum != null && !frustum.isVisible(cullBox)) continue;
                             int rgba = getFieldShellColor(field, timeSeconds);
                             if (field.shape == FieldShape.SPHERE) {
@@ -134,9 +143,7 @@ public final class ChronoFieldWorldRenderer {
                         for (int i = 0; i < fields.length; i++) {
                             ClientFieldCache.ClientField field = fields[i];
                             if (!field.active || field.visibility == FieldVisibility.HIDDEN) continue;
-                            AABB cullBox = (field.mode == TimeMode.ANOMALY || field.expandDurationTicks > 0)
-                                    ? field.box.inflate(Math.max(0.5, field.expandTargetRadius - field.radius))
-                                    : field.box;
+                            AABB cullBox = cullBoxFor(field);
                             if (frustum != null && !frustum.isVisible(cullBox)) continue;
                             int rgba = getFieldEdgeColor(field, timeSeconds);
                             if (field.shape == FieldShape.SPHERE) {

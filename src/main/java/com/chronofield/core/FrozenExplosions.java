@@ -159,7 +159,9 @@ public final class FrozenExplosions {
     private static ChronoField frozenFieldAt(ChronoFieldManager manager, double x, double y, double z, @Nullable Entity entity) {
         if (!manager.hasOperationalStasis()) return null;
         ChronoFieldManager.ResolvedFieldState state = manager.resolveAt(x, y, z, entity);
-        return state.effectiveMode() == TimeMode.STASIS ? state.primaryField() : null;
+        return state.effectiveMode() == TimeMode.STASIS
+                && state.primaryField() != null && state.primaryField().isEffectivelyStasis()
+                ? state.primaryField() : null;
     }
 
     private boolean hasRoom(ChronoField field) {
@@ -225,7 +227,14 @@ public final class FrozenExplosions {
         }
     }
 
+    public static void resetContext() {
+        nextContext = null;
+        replayMask = null;
+    }
+
     void clear() {
         held.clear();
+        nextContext = null;
+        replayMask = null;
     }
 }

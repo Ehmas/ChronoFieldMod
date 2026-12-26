@@ -66,7 +66,7 @@ import java.util.function.Consumer;
 public final class TemporalTickScheduler {
     private static final ThreadLocal<Boolean> IN_EXTRA_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> IN_TICK_DEFERRAL = ThreadLocal.withInitial(() -> false);
-    private record PendingPlacement(UUID playerId, ItemStack refund, boolean consumed) {}
+    private record PendingPlacement(UUID playerId, BlockPos targetPos, ItemStack refund, boolean consumed) {}
     private static final ThreadLocal<PendingPlacement> PENDING_PLACEMENT = new ThreadLocal<>();
     private static final Identifier TEMPORAL_ACCEL_ATTACK_ID = ModRegistry.id("temporal_accel_attack");
     private static final Identifier TEMPORAL_ACCEL_BREAK_ID = ModRegistry.id("temporal_accel_break");
@@ -140,7 +140,7 @@ public final class TemporalTickScheduler {
                 if (fieldActive) {
                     effectiveScale = resolved.effectiveScale();
                 }
-                if (dilation != null && !inStasis) {
+                if (subject && dilation != null && !inStasis) {
                     if (dilation.scale < 1.0 && ModEnchantments.hasTemporalProtection(sp)) {
                         // Protected against external slows
                     } else {
@@ -228,16 +228,30 @@ public final class TemporalTickScheduler {
             double minX = Math.min(from.x, toX), maxX = Math.max(from.x, toX);
             double minY = Math.min(from.y, toY), maxY = Math.max(from.y, toY);
             double minZ = Math.min(from.z, toZ), maxZ = Math.max(from.z, toZ);
+            int minCx = ((int) Math.floor(minX)) >> 4;
+            int maxCx = ((int) Math.floor(maxX)) >> 4;
+            int minCz = ((int) Math.floor(minZ)) >> 4;
+            int maxCz = ((int) Math.floor(maxZ)) >> 4;
             double first = 1.0;
-            for (ChronoField field : manager.getAllFields()) {
-                if (!field.isOperational() || !field.isEffectivelyStasis()) continue;
-                AABB box = field.getBoundingBox();
-                if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
-                    continue;
+            ChunkFieldIndex index = manager.getSpatialIndex();
+            java.util.HashSet<ChronoField> seen = (minCx != maxCx || minCz != maxCz) ? new java.util.HashSet<>(4) : null;
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                for (int cz = minCz; cz <= maxCz; cz++) {
+                    List<ChronoField> candidates = index.getFieldsInChunk(cx, cz);
+                    if (candidates == null) continue;
+                    for (int i = 0; i < candidates.size(); i++) {
+                        ChronoField field = candidates.get(i);
+                        if (seen != null && !seen.add(field)) continue;
+                        if (!field.isOperational() || !field.isEffectivelyStasis()) continue;
+                        AABB box = field.getBoundingBox();
+                        if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY || maxZ < box.minZ || minZ > box.maxZ) {
+                            continue;
+                        }
+                        if (!field.affectsEntity(e)) continue;
+                        first = Math.min(first, StasisEdge.stopFraction(
+                                field.getShape(), field.getCenter(), field.getRadius(), box, from, move));
+                    }
                 }
-                if (!field.affectsEntity(e)) continue;
-                first = Math.min(first, StasisEdge.stopFraction(
-                        field.getShape(), field.getCenter(), field.getRadius(), box, from, move));
             }
             return first;
         });
@@ -482,26 +496,12 @@ public final class TemporalTickScheduler {
             return;
         }
         BlockPos pos = ticker.getPos();
-        List<ChronoField> candidates = manager.getSpatialIndex().getFieldsAtChunkOf(pos);
-        if (candidates == null || candidates.isEmpty()) {
-            // O(1) fast path: no fields in this chunk!
-            ticker.tick();
-            return;
-        }
-
-        BlockEntity be = serverLevel.getBlockEntity(pos);
-        if (be instanceof ChronoAnchorBlockEntity || be instanceof TemporalCapacitorBlockEntity
-                || be instanceof FluxRelayBlockEntity || be instanceof ChronoRuneBlockEntity) {
+        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
+        if (resolved.primaryField() == null) {
             ticker.tick();
             return;
         }
         if (serverLevel.getBlockState(pos).is(ChronoFieldTags.IMMUNE_BLOCKS)) {
-            ticker.tick();
-            return;
-        }
-
-        ChronoFieldManager.ResolvedFieldState resolved = manager.resolveAtBlock(pos);
-        if (resolved.primaryField() == null) {
             ticker.tick();
             return;
         }
@@ -527,8 +527,8 @@ public final class TemporalTickScheduler {
     /**
      * Captures block mutations for CausalityRecorder (Rewind) and LoopRecorder (Loop).
      */
-    public static void beginPlayerBlockPlacement(UUID playerId, ItemStack refund) {
-        PENDING_PLACEMENT.set(new PendingPlacement(playerId, refund, false));
+    public static void beginPlayerBlockPlacement(UUID playerId, BlockPos targetPos, ItemStack refund) {
+        PENDING_PLACEMENT.set(new PendingPlacement(playerId, targetPos.immutable(), refund, false));
     }
 
     public static void endPlayerBlockPlacement() {
@@ -552,10 +552,10 @@ public final class TemporalTickScheduler {
         UUID placerId = null;
         ItemStack refund = null;
         PendingPlacement pending = PENDING_PLACEMENT.get();
-        if (pending != null && !pending.consumed() && !newState.isAir()) {
+        if (pending != null && !pending.consumed() && !newState.isAir() && pos.equals(pending.targetPos())) {
             placerId = pending.playerId();
             refund = pending.refund();
-            PENDING_PLACEMENT.set(new PendingPlacement(pending.playerId(), ItemStack.EMPTY, true));
+            PENDING_PLACEMENT.set(new PendingPlacement(pending.playerId(), pending.targetPos(), ItemStack.EMPTY, true));
         }
 
         for (int i = 0; i < candidates.size(); i++) {

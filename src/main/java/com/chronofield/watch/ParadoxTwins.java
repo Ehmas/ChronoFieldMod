@@ -146,11 +146,16 @@ public final class ParadoxTwins {
                 if (act.sequence() >= path.start() && act.sequence() < end) acts.add(act);
             }
         }
+        if (!level.isLoaded(net.minecraft.core.BlockPos.containing(path.x()[0], path.y()[0], path.z()[0]))) {
+            return Result.NO_HISTORY;
+        }
         twin.setParadoxTwin(true);
         twin.setSourcePlayerName(player.getGameProfile().name());
         twin.setWeapon(firstWeapon(acts, player));
         twin.absSnapTo(path.x()[0], path.y()[0], path.z()[0], path.yRot()[0], path.xRot()[0]);
-        level.addFreshEntity(twin);
+        if (!level.addFreshEntity(twin)) {
+            return Result.NO_HISTORY;
+        }
         TWINS.put(player.getUUID(), new Twin(level.dimension(), twin, path, acts));
 
         level.sendParticles(ParticleTypes.REVERSE_PORTAL, twin.getX(), twin.getY() + 1.0, twin.getZ(), 24, 0.3, 0.6, 0.3, 0.05);

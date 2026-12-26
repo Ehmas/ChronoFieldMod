@@ -1340,8 +1340,9 @@ public final class ChronoFieldManager {
                 field.clearChunkStatusDirty();
             }
             if (field.isOperational() && field.advanceExpansion()) {
-                field.markChunkStatusDirty();
-                spatialIndex.indexField(field);
+                if (spatialIndex.indexField(field)) {
+                    field.markChunkStatusDirty();
+                }
             }
             boolean pulseFlipped = false;
             boolean pulseWasStasis = false;
@@ -1382,8 +1383,9 @@ public final class ChronoFieldManager {
                         field.getAnomalySeed(), field.getAnomalyBaseRadius(), field.getAnomalyTick());
                 if (Math.abs(pulsed - field.getRadius()) > 0.02) {
                     field.setSphereBounds(field.getCenter(), pulsed);
-                    field.markChunkStatusDirty();
-                    spatialIndex.indexField(field);
+                    if (spatialIndex.indexField(field)) {
+                        field.markChunkStatusDirty();
+                    }
                 }
             }
 
