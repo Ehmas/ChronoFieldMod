@@ -117,6 +117,9 @@ public class TemporalBellBlockEntity extends BlockEntity {
 
     public void onArrowHit(ServerLevel level, BlockPos pos, BlockState state, AbstractArrow arrow) {
         ServerPlayer shooter = arrow.getOwner() instanceof ServerPlayer sp ? sp : null;
+        if (shooter != null && (shooter.isSpectator() || !level.mayInteract(shooter, pos))) {
+            return;
+        }
         if (isRinging()) {
             // Shooter shooting the bell again closes it early; others cannot hijack it
             if (shooter != null && canClose(shooter.getUUID(), false)) {
@@ -212,7 +215,7 @@ public class TemporalBellBlockEntity extends BlockEntity {
         // If shooter disconnected, died, or left this dimension, close cleanly
         if (be.activeShooterId != null) {
             ServerPlayer shooter = serverLevel.getServer().getPlayerList().getPlayer(be.activeShooterId);
-            if (shooter == null || !shooter.isAlive() || shooter.level() != serverLevel) {
+            if (shooter == null || !shooter.isAlive() || shooter.isSpectator() || shooter.level() != serverLevel) {
                 be.deactivate(serverLevel, pos, state, null);
                 return;
             }

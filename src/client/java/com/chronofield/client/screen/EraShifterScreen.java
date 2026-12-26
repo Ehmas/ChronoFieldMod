@@ -92,7 +92,9 @@ public class EraShifterScreen extends Screen {
     }
 
     private void send(UpdateEraPayload.Action action) {
-        ClientPlayNetworking.send(new UpdateEraPayload(data.pos(), action, region(), outline));
+        if (ClientPlayNetworking.canSend(UpdateEraPayload.TYPE)) {
+            ClientPlayNetworking.send(new UpdateEraPayload(data.pos(), action, region(), outline));
+        }
         onClose();
     }
 

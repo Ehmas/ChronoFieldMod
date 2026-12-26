@@ -28,6 +28,7 @@ import com.chronofield.registry.ModRegistry;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientBlockEntityEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -123,6 +124,7 @@ public class ChronoFieldClient implements ClientModInitializer {
         ClientBlockEntityEvents.BLOCK_ENTITY_LOAD.register((blockEntity, level) -> {
             if (blockEntity instanceof EraShifterBlockEntity shifter) ChronoFieldWorldRenderer.ERA_SHIFTERS.add(shifter);
         });
+        ClientEntityEvents.ENTITY_UNLOAD.register((entity, level) -> ClientFieldCache.forgetEntity(entity.getId()));
 
         ClientPlayNetworking.registerGlobalReceiver(RewindEffectPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> spawnRewindParticles(payload)));

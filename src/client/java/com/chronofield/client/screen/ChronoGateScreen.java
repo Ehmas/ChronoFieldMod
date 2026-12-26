@@ -68,8 +68,10 @@ public class ChronoGateScreen extends Screen {
 
         int half = (WIDTH - 4) / 2;
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> {
-            ClientPlayNetworking.send(new UpdateGatePayload(pos,
-                    new GateSettings(enabled, recordOnRedstone, replayOnRedstone, repeat, race, trackWidth), clearRecordings));
+            if (ClientPlayNetworking.canSend(UpdateGatePayload.TYPE)) {
+                ClientPlayNetworking.send(new UpdateGatePayload(pos,
+                        new GateSettings(enabled, recordOnRedstone, replayOnRedstone, repeat, race, trackWidth), clearRecordings));
+            }
             onClose();
         }).bounds(left, top + 8 * ROW_STEP, half, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), button -> onClose())

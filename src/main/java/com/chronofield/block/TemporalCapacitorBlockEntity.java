@@ -164,6 +164,7 @@ public class TemporalCapacitorBlockEntity extends BlockEntity {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (Direction dir : Direction.values()) {
             cursor.setWithOffset(pos, dir);
+            if (!level.isLoaded(cursor)) continue;
             BlockState neighbor = level.getBlockState(cursor);
             if (neighbor.is(Blocks.BUDDING_AMETHYST)) {
                 bonus += 2.0;

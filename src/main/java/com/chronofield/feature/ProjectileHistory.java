@@ -387,10 +387,8 @@ public final class ProjectileHistory {
         if (target.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) return false;
         if (ModEnchantments.hasTemporalProtection(target)) return false;
         if (!((ProjectileAccessor) proj).chronofield$invokeCanHitEntity(target)) return false;
-        if (recaller != null) {
-            if (target == recaller && stepsDone <= 3) return false;
-            if (target instanceof Player other && !recaller.canHarmPlayer(other)) return false;
-        }
+        if (recaller != null && target == recaller && stepsDone <= 3) return false;
+        if (target instanceof Player other && (recaller == null || !recaller.canHarmPlayer(other))) return false;
         return true;
     }
 
@@ -411,6 +409,16 @@ public final class ProjectileHistory {
         entity.setXRot(xRot);
         entity.yRotO = yRot;
         entity.xRotO = xRot;
+    }
+
+    public static void onEntityUnload(ServerLevel level, Projectile proj) {
+        Map<UUID, Trail> trails = BY_LEVEL.get(level);
+        if (trails == null) return;
+        Trail trail = trails.remove(proj.getUUID());
+        if (trail != null && trail.recalling) {
+            proj.setNoGravity(trail.originalNoGravity);
+            clearRecallingFlag(trail);
+        }
     }
 
     private static void clearRecallingFlag(Trail trail) {

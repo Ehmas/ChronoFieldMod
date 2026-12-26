@@ -157,7 +157,7 @@ public class ChronoFieldMod implements ModInitializer {
                 return InteractionResult.PASS;
             }
             if (blockState.is(ModRegistry.CHRONO_RUNE_BLOCK)) {
-                if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.SUCCESS;
+                if (!(world instanceof ServerLevel serverLevel)) return InteractionResult.PASS;
                 if (serverLevel.getBlockEntity(hit.getBlockPos()) instanceof ChronoRuneBlockEntity be
                         && ChronoRuneBlock.mayConfigure(serverLevel, hit.getBlockPos(), player, be)) {
                     return ChronoRuneBlock.toggleOwnerExempt(player, be);
@@ -188,6 +188,8 @@ public class ChronoFieldMod implements ModInitializer {
             TimeDebts.forget(playerId);
             TimeBuffers.forget(playerId);
             FastForwardEffects.forget(playerId);
+            ParadoxEchoes.forget(playerId);
+            SyncLinks.forget(playerId);
             EchoVials.forget(server, playerId);
             ForesightTracker.forget(playerId);
             HourglassBubbles.stop(server, playerId);
@@ -248,6 +250,7 @@ public class ChronoFieldMod implements ModInitializer {
             // Freshly shot, not loaded with a chunk: a new arrow starts right at the shooter's eyes
             // (a Paradox twin's arrow has the player as owner, but the player did not shoot it)
             if (entity instanceof AbstractArrow arrow && arrow.getOwner() instanceof ServerPlayer player
+                    && player.level() == level
                     && arrow.tickCount == 0 && arrow.position().distanceToSqr(player.getEyePosition()) <= 9.0
                     && !arrow.entityTags().contains(ParadoxTwins.TWIN_ARROW_TAG)
                     && !arrow.entityTags().contains(EchoVials.VIAL_ARROW_TAG)) {
@@ -261,6 +264,8 @@ public class ChronoFieldMod implements ModInitializer {
             if (entity instanceof LivingEntity living && !(living instanceof ServerPlayer)) {
                 RewindMarks.forget(living);
                 FastForwardEffects.forget(living.getUUID());
+            } else if (entity instanceof Projectile proj) {
+                ProjectileHistory.onEntityUnload(level, proj);
             }
         });
         // Nothing can hurt a player while they are being played backwards
@@ -333,7 +338,8 @@ public class ChronoFieldMod implements ModInitializer {
                     && entity instanceof Projectile proj
                     && !proj.typeHolder().is(ChronoFieldTags.IMMUNE_ENTITIES)) {
                 ChronoFieldManager mgr = ChronoFieldManager.getIfPresent(serverLevel);
-                if (mgr != null && (mgr.getPhaseShiftPhysics().isLockedInStasis(proj.getUUID())
+                if (mgr != null && !mgr.isStasisFrozen(sp.getUUID())
+                        && (mgr.getPhaseShiftPhysics().isLockedInStasis(proj.getUUID())
                         || mgr.isEntityInLocalStasis(proj.getUUID()))) {
                     mgr.getPhaseShiftPhysics().chargeFrozenProjectile(serverLevel, proj, sp.getLookAngle(), sp);
                     return InteractionResult.SUCCESS;
@@ -356,15 +362,19 @@ public class ChronoFieldMod implements ModInitializer {
             TimeDebts.forget(player.getUUID());
             TimeBuffers.forget(player.getUUID());
             FastForwardEffects.forget(player.getUUID());
+            ParadoxEchoes.forget(player.getUUID());
+            SyncLinks.forget(player.getUUID());
             EchoVials.forget(server, player.getUUID());
             ForesightTracker.forgetAndClear(player);
             ParadoxTwins.forget(player.getUUID());
+            PocketWatchRewinder.forget(player.getUUID());
             HourglassBubbles.stop(server, player.getUUID());
             RewindMarks.forget(player);
             HeldProjectiles.forget(server, player.getUUID());
             EchoSteps.forget(player.getUUID());
             ReturnPearls.stop(player.getUUID());
             ChronoGates.forget(player.getUUID());
+            ChronoGates.forgetPending(player.getUUID());
             ChronoFieldManager.get(destination).syncAllToPlayer(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
@@ -377,15 +387,19 @@ public class ChronoFieldMod implements ModInitializer {
                 TimeDebts.forget(oldPlayer.getUUID());
                 TimeBuffers.forget(oldPlayer.getUUID());
                 FastForwardEffects.forget(oldPlayer.getUUID());
+                ParadoxEchoes.forget(oldPlayer.getUUID());
+                SyncLinks.forget(oldPlayer.getUUID());
                 EchoVials.forget(server, oldPlayer.getUUID());
                 ForesightTracker.forgetAndClear(newPlayer);
                 HourglassBubbles.stop(server, oldPlayer.getUUID());
                 RewindMarks.forget(oldPlayer);
                 HeldProjectiles.forget(server, oldPlayer.getUUID());
                 ParadoxTwins.forget(oldPlayer.getUUID());
+                PocketWatchRewinder.forget(oldPlayer.getUUID());
                 EchoSteps.forget(oldPlayer.getUUID());
                 ReturnPearls.stop(oldPlayer.getUUID());
                 ChronoGates.forget(oldPlayer.getUUID());
+                ChronoGates.forgetPending(oldPlayer.getUUID());
             }
             ChronoFieldManager.get(newPlayer.level()).syncAllToPlayer(newPlayer);
         });
@@ -397,6 +411,7 @@ public class ChronoFieldMod implements ModInitializer {
             TemporalCapacitorBlockEntity.clearLevel(level);
             ProjectileHistory.clearLevel(level);
             ChronoGates.clearLevel(level);
+            SyncLinks.clearLevel(level);
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> ChronoFieldManager.stopAllLoops());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {

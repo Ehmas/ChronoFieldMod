@@ -85,9 +85,9 @@ public class ChronoGateBlockEntity extends BlockEntity {
         return signalTicks > 0 ? 15 : 0;
     }
 
-    /** The gate holding this track's settings: the start, loaded if need be. */
+    /** The gate holding this track's settings: the start, if loaded. */
     public ChronoGateBlockEntity startGate() {
-        return role() == ChronoGateBlock.Role.FINISH && partner != null
+        return role() == ChronoGateBlock.Role.FINISH && partner != null && level.isLoaded(partner)
                 && level.getBlockEntity(partner) instanceof ChronoGateBlockEntity start ? start : this;
     }
 
@@ -101,6 +101,10 @@ public class ChronoGateBlockEntity extends BlockEntity {
 
     /** Permission for both this gate and the one holding the settings. */
     public boolean mayConfigureTrack(ServerPlayer player) {
+        if (role() == ChronoGateBlock.Role.FINISH && partner != null && !level.isLoaded(partner)) {
+            player.sendOverlayMessage(Component.translatable("message.chronofield.gate_locked"));
+            return false;
+        }
         ChronoGateBlockEntity start = startGate();
         return mayConfigure(player) && (start == this || start.mayConfigure(player));
     }
@@ -117,7 +121,7 @@ public class ChronoGateBlockEntity extends BlockEntity {
         if (!(level instanceof ServerLevel serverLevel)) return;
         GateSettings old = settings;
         settings = next;
-        if (partner != null && level.getBlockEntity(partner) instanceof ChronoGateBlockEntity other) {
+        if (partner != null && level.isLoaded(partner) && level.getBlockEntity(partner) instanceof ChronoGateBlockEntity other) {
             other.settings = other.settings.withWidth(next.width());
             other.setChanged();
         }
@@ -195,6 +199,7 @@ public class ChronoGateBlockEntity extends BlockEntity {
 
     public void onPulse(ServerLevel serverLevel) {
         if (partner == null) return;
+        if (role() == ChronoGateBlock.Role.FINISH && !serverLevel.isLoaded(partner)) return;
         ChronoGateBlockEntity start = startGate();
         if (start.role() != ChronoGateBlock.Role.START || !start.settings.enabled()) return;
         if (start == this && settings.recordOnRedstone()) {
@@ -251,7 +256,11 @@ public class ChronoGateBlockEntity extends BlockEntity {
     /** Tests every nearby player's step since the last tick against the trigger plane. */
     private void watch(ServerLevel level, BlockPos pos, BlockState state) {
         if (!previous.isEmpty()) {
-            previous.keySet().removeIf(id -> !(level.getPlayerByUUID(id) instanceof ServerPlayer player && isWatched(player)));
+            var playerList = level.getServer().getPlayerList();
+            previous.keySet().removeIf(id -> {
+                ServerPlayer player = playerList.getPlayer(id);
+                return player == null || player.level() != level || !isWatched(player);
+            });
         }
         boolean alongX = state.getValue(ChronoGateBlock.FACING).getAxis() == Direction.Axis.X;
         for (ServerPlayer player : level.players()) {

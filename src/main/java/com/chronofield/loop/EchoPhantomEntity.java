@@ -275,6 +275,16 @@ public class EchoPhantomEntity extends Entity {
     }
 
     @Override
+    public boolean canUsePortal(boolean allowPlayers) {
+        return false;
+    }
+
+    @Override
+    public boolean fireImmune() {
+        return true;
+    }
+
+    @Override
     public boolean isIgnoringBlockTriggers() {
         // Loop echoes must press plates and trip wires as they walk; a gate ghost must not
         return isGateGhost();

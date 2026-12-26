@@ -15,6 +15,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -257,7 +258,7 @@ public final class RewindMarks {
     }
 
     /** Collects active Rewind Arrow destination markers near {@code center} for Foresight Lens previews. */
-    public static void collectActiveDestinations(ServerLevel level, Vec3 center, double maxDistSq,
+    public static void collectActiveDestinations(ServerLevel level, @Nullable ServerPlayer viewer, Vec3 center, double maxDistSq,
                                                  List<com.chronofield.network.ForesightSyncPayload.Marker> out, int limit) {
         if (MARKS.isEmpty() || out.size() >= limit) return;
         for (Map.Entry<UUID, Track> entry : MARKS.entrySet()) {
@@ -265,7 +266,9 @@ public final class RewindMarks {
             Track track = entry.getValue();
             if (track.dimension != level.dimension() || track.frames.isEmpty()) continue;
             LivingEntity entity = resolveEntity(level.getServer(), level, entry.getKey());
-            if (entity == null || !entity.isAlive() || entity.level().dimension() != level.dimension()) continue;
+            if (entity == null || !entity.isAlive() || entity.isSpectator()
+                    || (entity != viewer && entity.isInvisible())
+                    || entity.level().dimension() != level.dimension()) continue;
             if (entity.position().distanceToSqr(center) > maxDistSq) continue;
             Frame start = track.frames.getFirst();
             byte kind = entity instanceof ServerPlayer

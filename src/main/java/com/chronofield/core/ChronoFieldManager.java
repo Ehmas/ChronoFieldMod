@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -48,7 +49,7 @@ import java.util.WeakHashMap;
  * Chrono-Links, single-entity local stasis (Phase Caliper), and multiplayer synchronization.
  */
 public final class ChronoFieldManager {
-    private static final Map<ServerLevel, ChronoFieldManager> MANAGERS = new WeakHashMap<>();
+    private static final Map<ServerLevel, ChronoFieldManager> MANAGERS = new IdentityHashMap<>();
     /** Whether any level has an operational Stasis field: lets hot paths skip the manager lookup. */
     private static volatile boolean anyOperationalStasis = false;
 
@@ -107,6 +108,7 @@ public final class ChronoFieldManager {
     private int chunkVerifyTickCounter = 0;
     private boolean hasOperationalStasis = false;
     private boolean hasRecordingFields = false;
+    private boolean hasOperationalKinetic = false;
 
     private ChronoFieldManager(ServerLevel level) {
         this.level = level;
@@ -147,17 +149,24 @@ public final class ChronoFieldManager {
     private void refreshCachedFlags() {
         boolean stasis = false;
         boolean recording = false;
+        boolean kinetic = false;
         for (ChronoField field : savedData.getFieldsMap().values()) {
             if (!field.isTemporary()) {
                 recording = true;
             }
-            if (field.isOperational() && (field.hasStasisPhase() || field.getMode() == TimeMode.ANOMALY)) {
-                stasis = true;
+            if (field.isOperational()) {
+                if (field.hasStasisPhase() || field.getMode() == TimeMode.ANOMALY) {
+                    stasis = true;
+                }
+                if (field.getMode() == TimeMode.KINETIC) {
+                    kinetic = true;
+                }
             }
-            if (stasis && recording) break;
+            if (stasis && recording && kinetic) break;
         }
         setOperationalStasis(stasis);
         this.hasRecordingFields = recording;
+        this.hasOperationalKinetic = kinetic;
 
         // Mounted players bypass ServerLevel#tickNonPassenger, so evaluate their stasis/acceleration here
         if (hasAnyActiveEffect() && !level.players().isEmpty()) {
@@ -579,9 +588,10 @@ public final class ChronoFieldManager {
                 broadcastFieldSync(other);
             }
         }
-        savedData.setDirty();
+        if (!removed.isTemporary() || removed.getLinkedRedstoneFieldId() != null) {
+            savedData.setDirty();
+        }
         lastSyncSignature.remove(id);
-        syncedPlayersByField.remove(id);
         broadcastFieldRemove(id);
         return true;
     }
@@ -779,12 +789,18 @@ public final class ChronoFieldManager {
 
     public static void releaseEntityDilationEverywhere(UUID entityId) {
         for (ChronoFieldManager mgr : MANAGERS.values()) {
-            boolean removed = mgr.entityDilations.remove(entityId) != null;
+            boolean removedDilation = mgr.entityDilations.remove(entityId) != null;
+            boolean removedLinked = mgr.linkedTimes.remove(entityId) != null;
             mgr.syncedImmuneMobs.remove(entityId);
-            if (removed) {
+            if (removedDilation || removedLinked) {
                 Entity e = mgr.level.getEntity(entityId);
+                ServerPlayer onlinePlayer = e instanceof ServerPlayer sp ? sp : mgr.level.getServer().getPlayerList().getPlayer(entityId);
                 if (e != null) {
-                    mgr.broadcastEntityTimeOverride(e, 1.0f, 0);
+                    if (removedDilation) mgr.broadcastEntityTimeOverride(e, 1.0f, 0);
+                    if (removedLinked) mgr.sendTimeOverride(e, new EntityTimeOverridePayload(e.getId(), 1.0f, 0, true));
+                } else if (onlinePlayer != null) {
+                    if (removedDilation) ModNetworking.sendToPlayer(onlinePlayer, new EntityTimeOverridePayload(onlinePlayer.getId(), 1.0f, 0, false));
+                    if (removedLinked) ModNetworking.sendToPlayer(onlinePlayer, new EntityTimeOverridePayload(onlinePlayer.getId(), 1.0f, 0, true));
                 }
             }
         }
@@ -947,7 +963,10 @@ public final class ChronoFieldManager {
 
     private static boolean carriesExemptPlayer(Entity vehicle, ChronoField field) {
         for (Entity passenger : vehicle.getPassengers()) {
-            if (passenger instanceof Player rider && field.isPlayerExempt(rider)) return true;
+            if (passenger instanceof Player rider
+                    && (field.isPlayerExempt(rider) || (field.getMode() == TimeMode.KINETIC && !rider.isSpectator()))) {
+                return true;
+            }
         }
         return false;
     }
@@ -1208,14 +1227,7 @@ public final class ChronoFieldManager {
     }
 
     private void updateKineticFields() {
-        boolean anyKinetic = false;
-        for (ChronoField field : savedData.getFieldsMap().values()) {
-            if (field.getMode() == TimeMode.KINETIC && field.isOperational()) {
-                anyKinetic = true;
-                break;
-            }
-        }
-        if (!anyKinetic) {
+        if (!hasOperationalKinetic) {
             if (!lastPlayerPos.isEmpty()) lastPlayerPos.clear();
             return;
         }
@@ -1234,18 +1246,25 @@ public final class ChronoFieldManager {
                 return sp == null || sp.level() != level;
             });
         }
-        List<Double> insideSpeeds = new ArrayList<>(Math.min(8, n));
         for (ChronoField field : savedData.getFieldsMap().values()) {
             if (field.getMode() != TimeMode.KINETIC || !field.isOperational()) continue;
-            insideSpeeds.clear();
+            int count = 0;
+            double maxNorm = 0.0;
+            double sumNorm = 0.0;
             for (int i = 0; i < n; i++) {
                 ServerPlayer p = players.get(i);
                 if (p.isSpectator() || !p.isAlive()) continue;
                 if (field.contains(p.getX(), p.getY() + p.getBbHeight() * 0.5, p.getZ())) {
-                    insideSpeeds.add(speeds[i]);
+                    double norm = Math.clamp((speeds[i] - 0.015) / 0.265, 0.0, 1.0);
+                    if (norm > maxNorm) maxNorm = norm;
+                    sumNorm += norm;
+                    count++;
                 }
             }
-            double target = computeKineticTargetScale(insideSpeeds, field.computeDesiredKineticPeakScale());
+            double safePeak = Math.max(0.5, field.computeDesiredKineticPeakScale());
+            double target = count == 0
+                    ? 0.05
+                    : 0.05 + (count == 1 ? maxNorm : (0.70 * maxNorm + 0.30 * (sumNorm / count))) * (safePeak - 0.05);
             field.updateKineticScale(target);
         }
     }
@@ -1266,6 +1285,10 @@ public final class ChronoFieldManager {
                     endLocalStasis(id);
                 } else {
                     entry.setValue(next);
+                    if (next % 20 == 0) {
+                        Entity e = level.getEntity(entry.getKey());
+                        if (e != null) broadcastEntityStasis(e, next);
+                    }
                 }
             }
         }
@@ -1290,6 +1313,10 @@ public final class ChronoFieldManager {
                     continue;
                 }
                 ed.advance();
+                if (ed.remainingTicks % 20 == 0) {
+                    Entity e = level.getEntity(entry.getKey());
+                    if (e != null) broadcastEntityTimeOverride(e, (float) ed.scale, ed.remainingTicks);
+                }
             }
         }
         if (!syncedImmuneMobs.isEmpty() && (gameTime % 40L == 0L)) {
@@ -1335,7 +1362,11 @@ public final class ChronoFieldManager {
                     }
                     for (ServerPlayer sp : level.players()) {
                         if (field.contains(sp.getX(), sp.getY() + sp.getBbHeight() * 0.5, sp.getZ())) {
-                            releaseStasisPlayer(sp.getUUID());
+                            ResolvedFieldState remaining = resolveAt(sp.getX(), sp.getY() + sp.getBbHeight() * 0.5, sp.getZ(), sp);
+                            EntityDilation linked = linkedTimes.get(sp.getUUID());
+                            if (remaining.effectiveMode() != TimeMode.STASIS && (linked == null || linked.scale != 0.0)) {
+                                releaseStasisPlayer(sp.getUUID());
+                            }
                         }
                     }
                 }
@@ -1485,6 +1516,30 @@ public final class ChronoFieldManager {
                 if (refresh) syncRoundsSinceRefresh = 0;
                 int activeRifts = countActiveRifts();
                 for (ChronoField field : allFields) {
+                    double leaveDist = field.getRadius() + 160.0;
+                    double leaveDistSq = leaveDist * leaveDist;
+                    boolean anyNear = false;
+                    Vec3 center = field.getCenter();
+                    for (ServerPlayer player : level.players()) {
+                        if (player.position().distanceToSqr(center) <= leaveDistSq) {
+                            anyNear = true;
+                            break;
+                        }
+                    }
+                    if (!anyNear) {
+                        Map<UUID, Boolean> synced = syncedPlayersByField.get(field.getId());
+                        if (synced != null && !synced.isEmpty()) {
+                            FieldRemovePayload removePayload = new FieldRemovePayload(level.dimension(), field.getId());
+                            for (UUID uuid : synced.keySet()) {
+                                ServerPlayer p = level.getServer().getPlayerList().getPlayer(uuid);
+                                if (p != null && p.level() == level) {
+                                    ModNetworking.sendToPlayer(p, removePayload);
+                                }
+                            }
+                            synced.clear();
+                        }
+                        continue;
+                    }
                     int followers = followerCounts != null ? followerCounts.getOrDefault(field.getId(), 0) : 0;
                     TemporalRiftSpawner.RiftForecast forecast = field.getAnchorPos() != null
                             ? TemporalRiftSpawner.evaluateForecast(level, field, activeRifts)
@@ -1695,18 +1750,27 @@ public final class ChronoFieldManager {
 
     public void syncAllToPlayer(ServerPlayer player) {
         ResourceKey<Level> dim = level.dimension();
+        Collection<ChronoField> allFields = savedData.getFieldsMap().values();
+        Map<String, Integer> followerCounts = null;
+        for (ChronoField f : allFields) {
+            String linked = f.getLinkedRedstoneFieldId();
+            if (linked != null) {
+                if (followerCounts == null) followerCounts = new HashMap<>(4);
+                followerCounts.merge(linked, 1, Integer::sum);
+            }
+        }
         int activeRifts = countActiveRifts();
-        for (ChronoField field : savedData.getFieldsMap().values()) {
+        for (ChronoField field : allFields) {
+            double maxDist = field.getRadius() + 128.0;
+            if (player.position().distanceToSqr(field.getCenter()) > maxDist * maxDist) continue;
             boolean exempt = field.isPlayerFieldExempt(player);
             TemporalRiftSpawner.RiftForecast forecast = field.getAnchorPos() != null
                     ? TemporalRiftSpawner.evaluateForecast(level, field, activeRifts)
                     : TemporalRiftSpawner.RiftForecast.NONE;
+            int followers = followerCounts != null ? followerCounts.getOrDefault(field.getId(), 0) : 0;
             ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(
-                    dim, field, exempt, countLinkedFollowers(field.getId()), forecast));
-            double maxDist = field.getRadius() + 128.0;
-            if (player.position().distanceToSqr(field.getCenter()) <= maxDist * maxDist) {
-                syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>()).put(player.getUUID(), exempt);
-            }
+                    dim, field, exempt, followers, forecast));
+            syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>()).put(player.getUUID(), exempt);
         }
         if (!singleEntityStasis.isEmpty()) {
             double maxDistSq = 128.0 * 128.0;
@@ -1752,22 +1816,42 @@ public final class ChronoFieldManager {
 
     private void broadcastFieldSync(ChronoField field, int followers, TemporalRiftSpawner.RiftForecast forecast) {
         ResourceKey<Level> dim = level.dimension();
-        double maxDist = field.getRadius() + 128.0;
-        double maxDistSq = maxDist * maxDist;
+        Vec3 center = field.getCenter();
+        double enterDist = field.getRadius() + 128.0;
+        double enterDistSq = enterDist * enterDist;
+        double leaveDist = field.getRadius() + 160.0;
+        double leaveDistSq = leaveDist * leaveDist;
         Map<UUID, Boolean> synced = syncedPlayersByField.computeIfAbsent(field.getId(), k -> new HashMap<>(4));
-        Set<UUID> prevSynced = synced.isEmpty() ? null : new HashSet<>(synced.keySet());
-        synced.clear();
+        FieldSyncPayload exemptPayload = null;
+        FieldSyncPayload nonExemptPayload = null;
         FieldRemovePayload removePayload = null;
         for (ServerPlayer player : level.players()) {
-            if (player.position().distanceToSqr(field.getCenter()) <= maxDistSq) {
+            double distSq = player.position().distanceToSqr(center);
+            UUID pid = player.getUUID();
+            boolean inSyncRange = distSq <= enterDistSq || (distSq <= leaveDistSq && synced.containsKey(pid));
+            if (inSyncRange) {
                 boolean exempt = field.isPlayerFieldExempt(player);
-                ModNetworking.sendToPlayer(player, FieldSyncPayload.fromField(dim, field, exempt, followers, forecast));
-                synced.put(player.getUUID(), exempt);
+                FieldSyncPayload payload;
+                if (exempt) {
+                    if (exemptPayload == null) exemptPayload = FieldSyncPayload.fromField(dim, field, true, followers, forecast);
+                    payload = exemptPayload;
+                } else {
+                    if (nonExemptPayload == null) nonExemptPayload = FieldSyncPayload.fromField(dim, field, false, followers, forecast);
+                    payload = nonExemptPayload;
+                }
+                ModNetworking.sendToPlayer(player, payload);
+                synced.put(pid, exempt);
                 fieldSyncPacketsSent++;
-            } else if (prevSynced != null && prevSynced.contains(player.getUUID())) {
+            } else if (distSq > leaveDistSq && synced.remove(pid) != null) {
                 if (removePayload == null) removePayload = new FieldRemovePayload(dim, field.getId());
                 ModNetworking.sendToPlayer(player, removePayload);
             }
+        }
+        if (synced.size() > level.players().size()) {
+            synced.keySet().removeIf(uuid -> {
+                ServerPlayer p = level.getServer().getPlayerList().getPlayer(uuid);
+                return p == null || p.level() != level;
+            });
         }
     }
 
@@ -1810,8 +1894,13 @@ public final class ChronoFieldManager {
 
     public void broadcastFieldRemove(String fieldId) {
         FieldRemovePayload payload = new FieldRemovePayload(level.dimension(), fieldId);
-        for (ServerPlayer player : level.players()) {
-            ModNetworking.sendToPlayer(player, payload);
+        Map<UUID, Boolean> synced = syncedPlayersByField.remove(fieldId);
+        if (synced == null || synced.isEmpty()) return;
+        for (UUID uuid : synced.keySet()) {
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(uuid);
+            if (player != null && player.level() == level) {
+                ModNetworking.sendToPlayer(player, payload);
+            }
         }
     }
 }

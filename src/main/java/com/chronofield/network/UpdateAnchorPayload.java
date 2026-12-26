@@ -111,7 +111,10 @@ public record UpdateAnchorPayload(
                         int filterCount = Math.clamp(buf.readVarInt(), 0, ChronoField.MAX_FILTERED_ENTITY_TYPES);
                         List<Identifier> filtered = new ArrayList<>(filterCount);
                         for (int i = 0; i < filterCount; i++) {
-                            filtered.add(buf.readIdentifier());
+                            Identifier parsed = Identifier.tryParse(buf.readUtf(256));
+                            if (parsed != null) {
+                                filtered.add(parsed);
+                            }
                         }
                         double pulseScaleA = buf.readDouble();
                         double pulseScaleB = buf.readDouble();

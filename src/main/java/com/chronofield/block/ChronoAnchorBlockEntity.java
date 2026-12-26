@@ -355,7 +355,13 @@ public class ChronoAnchorBlockEntity extends BlockEntity {
         field.setPriority(Math.clamp(payload.priority(), -5, 10));
         field.setVisibility(payload.visibility());
         field.setFilterMode(payload.filterMode());
-        field.setFilteredEntityTypes(payload.filteredEntities());
+        List<net.minecraft.resources.Identifier> validFilters = new java.util.ArrayList<>(payload.filteredEntities().size());
+        for (net.minecraft.resources.Identifier id : payload.filteredEntities()) {
+            if (net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.containsKey(id)) {
+                validFilters.add(id);
+            }
+        }
+        field.setFilteredEntityTypes(validFilters);
         if (Double.isFinite(payload.pulseScaleA())) field.setPulseScaleA(payload.pulseScaleA());
         if (Double.isFinite(payload.pulseScaleB())) field.setPulseScaleB(payload.pulseScaleB());
         field.setPulseIntervalTicks(payload.pulseIntervalTicks());

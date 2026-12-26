@@ -3,6 +3,7 @@ package com.chronofield.network;
 import com.chronofield.block.ChronoAnchorBlockEntity;
 import com.chronofield.block.ChronoGateBlockEntity;
 import com.chronofield.block.EraShifterBlockEntity;
+import com.chronofield.core.ChronoFieldManager;
 import com.chronofield.feature.EchoSteps;
 import com.chronofield.feature.HeldProjectiles;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -102,7 +103,9 @@ public final class ModNetworking {
             ServerPlayer player = context.player();
             context.server().execute(() -> {
                 if (!RELEASE_PRESSES.allow(player.getUUID(), context.server().getTickCount())) return;
-                if (player.isSpectator() || !HeldProjectiles.holdsDelayWeapon(player)) return;
+                if (!player.isAlive() || player.isSpectator() || !HeldProjectiles.holdsDelayWeapon(player)) return;
+                ChronoFieldManager manager = ChronoFieldManager.getIfPresent(player.level());
+                if (manager != null && manager.isStasisFrozen(player.getUUID())) return;
                 if (!player.isShiftKeyDown()) {
                     HeldProjectiles.release(player, HeldProjectiles.Kind.DELAYED);
                     return;
@@ -130,7 +133,7 @@ public final class ModNetworking {
     @Nullable
     private static BlockEntity reachable(ServerPlayer player, BlockPos pos) {
         ServerLevel level = player.level();
-        if (player.isSpectator() || !player.mayBuild() || !level.isLoaded(pos)
+        if (!player.isAlive() || player.isSpectator() || !player.mayBuild() || !level.isLoaded(pos)
                 || player.position().distanceToSqr(Vec3.atCenterOf(pos)) > 100.0) return null;
         return level.getBlockEntity(pos);
     }

@@ -65,6 +65,9 @@ public class AgingWandItem extends Item {
         BlockState before = level.getBlockState(pos);
         if (before.hasBlockEntity() || before.is(ChronoFieldTags.IMMUNE_BLOCKS)) return InteractionResult.PASS;
         Player player = context.getPlayer();
+        if (player != null && player.getCooldowns().isOnCooldown(context.getItemInHand())) {
+            return InteractionResult.PASS;
+        }
         boolean backwards = player != null && player.isShiftKeyDown();
         if (level.isClientSide()) {
             return backwards ? (younger(before) != null ? InteractionResult.SUCCESS : InteractionResult.PASS)
