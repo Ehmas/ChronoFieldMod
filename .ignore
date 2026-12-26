@@ -1,0 +1,38 @@
+# Files AI agents (Claude, Gemini) do not need: generated, downloaded or binary.
+# Read by ripgrep, which both search with. Keep .antigravityignore the same.
+
+# Build output, caches and game runs
+.gradle/
+build/
+out/
+bin/
+run/
+logs/
+crash-reports/
+hs_err_pid*.log
+*.log
+*.log.gz
+
+# Binaries
+*.jar
+*.class
+*.nbt
+
+# Gradle wrapper, never edited by hand
+gradlew
+gradlew.bat
+gradle/wrapper/
+
+# Editors and operating systems
+.idea/
+.vscode/
+.settings/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.factorypath
+.DS_Store
+Thumbs.db
+desktop.ini
